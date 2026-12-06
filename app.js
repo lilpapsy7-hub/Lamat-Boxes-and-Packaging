@@ -417,8 +417,9 @@ function renderOrders() {
       <div class="muted">${esc(String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
-      <div class="sale"><b>Total (pay at the shop)</b><b>${moneyNice(toCents(d.total))}</b></div>
-      ${d.status === "new" ? `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">Collected: take payment</button></div>`
+      <div class="sale"><b>${d.paid ? `Paid online (${esc(d.payment || "")})` : "Total (pay at the shop)"}</b><b>${moneyNice(toCents(d.total))}</b></div>
+      ${d.status === "new" ? (d.paid ? `<button class="btn pink wide" data-handed="${o.uid}" style="margin-top:10px">Handed over to customer</button>`
+        : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">Collected: take payment</button></div>`)
         : `<div class="muted">${d.status === "collected" ? "Collected" : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
   };
   document.getElementById("main").innerHTML = `
@@ -432,6 +433,12 @@ function renderOrders() {
     ringing = o; view.tab = "sell"; view.cartOpen = true;
     renderMain();
     toast(`Order for ${o.data.customer?.name || "customer"} is in the cart. Tap how they paid.`);
+  }));
+  document.querySelectorAll("[data-handed]").forEach(b => (b.onclick = () => {
+    const o = find(b.dataset.handed);
+    finishOrder(o, "collected", o.data.sale_uid || "");
+    renderMain(); backgroundSync();
+    toast("Marked as handed over. The sale was already recorded when they paid.");
   }));
   document.querySelectorAll("[data-cancel]").forEach(b => (b.onclick = () => {
     if (!confirm("Cancel this website order? The customer has not paid yet.")) return;

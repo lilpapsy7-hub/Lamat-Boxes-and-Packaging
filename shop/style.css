@@ -98,3 +98,8 @@ label small { font-weight: 400; color: var(--muted); }
 .ref { display: inline-block; background: var(--pink-light); color: var(--pink-dark); font-weight: 800; letter-spacing: 1px; padding: 6px 12px; border-radius: 8px; margin: 8px 0; }
 
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 999px; z-index: 30; font-weight: 600; }
+.choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 4px; }
+.choice label { margin: 0; display: flex; gap: 8px; align-items: flex-start; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px; cursor: pointer; font-weight: 400; }
+.choice label:has(input:checked) { border-color: var(--pink); background: var(--pink-light); }
+.choice input { width: auto; margin-top: 3px; accent-color: var(--pink); }
+.choice small { display: block; color: var(--muted); }

@@ -7,9 +7,11 @@
 const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co";
 const ONLINE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrY2JiZHJseXRzZXZudmxhYmRwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzgxNzksImV4cCI6MjExMjE1NDE3OX0.MrthrpPgChfgWeFBwDk_p26p1kIY_U9j1W4QnI249AA";
 const CURRENCY = "GHS";
-// false: customers order now and pay when they collect. true: pay online with Paystack first
-// (needs the Paystack secret key set up in Supabase).
-const PAY_ONLINE = false;
+// Online payment switches on by itself once the Paystack secret key is saved in Supabase.
+// Customers can then choose to pay now (MoMo/card through Paystack) or pay when they collect.
+let onlineAvailable = false;
+let payChoice = "now";
+const PAY_ONLINE_NOW = () => onlineAvailable && payChoice === "now";
 const BASKET_KEY = "shopweb.basket.v1";
 const DETAILS_KEY = "shopweb.details.v1";
 const params = new URLSearchParams(location.search);
@@ -177,32 +179,40 @@ function renderCheckout() {
   $("#panel-title").textContent = "Checkout";
   const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
   $("#panel-body").innerHTML = `<form id="co" novalidate>
-      <p class="muted" style="margin-top:0">We'll prepare your order for collection at the shop and call you when it's ready.${PAY_ONLINE ? "" : " You pay when you collect, by cash, MoMo or card."}</p>
+      <p class="muted" style="margin-top:0">We'll prepare your order for collection at the shop and call you when it's ready.${PAY_ONLINE_NOW() ? "" : " You pay when you collect, by cash, MoMo or card."}</p>
+      ${onlineAvailable ? `<div class="choice">
+        <label><input type="radio" name="pc" value="now" ${payChoice === "now" ? "checked" : ""}><span><b>Pay now</b><small>MoMo or card</small></span></label>
+        <label><input type="radio" name="pc" value="shop" ${payChoice === "shop" ? "checked" : ""}><span><b>Pay when I collect</b><small>Cash, MoMo or card</small></span></label></div>` : ""}
       <label for="nm">Your name</label><input id="nm" autocomplete="name" value="${esc(d.name)}">
       <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
-      <label for="em">Email <small>${PAY_ONLINE ? "(for your receipt)" : "(optional)"}</small></label><input id="em" type="email" autocomplete="email" value="${esc(d.email)}">
+      <label for="em">Email <small>${PAY_ONLINE_NOW() ? "(for your receipt)" : "(optional)"}</small></label><input id="em" type="email" autocomplete="email" value="${esc(d.email)}">
       <label for="nt">Note for the shop <small>(optional)</small></label><textarea id="nt" maxlength="300" placeholder="e.g. I'll pick up after 5pm"></textarea>
       ${totalsHtml()}
       <div class="err" id="err"></div>
       <button class="btn" id="pay" type="submit">${payLabel()}</button>
-      ${PAY_ONLINE ? `<div class="pay-note">🔒 Pay with MoMo (MTN, Telecel, AirtelTigo) or card, through Paystack</div>` : ""}
+      ${PAY_ONLINE_NOW() ? `<div class="pay-note">🔒 Pay with MoMo (MTN, Telecel, AirtelTigo) or card, through Paystack</div>` : ""}
       <button class="btn ghost" type="button" id="back">Back to basket</button></form>`;
   $("#back").onclick = () => openPanel("basket");
+  $("#panel-body").querySelectorAll('input[name="pc"]').forEach(r => (r.onchange = () => {
+    const keep = { nm: $("#nm").value, ph: $("#ph").value, em: $("#em").value, nt: $("#nt").value };
+    payChoice = r.value; renderCheckout();
+    for (const [k, v] of Object.entries(keep)) $("#" + k).value = v;
+  }));
   $("#co").onsubmit = async e => {
     e.preventDefault();
     const customer = { name: $("#nm").value.trim(), phone: $("#ph").value.trim(), email: $("#em").value.trim(), note: $("#nt").value.trim() };
     const err = $("#err"); err.textContent = "";
     if (!customer.name) return (err.textContent = "Please type your name.");
     if (customer.phone.replace(/\D/g, "").length < 9) return (err.textContent = "Please type a phone number we can call.");
-    if ((PAY_ONLINE || customer.email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customer.email))
-      return (err.textContent = PAY_ONLINE ? "Please type an email address for your receipt." : "That email address doesn't look right.");
+    if ((PAY_ONLINE_NOW() || customer.email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customer.email))
+      return (err.textContent = PAY_ONLINE_NOW() ? "Please type an email address for your receipt." : "That email address doesn't look right.");
     localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email }));
     if (DEMO) return (err.textContent = "This is the demo shop, so no order is sent.");
-    const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE ? "Opening secure payment…" : "Sending your order…";
+    const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
     try {
       const out = await call("functions/v1/shop-orders/start", {
         items: lines().map(l => ({ uid: l.p.uid, qty: l.qty })), customer,
-        pay: PAY_ONLINE ? "online" : "shop", return_url: location.href,
+        pay: PAY_ONLINE_NOW() ? "online" : "shop", return_url: location.href,
       });
       localStorage.setItem("shopweb.lastOrder", out.reference);
       if (out.pay_url) location.href = out.pay_url;
@@ -212,7 +222,7 @@ function renderCheckout() {
     }
   };
 }
-function payLabel() { return PAY_ONLINE ? `Pay ${money(totals().total)}` : `Place order · ${money(totals().total)}`; }
+function payLabel() { return PAY_ONLINE_NOW() ? `Pay ${money(totals().total)}` : `Place order · ${money(totals().total)}`; }
 function placed(o, name) {
   const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.p.name)}<small>${l.qty} × ${money(toCents(l.p.price))}</small></div><b>${money(toCents(l.p.price) * BigInt(l.qty))}</b></div>`).join("");
   basket = {}; saveBasket(); renderProducts(); renderCount();
@@ -261,6 +271,12 @@ $("#open-basket").onclick = () => openPanel("basket");
 $("#search").oninput = e => { filter.search = e.target.value; renderProducts(); };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
 wirePanel();
+const checkOnline = DEMO ? Promise.resolve(params.has("pay"))
+  : call("functions/v1/shop-orders/info").then(r => !!r.pay_online).catch(() => false);
+checkOnline.then(v => {
+  onlineAvailable = v;
+  if (v) $("#hero-text").innerHTML = "Pick what you need and pay safely with <b>MoMo</b> or <b>card</b>, or pay when you collect. We'll have it ready for you.";
+});
 loadCatalog().then(() => {
   const ref = params.get("order") || params.get("reference");
   if (ref && !DEMO) showOrder(ref);
