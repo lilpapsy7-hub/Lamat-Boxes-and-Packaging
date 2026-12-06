@@ -168,6 +168,31 @@ const LOGO = `<svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
   <path d="M10 18l14-7 14 7-14 7z" fill="#fff"/><path d="M10 18v14l14 7V25z" fill="#DCE6FC"/><path d="M38 18v14l-14 7V25z" fill="#B9CCF7"/>
   <path d="M19.5 15.2l14 7v4" fill="none" stroke="#E8508F" stroke-width="3"/>
   <rect x="29" y="27" width="12" height="13" rx="2" fill="#E8508F"/><path d="M32 28.5v-2a3 3 0 0 1 6 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+const ICONS = {
+  box: `<path d="M8 20l24-12 24 12-24 12z"/><path d="M8 20v24l24 12V32"/><path d="M56 20v24L32 56"/><path d="M20 14l24 12v8"/>`,
+  bag: `<path d="M14 22h36l-3 34H17z"/><path d="M24 26v-6a8 8 0 0 1 16 0v6"/><path d="M14 22l4-6h28l4 6"/>`,
+  cup: `<path d="M18 22h28l-4 34H22z"/><path d="M15 22h34v-5H15z"/><path d="M22 17l2-6h16l2 6"/><path d="M20 34h24"/>`,
+  food: `<path d="M8 30h48l-5 20H13z"/><path d="M8 30l6-10h36l6 10"/><path d="M20 40h24"/>`,
+  pizza: `<path d="M6 32l26-12 26 12-26 12z"/><path d="M6 32v6l26 12 26-12v-6"/><path d="M26 32a6 3 0 1 0 12 0a6 3 0 1 0-12 0"/>`,
+  gift: `<path d="M12 28h40v26H12z"/><path d="M9 20h46v8H9z"/><path d="M32 20v34"/><path d="M32 20c-4-10-16-9-12-2 2 3 8 2 12 2zm0 0c4-10 16-9 12-2-2 3-8 2-12 2z"/>`,
+  tape: `<circle cx="28" cy="32" r="18"/><circle cx="28" cy="32" r="7"/><path d="M46 32h12v8H40"/>`,
+  tag: `<path d="M10 14h22l22 22-18 18-26-26z"/><circle cx="21" cy="25" r="4"/>`,
+  wrap: `<path d="M10 16h36v32H10z"/><path d="M46 16a6 6 0 0 1 0 12"/><path d="M46 28v20"/><path d="M18 26l8 8M28 26l8 8M18 36l8 8"/>`,
+};
+function iconFor(name, category) {
+  const t = `${name} ${category || ""}`.toLowerCase();
+  const pick = [["pizza", /pizza/], ["cup", /cup|lid|straw|bottle/], ["food", /food|takeaway|take-away|container|bowl|plate|clamshell|\bpacks?\b/],
+    ["gift", /gift|cake|ribbon/], ["tape", /tape/], ["tag", /label|sticker|tag/], ["wrap", /wrap|roll|foil|film|paper sheet|tissue/],
+    ["bag", /bag|sack|pouch/], ["box", /box|carton|case/]].find(([, re]) => re.test(t));
+  return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${ICONS[pick ? pick[0] : "box"]}</svg>`;
+}
+const initial = n => esc(String(n || "?").trim().charAt(0).toUpperCase() || "?");
+const ICON_PAY = {
+  Cash: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`,
+  MoMo: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 18h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  Card: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2.5 9.5h19M6 15h4" stroke="currentColor" stroke-width="1.8"/></svg>`,
+};
+
 
 let view = { screen: null, tab: "sell", search: "", category: "", cartOpen: false, signName: "", pin: "" };
 let user = null;          // signed-in staff record
@@ -202,14 +227,13 @@ function renderJoin(err = "") {
 function renderSignIn(err = "") {
   const people = staffList();
   if (!people.some(p => p.data.name === view.signName)) view.signName = people.length === 1 ? people[0].data.name : "";
-  const dots = "•".repeat(view.pin.length) || "&nbsp;";
-  app.innerHTML = `<div class="card">${LOGO}<h1>${esc(setting("shop_name", "My Shop"))}</h1>
-    <p class="muted">Tap your name, then enter your PIN</p>
-    <div class="names">${people.map(p => `<button data-n="${esc(p.data.name)}" class="${p.data.name === view.signName ? "on" : ""}">${esc(p.data.name)}</button>`).join("")}</div>
-    <div class="pin-dots">${dots}</div><p class="error">${esc(err)}</p>
+  app.innerHTML = `<div class="signin"><div class="brandband">${LOGO}<h1>${esc(setting("shop_name", "My Shop"))}</h1><p>Staff sign in</p></div>
+    <div class="card"><h2 class="who-q">Who's selling?</h2>
+    <div class="names">${people.map(p => `<button data-n="${esc(p.data.name)}" class="${p.data.name === view.signName ? "on" : ""}"><i>${initial(p.data.name)}</i>${esc(p.data.name)}</button>`).join("")}</div>
+    <div class="pin-dots" aria-label="PIN">${Array.from({ length: Math.max(4, view.pin.length) }, (_, i) => `<span class="${i < view.pin.length ? "on" : ""}"></span>`).join("")}</div><p class="error">${esc(err)}</p>
     <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join("")}
       <button data-k="del">⌫</button><button data-k="0">0</button><button class="go" data-k="go">Sign in</button></div>
-    <p class="muted" style="margin-top:16px">${esc(S.lastSync || "")}</p></div>`;
+    <p class="muted" style="margin-top:16px">${esc(S.lastSync || "")}</p></div></div>`;
   app.querySelectorAll(".names button").forEach(b => (b.onclick = () => { view.signName = b.dataset.n; view.pin = ""; renderSignIn(); }));
   app.querySelectorAll(".keypad button").forEach(b => (b.onclick = async () => {
     const k = b.dataset.k;
@@ -236,11 +260,11 @@ function renderMain() {
   if (!fresh || !fresh.data.active || fresh.data.pin_hash !== user.data.pin_hash) { user = null; return render(); }
   user = fresh;
   const owner = user.data.role === "owner";
-  app.innerHTML = `<header class="top"><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
-      <div class="who">${esc(user.data.name)}</div><button id="out">Sign out</button></header>
+  app.innerHTML = `<header class="top"><span class="mark">${LOGO}</span><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
+      <div class="who"><i>${initial(user.data.name)}</i>${esc(user.data.name)}</div><button id="out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">Sell</button>
-      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">Orders${openOrders().length ? ` (${openOrders().length})` : ""}</button>
-      <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${owner ? "Today" : "My sales today"}</button></nav>
+      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">Orders${openOrders().length ? ` <b class="count">${openOrders().length}</b>` : ""}</button>
+      <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${owner ? "Today" : "My sales"}</button></nav></header>
     <div class="sync" id="syncline"></div><main id="main"></main>`;
   document.getElementById("out").onclick = () => { user = null; cart = []; ringing = null; render(); };
   app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
@@ -252,6 +276,7 @@ function renderSyncLine() {
   if (!el) return;
   const waiting = S.outbox.length ? ` · ${S.outbox.length} sale${S.outbox.length > 1 ? "s" : ""} waiting to send` : "";
   el.textContent = (S.syncError ? "Not synced: " + S.syncError : (S.lastSync || "Not synced yet")) + waiting;
+  el.className = "sync" + (S.syncError ? " bad" : S.outbox.length ? " wait" : "");
 }
 
 const photoUrl = u => typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/product-images/`) ? u : "";
@@ -265,7 +290,7 @@ function renderSell() {
   const inCart = Object.fromEntries(cart.map(l => [l.uid, l.qty]));
   main.innerHTML = `<div class="filters"><input id="search" type="search" placeholder="Search products" value="${esc(view.search)}"></div>
     ${cats.length ? `<div class="chips"><button data-c="" class="${!view.category ? "on" : ""}">All</button>${cats.map(c => `<button data-c="${esc(c)}" class="${view.category === c ? "on" : ""}">${esc(c)}</button>`).join("")}</div>` : ""}
-    ${list.length ? `<div class="grid">${list.map(p => `<button class="prod${photoUrl(p.data.image) ? " has-photo" : ""}" data-u="${p.uid}">${photoUrl(p.data.image) ? `<img src="${esc(photoUrl(p.data.image))}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${esc(p.data.name)}<small>${moneyNice(toCents(p.data.price))}</small>${inCart[p.uid] ? `<span class="badge">${inCart[p.uid]}</span>` : ""}</button>`).join("")}</div>`
+    ${list.length ? `<div class="grid">${list.map(p => `<button class="prod${photoUrl(p.data.image) ? " has-photo" : ""}" data-u="${p.uid}">${photoUrl(p.data.image) ? `<img src="${esc(photoUrl(p.data.image))}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : `<span class="ic ${cats.indexOf(p.data.category) % 2 ? "p" : "b"}">${iconFor(p.data.name, p.data.category)}</span>`}<span class="pn">${esc(p.data.name)}</span><small>${moneyNice(toCents(p.data.price))}</small>${inCart[p.uid] ? `<span class="badge">${inCart[p.uid]}</span>` : ""}</button>`).join("")}</div>`
       : `<div class="empty">${products().length ? "No products match." : "No products yet. Add them on the shop PC in Products."}</div>`}`;
   const s = document.getElementById("search");
   s.oninput = () => { view.search = s.value; const pos = s.selectionStart; renderSell(); const n = document.getElementById("search"); n.focus(); n.setSelectionRange(pos, pos); };
@@ -294,7 +319,7 @@ function renderCart() {
         <button data-m="${i}">−</button><input inputmode="numeric" data-q="${i}" value="${l.qty}"><button data-p="${i}">+</button>
         </div><div class="line" style="grid-template-columns:1fr auto;border:0;padding-top:0"><span></span><span class="tot">${moneyNice(l.price * BigInt(l.qty))}</span></div>`).join("")}
       <div class="sale muted"><span>Subtotal ${moneyNice(t.sub)} · Tax (${esc(t.rate)}%) ${moneyNice(t.tax)}</span><button class="btn ghost" id="clear" style="padding:6px 10px">Clear</button></div></div>` : ""}
-    <div class="pay">${PAYMENTS.map(m => `<button data-pay="${m}">${m}</button>`).join("")}</div>`;
+    <div class="pay">${PAYMENTS.map(m => `<button data-pay="${m}" class="pm-${m.toLowerCase()}">${ICON_PAY[m] || ""}${m}</button>`).join("")}</div>`;
   document.getElementById("tog").onclick = () => { view.cartOpen = !view.cartOpen; renderCart(); };
   bar.querySelectorAll("[data-m]").forEach(b => (b.onclick = () => { const l = cart[b.dataset.m]; l.qty--; if (l.qty <= 0) cart.splice(b.dataset.m, 1); renderSell(); }));
   bar.querySelectorAll("[data-p]").forEach(b => (b.onclick = () => { cart[b.dataset.p].qty++; renderSell(); }));
@@ -414,11 +439,11 @@ function renderOrders() {
   const done = webOrders().filter(o => o.data.status !== "new").slice(0, 15);
   const card = o => {
     const d = o.data, c = d.customer || {};
-    return `<div class="panel order"><div class="ohead"><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
-      <div class="muted">${esc(String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
+    return `<div class="panel order"><div class="ohead"><i class="av">${initial(c.name)}</i><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
+      <div class="muted">${esc(String(d.created_at).slice(0, 10) === todayStr() ? "Today " + String(d.created_at).slice(11, 16) : String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
-      <div class="sale"><b>${d.paid ? `Paid online (${esc(d.payment || "")})` : "Total (pay at the shop)"}</b><b>${moneyNice(toCents(d.total))}</b></div>
+      <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">Paid online${d.payment ? " · " + esc(d.payment) : ""}</span>` : `<span class="chip due">Pay at the shop</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
       ${d.status === "new" ? (d.paid ? `<button class="btn pink wide" data-handed="${o.uid}" style="margin-top:10px">Handed over to customer</button>`
         : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">Collected: take payment</button></div>`)
         : `<div class="muted">${d.status === "collected" ? "Collected" : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
@@ -467,11 +492,11 @@ function renderToday() {
   }
   const waiting = new Set(S.outbox.map(r => r.uid));
   document.getElementById("main").innerHTML = `
-    <div class="panel"><h3>${owner ? "Shop total today" : "Your sales today"}</h3><div class="kpi">${moneyNice(total)}</div>
-      <div class="muted">${live.length} sale${live.length === 1 ? "" : "s"}</div></div>
-    <div class="panel"><h3>By payment method</h3><div class="split">${Object.keys(by).map(p => `<div>${esc(p)}<b>${moneyNice(by[p])}</b></div>`).join("")}</div></div>
+    <div class="panel kpi-card"><h3>${owner ? "Shop total today" : "Your sales today"}</h3><div class="kpi">${moneyNice(total)}</div>
+      <div class="kpi-sub">${live.length} sale${live.length === 1 ? "" : "s"}</div></div>
+    <div class="panel"><h3>By payment method</h3><div class="split">${Object.keys(by).map(p => `<div class="pm-${p.toLowerCase()}">${ICON_PAY[p] || ""}<span>${esc(p)}</span><b>${moneyNice(by[p])}</b></div>`).join("")}</div></div>
     ${owner && Object.keys(byStaff).length ? `<div class="panel"><h3>By staff member</h3>${Object.entries(byStaff).sort((a, b) => (b[1] > a[1] ? 1 : -1))
-      .map(([n, c]) => `<div class="sale"><span>${esc(n)}</span><b>${moneyNice(c)}</b></div>`).join("")}</div>` : ""}
+      .map(([n, c]) => `<div class="staffrow"><i class="av">${initial(n)}</i><div><div class="sale"><span>${esc(n)}</span><b>${moneyNice(c)}</b></div><div class="bar"><span style="width:${total ? Number(c * 100n / total) : 0}%"></span></div></div></div>`).join("")}</div>` : ""}
     <div class="panel"><h3>Sales</h3>${list.length ? list.map(s => `<div class="sale" data-u="${s.uid}"><span>${s.data.created_at.slice(11, 16)} · ${esc(s.data.payment)}${owner ? " · " + esc(s.data.staff_name) : ""}
         ${waiting.has(s.uid) ? `<div class="pending">Waiting to send</div>` : ""}${s.data.voided ? `<div class="void">Undone</div>` : ""}</span><b>${moneyNice(toCents(s.data.total))}</b></div>`).join("")
       : `<div class="muted">No sales yet today.</div>`}</div>
