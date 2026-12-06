@@ -40,6 +40,18 @@ class PhotoRecords(unittest.TestCase):
         self.assertEqual((str(got.price), got.image), ("3.00", "https://example/bag.jpg"))
 
 
+    def test_two_changes_in_the_same_clock_tick_both_spread(self):
+        # Windows' clock can return the same time for quick changes
+        from shopsales import db as dbmod
+        a, b = ShopDB(":memory:"), ShopDB(":memory:")
+        with mock.patch.object(dbmod, "now_utc", lambda: "2026-12-06T10:00:00.000000+00:00"):
+            p = a.add_product("Box", "5")
+            b.merge(a.records(0))
+            a.update_product(p.id, "Box", "6", "", False)
+        b.merge(a.records(0))
+        self.assertEqual(str(b.list_products()[0].price), "6.00")
+
+
 class PreparePhoto(unittest.TestCase):
     def test_shrinks_and_makes_jpeg(self):
         with tempfile.TemporaryDirectory() as d:

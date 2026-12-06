@@ -244,8 +244,18 @@ class ShopDB:
 
     def _touch(self, table: str, row_id, key_col: str = "id"):
         """Mark a row as changed here, now, so it gets sent to the other PCs."""
+        stamp = now_utc()
+        row = self.conn.execute(f"SELECT updated_at FROM {table} WHERE {key_col} = ?", (row_id,)).fetchone()
+        if row and row[0] and stamp <= row[0]:
+            # Windows' clock can give the same time twice in a row; a change must always be newer
+            # than the one before it, or the other PCs would ignore it.
+            try:
+                stamp = (datetime.fromisoformat(row[0]) + timedelta(microseconds=1)).isoformat(
+                    timespec="microseconds")
+            except ValueError:
+                pass
         self.conn.execute(f"UPDATE {table} SET updated_at = ?, device = ?, lseq = ? WHERE {key_col} = ?",
-                          (now_utc(), self.device_id, self._next_lseq(), row_id))
+                          (stamp, self.device_id, self._next_lseq(), row_id))
 
     def close(self):
         self.conn.close()
