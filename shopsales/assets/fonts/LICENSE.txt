@@ -1,0 +1,3 @@
+Outfit and Figtree are licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org).
+Outfit: Copyright 2021 The Outfit Project Authors. Figtree: Copyright 2022 The Figtree Project Authors.
+The files here are fixed-weight instances made from the variable fonts used on the shop website.

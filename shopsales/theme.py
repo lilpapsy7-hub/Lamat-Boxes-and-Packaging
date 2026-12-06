@@ -1,28 +1,57 @@
-"""Look of the app: blue, pink and white, with paper bags and boxes in the background."""
+"""Look of the app: the Lamat look (royal blue, pink and white, Outfit and Figtree fonts),
+with paper bags and boxes in the background. Matches the shop website and staff app."""
 from __future__ import annotations
 
 import math
 import random
+import sys
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
 
-BLUE = "#2F6FDE"
-BLUE_DARK = "#1F4FA8"
-BLUE_LIGHT = "#E6EEFC"
-PINK = "#EC5B9A"
-PINK_DARK = "#C93F7D"
-PINK_LIGHT = "#FDE8F1"
+HEADER = "#1D3FC4"      # header and main blue
+BLUE = "#2457D6"        # Lamat blue: buttons, table headings
+BLUE_DARK = "#1D3FC4"
+BLUE_LIGHT = "#EAF0FD"  # soft blue
+PINK = "#D23A76"        # pink actions
+PINK_DARK = "#B42A62"   # pink hover / pressed
+PINK_LIGHT = "#FDEDF4"  # soft pink
 WHITE = "#FFFFFF"
-INK = "#1D2440"
-MUTED = "#6B7290"
-LINE = "#D7DDF0"
-BACKDROP = "#F4F7FF"
+INK = "#14286B"         # dark navy text
+MUTED = "#5E6787"
+LINE = "#E3E8F3"
+BACKDROP = "#F6F8FD"    # page background
 
 # pattern colours: soft, so the pattern never fights with text
-BAG_COLOURS = ("#C9DAFA", "#F9CFE1", "#DCE7FC", "#FBDDEA")
-EDGE_COLOURS = ("#A9C2F2", "#F2AFCB")
+BAG_COLOURS = ("#D3DEFA", "#F8D2E2", "#E1E8FC", "#FADFEA")
+EDGE_COLOURS = ("#AFC2F3", "#EBA6C4")
 
-FONT = "Segoe UI"
+FONT = "Figtree"        # body text
+HEAD = "Outfit"         # headings, buttons, totals
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def load_fonts():
+    """Make the bundled Outfit and Figtree fonts available to this app only (nothing is installed)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        for f in (ASSETS / "fonts").glob("*.ttf"):
+            ctypes.windll.gdi32.AddFontResourceExW(str(f), 0x10, 0)  # FR_PRIVATE
+    except Exception:
+        pass  # the app still works with the system font
+
+
+def set_icon(root: tk.Tk):
+    try:
+        if sys.platform == "win32" and (ASSETS / "ShopSales.ico").exists():
+            root.iconbitmap(default=str(ASSETS / "ShopSales.ico"))
+        else:
+            root._icon = tk.PhotoImage(file=str(ASSETS / "icon.png"))
+            root.iconphoto(True, root._icon)
+    except Exception:
+        pass
 
 
 def apply_style(root: tk.Tk):
@@ -37,53 +66,53 @@ def apply_style(root: tk.Tk):
     style.configure("TLabel", background=WHITE, foreground=INK)
     style.configure("Muted.TLabel", foreground=MUTED)
     style.configure("TLabelframe", background=WHITE, bordercolor=LINE, relief="solid")
-    style.configure("TLabelframe.Label", background=WHITE, foreground=BLUE_DARK, font=(FONT, 10, "bold"))
+    style.configure("TLabelframe.Label", background=WHITE, foreground=BLUE_DARK, font=(HEAD, 10, "bold"))
     style.configure("TCheckbutton", background=WHITE)
     style.configure("TSeparator", background=LINE)
 
     style.configure("TButton", background=BLUE, foreground=WHITE, bordercolor=BLUE, lightcolor=BLUE,
-                    darkcolor=BLUE_DARK, padding=(10, 5), font=(FONT, 10, "bold"), relief="flat")
-    style.map("TButton", background=[("pressed", BLUE_DARK), ("active", "#4A84EA"), ("disabled", "#AFC4EE")],
+                    darkcolor=BLUE_DARK, padding=(10, 5), font=(HEAD, 10, "bold"), relief="flat")
+    style.map("TButton", background=[("pressed", BLUE_DARK), ("active", HEADER), ("disabled", "#AFC4EE")],
               foreground=[("disabled", WHITE)])
     style.configure("Pink.TButton", background=PINK, bordercolor=PINK, lightcolor=PINK, darkcolor=PINK_DARK)
-    style.map("Pink.TButton", background=[("pressed", PINK_DARK), ("active", "#F178AE")])
+    style.map("Pink.TButton", background=[("pressed", PINK_DARK), ("active", PINK_DARK)])
     style.configure("Pay.TButton", background=PINK, bordercolor=PINK, lightcolor=PINK, darkcolor=PINK_DARK,
-                    padding=(10, 14), font=(FONT, 12, "bold"))
-    style.map("Pay.TButton", background=[("pressed", PINK_DARK), ("active", "#F178AE")])
-    style.configure("Product.TButton", background=WHITE, foreground=BLUE_DARK, bordercolor="#BFD0F5",
-                    lightcolor=WHITE, darkcolor="#BFD0F5", padding=(6, 16), font=(FONT, 11, "bold"))
+                    padding=(10, 14), font=(HEAD, 12, "bold"))
+    style.map("Pay.TButton", background=[("pressed", PINK_DARK), ("active", PINK_DARK)])
+    style.configure("Product.TButton", background=WHITE, foreground=BLUE_DARK, bordercolor="#C9D5F3",
+                    lightcolor=WHITE, darkcolor="#C9D5F3", padding=(6, 16), font=(HEAD, 11, "bold"))
     style.map("Product.TButton", background=[("pressed", PINK_LIGHT), ("active", BLUE_LIGHT)],
               bordercolor=[("active", PINK)])
     style.configure("Ghost.TButton", background=WHITE, foreground=BLUE_DARK, bordercolor=LINE,
                     lightcolor=WHITE, darkcolor=LINE)
     style.map("Ghost.TButton", background=[("active", BLUE_LIGHT)])
 
-    style.configure("TEntry", fieldbackground=WHITE, bordercolor="#BFD0F5", lightcolor=WHITE, padding=4)
+    style.configure("TEntry", fieldbackground=WHITE, bordercolor="#C9D5F3", lightcolor=WHITE, padding=4)
     style.map("TEntry", bordercolor=[("focus", PINK)], lightcolor=[("focus", PINK)])
     style.configure("TCombobox", fieldbackground=WHITE, background=BLUE_LIGHT, arrowcolor=BLUE_DARK,
-                    bordercolor="#BFD0F5", padding=3)
+                    bordercolor="#C9D5F3", padding=3)
     style.map("TCombobox", fieldbackground=[("readonly", WHITE)], bordercolor=[("focus", PINK)])
 
     style.configure("TNotebook", background=WHITE, bordercolor=LINE, tabmargins=(6, 6, 6, 0))
     style.configure("TNotebook.Tab", background=BLUE_LIGHT, foreground=BLUE_DARK, padding=(14, 7),
-                    font=(FONT, 10, "bold"), bordercolor=LINE, lightcolor=BLUE_LIGHT)
+                    font=(HEAD, 10, "bold"), bordercolor=LINE, lightcolor=BLUE_LIGHT)
     style.map("TNotebook.Tab", background=[("selected", PINK)], foreground=[("selected", WHITE)],
               lightcolor=[("selected", PINK)])
 
     style.configure("Treeview", background=WHITE, fieldbackground=WHITE, foreground=INK, rowheight=26,
                     bordercolor=LINE)
     style.map("Treeview", background=[("selected", PINK_LIGHT)], foreground=[("selected", INK)])
-    style.configure("Treeview.Heading", background=BLUE, foreground=WHITE, font=(FONT, 10, "bold"),
+    style.configure("Treeview.Heading", background=BLUE, foreground=WHITE, font=(HEAD, 10, "bold"),
                     bordercolor=BLUE, lightcolor=BLUE, darkcolor=BLUE_DARK, relief="flat")
     style.map("Treeview.Heading", background=[("active", BLUE_DARK)])
     style.configure("Vertical.TScrollbar", background=BLUE_LIGHT, arrowcolor=BLUE_DARK, bordercolor=LINE)
 
-    style.configure("Header.TFrame", background=BLUE)
-    style.configure("Header.TLabel", background=BLUE, foreground=WHITE, font=(FONT, 16, "bold"))
-    style.configure("HeaderSmall.TLabel", background=BLUE, foreground="#DCE6FB", font=(FONT, 10))
+    style.configure("Header.TFrame", background=HEADER)
+    style.configure("Header.TLabel", background=HEADER, foreground=WHITE, font=(HEAD, 17, "bold"))
+    style.configure("HeaderSmall.TLabel", background=HEADER, foreground="#DCE6FB", font=(FONT, 10))
     style.configure("Header.TButton", background=PINK, bordercolor=PINK, lightcolor=PINK, darkcolor=PINK_DARK)
-    style.map("Header.TButton", background=[("active", "#F178AE")])
-    style.configure("Status.TLabel", background=BLUE_DARK, foreground="#DCE6FB", padding=(10, 3))
+    style.map("Header.TButton", background=[("active", PINK_DARK)])
+    style.configure("Status.TLabel", background=INK, foreground="#DCE6FB", padding=(10, 3))
 
 
 # ---------------------------------------------------------------- background pattern
@@ -139,7 +168,7 @@ def draw_pattern(c: tk.Canvas, width: int, height: int, seed: int = 7):
             size = rnd.uniform(52, 72)
             angle = math.radians(rnd.uniform(-14, 14))
             fill = rnd.choice(BAG_COLOURS)
-            edge = EDGE_COLOURS[0] if fill in ("#C9DAFA", "#DCE7FC") else EDGE_COLOURS[1]
+            edge = EDGE_COLOURS[0] if fill in BAG_COLOURS[0::2] else EDGE_COLOURS[1]
             (_bag if (row + col) % 2 else _box)(c, jx, jy, size, fill, edge, angle)
     c.tag_lower("bg")
 

@@ -15,8 +15,8 @@ from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
 
 SYNC_EVERY_MS = 60_000
 
-BIG = ("Segoe UI", 14, "bold")
-TITLE = ("Segoe UI", 20, "bold")
+BIG = (theme.HEAD, 15, "bold")
+TITLE = (theme.HEAD, 22, "bold")
 
 
 def parse_day(text: str) -> date:
@@ -34,6 +34,8 @@ class ShopApp(tk.Tk):
         self.title(f"Shop Sales {__version__}")
         self.geometry("1080x720")
         self.minsize(900, 660)
+        theme.load_fonts()
+        theme.set_icon(self)
         theme.apply_style(self)
         self.option_add("*Toplevel.background", WHITE)
         self.option_add("*Frame.background", WHITE)
@@ -445,7 +447,7 @@ class SellTab(ttk.Frame):
         theme.draw_pattern(c, w, height, seed=11)
         if self.empty_msg:
             c.create_rectangle(20, 20, w - 20, 70, fill=WHITE, outline=theme.LINE)
-            c.create_text(w / 2, 45, text=self.empty_msg, fill=theme.INK, font=("Segoe UI", 10))
+            c.create_text(w / 2, 45, text=self.empty_msg, fill=theme.INK, font=(theme.FONT, 10))
         for i, b in enumerate(self.product_buttons):
             r, col = divmod(i, self.COLUMNS)
             c.create_window(gap + col * (bw + gap), gap + r * (bh + gap), window=b, anchor="nw",
@@ -1121,7 +1123,7 @@ class SyncDialog(tk.Toplevel):
         self.pc_name.insert(0, db.get_local("device_name"))
         self.pc_name.grid(row=1, column=1, sticky="w", pady=4)
 
-        ttk.Label(body, text="Shop folder", font=("Segoe UI", 10, "bold")).grid(row=2, column=0, sticky="w", pady=(12, 0))
+        ttk.Label(body, text="Shop folder", font=(theme.HEAD, 10, "bold")).grid(row=2, column=0, sticky="w", pady=(12, 0))
         ttk.Label(body, text="A folder every PC can open, for example a shared folder on the shop network\n"
                              "(like \\\\SHOP-PC\\ShopSales) or a OneDrive or Google Drive folder. Works without internet "
                              "on the shop network.", wraplength=520, foreground=MUTED).grid(
@@ -1131,7 +1133,7 @@ class SyncDialog(tk.Toplevel):
         self.folder.grid(row=4, column=0, columnspan=2, sticky="we", pady=4)
         ttk.Button(body, text="Browse…", style="Ghost.TButton", command=self.browse).grid(row=4, column=2, padx=(6, 0))
 
-        ttk.Label(body, text="Online", font=("Segoe UI", 10, "bold")).grid(row=5, column=0, sticky="w", pady=(12, 0))
+        ttk.Label(body, text="Online", font=(theme.HEAD, 10, "bold")).grid(row=5, column=0, sticky="w", pady=(12, 0))
         ttk.Label(body, text="Needs internet. Choose a sync code of at least 8 characters and type the same code on "
                              "every PC. The first PC to sync sets the code. Keep it private: anyone with it can see "
                              "your sales.", wraplength=520, foreground=MUTED).grid(
