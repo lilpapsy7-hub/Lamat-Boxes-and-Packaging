@@ -1,0 +1,7 @@
+# Fonts and photos rarely change, so phones can keep them for a while.
+/fonts/*
+  Cache-Control: public, max-age=2592000
+/staff/fonts/*
+  Cache-Control: public, max-age=2592000
+/img/*
+  Cache-Control: public, max-age=604800
