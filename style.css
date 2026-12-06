@@ -1,16 +1,18 @@
+@font-face { font-family: "Outfit"; src: url("fonts/outfit.woff2") format("woff2"); font-weight: 500 800; font-display: swap; }
+@font-face { font-family: "Figtree"; src: url("fonts/figtree.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 :root {
-  --blue: #2F6FDE; --blue-dark: #1F4FA8; --blue-light: #E6EEFC;
-  --pink: #EC5B9A; --pink-dark: #C93F7D; --pink-light: #FDE8F1;
-  --white: #fff; --ink: #1D2440; --muted: #6B7290; --line: #D7DDF0; --backdrop: #F4F7FF;
+  --blue: #1D3FC4; --blue-dark: #14286B; --blue-light: #EAF0FD;
+  --pink: #D23A76; --pink-dark: #B42A62; --pink-light: #FDEDF4;
+  --white: #fff; --ink: #1A2142; --muted: #5E6787; --line: #E3E8F3; --backdrop: #F6F8FD;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; }
 body {
-  font: 16px/1.35 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font: 16px/1.4 "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif;
   color: var(--ink);
-  background: var(--backdrop) url("pattern.svg") repeat;
-  background-size: 240px 240px;
+  background: var(--backdrop);
+  -webkit-font-smoothing: antialiased;
 }
 button { font: inherit; border: 0; border-radius: 12px; cursor: pointer; }
 button:disabled { opacity: .5; }
@@ -29,7 +31,7 @@ input:focus, select:focus { outline: none; border-color: var(--pink); }
 .card { max-width: 420px; margin: 28px auto; background: #fff; border-radius: 20px; padding: 26px 22px;
         box-shadow: 0 6px 24px rgba(31, 79, 168, .12); text-align: center; }
 .card h1 { color: var(--blue-dark); margin: 6px 0 4px; font-size: 26px; }
-.card .logo { width: 110px; height: 80px; }
+.card .logo { width: 72px; height: 72px; }
 .card label { display: block; text-align: left; font-weight: 600; margin: 14px 0 6px; }
 .names { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0 6px; }
 .names button { background: var(--blue-light); color: var(--blue-dark); padding: 10px 14px; font-weight: 700; }
@@ -114,3 +116,5 @@ main { padding: 10px 10px calc(190px + var(--safe-bottom)); }
 .order a { color: var(--blue-dark); font-weight: 700; }
 .order .onote { background: var(--blue-light); border-radius: 8px; padding: 6px 10px; margin: 8px 0 2px; font-style: italic; }
 .olater { color: var(--muted); margin: 18px 4px 6px; font-size: 15px; }
+
+h1, h2, h3 { font-family: "Outfit", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.01em; }

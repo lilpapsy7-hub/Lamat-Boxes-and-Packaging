@@ -17,20 +17,39 @@ const DETAILS_KEY = "shopweb.details.v1";
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
 
-const LOGO = `<svg viewBox="0 0 160 110" aria-hidden="true">
-  <g transform="rotate(-6 55 68)"><path d="M28 50h56v40H28z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/>
-  <path d="M28 50l14-14h56L84 50z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/><path d="M84 50l14-14v40l-14 14z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/>
-  <path d="M52 50h8v20h-8z" fill="#2F6FDE"/></g>
-  <g transform="rotate(8 105 62)"><path d="M78 40h54l4 60H74z" fill="#F9CFE1" stroke="#EC5B9A" stroke-width="3"/>
-  <path d="M93 40c0-22 24-22 24 0" fill="none" stroke="#EC5B9A" stroke-width="4"/></g></svg>`;
+const LOGO = `<svg viewBox="0 0 48 48" aria-hidden="true">
+  <rect width="48" height="48" rx="12" fill="#2457D6"/>
+  <path d="M10 18l14-7 14 7-14 7z" fill="#fff"/><path d="M10 18v14l14 7V25z" fill="#DCE6FC"/><path d="M38 18v14l-14 7V25z" fill="#B9CCF7"/>
+  <path d="M19.5 15.2l14 7v4" fill="none" stroke="#E8508F" stroke-width="3"/>
+  <rect x="29" y="27" width="12" height="13" rx="2" fill="#E8508F"/><path d="M32 28.5v-2a3 3 0 0 1 6 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+
+
+const ICONS = {
+  box: `<path d="M8 20l24-12 24 12-24 12z"/><path d="M8 20v24l24 12V32"/><path d="M56 20v24L32 56"/><path d="M20 14l24 12v8"/>`,
+  bag: `<path d="M14 22h36l-3 34H17z"/><path d="M24 26v-6a8 8 0 0 1 16 0v6"/><path d="M14 22l4-6h28l4 6"/>`,
+  cup: `<path d="M18 22h28l-4 34H22z"/><path d="M15 22h34v-5H15z"/><path d="M22 17l2-6h16l2 6"/><path d="M20 34h24"/>`,
+  food: `<path d="M8 30h48l-5 20H13z"/><path d="M8 30l6-10h36l6 10"/><path d="M20 40h24"/>`,
+  pizza: `<path d="M6 32l26-12 26 12-26 12z"/><path d="M6 32v6l26 12 26-12v-6"/><path d="M26 32a6 3 0 1 0 12 0a6 3 0 1 0-12 0"/>`,
+  gift: `<path d="M12 28h40v26H12z"/><path d="M9 20h46v8H9z"/><path d="M32 20v34"/><path d="M32 20c-4-10-16-9-12-2 2 3 8 2 12 2zm0 0c4-10 16-9 12-2-2 3-8 2-12 2z"/>`,
+  tape: `<circle cx="28" cy="32" r="18"/><circle cx="28" cy="32" r="7"/><path d="M46 32h12v8H40"/>`,
+  tag: `<path d="M10 14h22l22 22-18 18-26-26z"/><circle cx="21" cy="25" r="4"/>`,
+  wrap: `<path d="M10 16h36v32H10z"/><path d="M46 16a6 6 0 0 1 0 12"/><path d="M46 28v20"/><path d="M18 26l8 8M28 26l8 8M18 36l8 8"/>`,
+};
+function iconFor(name, category) {
+  const t = `${name} ${category || ""}`.toLowerCase();
+  const pick = [["pizza", /pizza/], ["cup", /cup|lid|straw|bottle/], ["food", /food|takeaway|take-away|container|bowl|plate|clamshell|\bpacks?\b/],
+    ["gift", /gift|cake|ribbon/], ["tape", /tape/], ["tag", /label|sticker|tag/], ["wrap", /wrap|roll|foil|film|paper sheet|tissue/],
+    ["bag", /bag|sack|pouch/], ["box", /box|carton|case/]].find(([, re]) => re.test(t));
+  return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${ICONS[pick ? pick[0] : "box"]}</svg>`;
+}
 
 const DEMO_CATALOG = {
-  shop_name: "Ama's Corner Shop", tax_rate: "0",
+  shop_name: "Lamat Boxes & Packaging", tax_rate: "0",
   products: [
-    ["Bread (large)", "15.00", "Bakery"], ["Meat pie", "8.00", "Bakery"], ["Sugar bread", "10.00", "Bakery"],
-    ["Coca-Cola 500ml", "9.50", "Drinks"], ["Malta Guinness", "12.00", "Drinks"], ["Voltic water 1.5L", "6.00", "Drinks"], ["Sobolo", "7.00", "Drinks"],
-    ["Rice 5kg", "120.00", "Groceries"], ["Gari 1kg", "18.00", "Groceries"], ["Tomato paste", "5.50", "Groceries"], ["Frytol oil 1L", "45.00", "Groceries"],
-    ["Key soap", "7.00", "Household"], ["Tissue (4 rolls)", "22.00", "Household"],
+    ["Shipping box, small (20 pcs)", "85.00", "Boxes"], ["Shipping box, large (10 pcs)", "120.00", "Boxes"], ["Pizza box 12\" (50 pcs)", "150.00", "Boxes"], ["Cake box with window (10 pcs)", "60.00", "Boxes"],
+    ["Paper bag, pink (50 pcs)", "95.00", "Paper bags"], ["Paper bag, blue (50 pcs)", "95.00", "Paper bags"], ["Gift bag with ribbon (12 pcs)", "48.00", "Paper bags"],
+    ["Takeaway food pack (100 pcs)", "110.00", "Food packaging"], ["Paper cup with lid (50 pcs)", "55.00", "Food packaging"],
+    ["Packing tape", "12.00", "Supplies"], ["Custom labels (100 pcs)", "40.00", "Supplies"], ["Wrapping paper roll", "18.00", "Supplies"],
   ].map(([name, price, category], i) => ({ uid: "demo" + i, name, price, category })),
 };
 
@@ -107,6 +126,7 @@ async function loadCatalog() {
   }
   document.title = `${catalog.shop_name} · Shop online`;
   $("#shop-name").textContent = catalog.shop_name;
+  $("#foot-name").textContent = catalog.shop_name;
   for (const uid of Object.keys(basket)) if (!product(uid)) delete basket[uid]; // sold out or removed
   saveBasket();
   renderChips(); renderProducts(); renderCount();
@@ -119,9 +139,8 @@ function renderChips() {
 }
 function card(p) {
   const qty = basket[p.uid] || 0;
-  const initials = p.name.split(/\s+/).filter(w => /^[\p{L}\d]/u.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-  const tone = [...p.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 2 ? "p" : "b";
-  return `<div class="card"><div class="thumb ${tone}">${esc(initials)}</div>
+  const tone = [...new Set(catalog.products.map(x => x.category || ""))].indexOf(p.category || "") % 2 ? "p" : "b";
+  return `<div class="card"><div class="thumb ${tone}">${iconFor(p.name, p.category)}</div>
     <div class="name">${esc(p.name)}</div><div class="price">${money(toCents(p.price))}</div>
     ${qty ? `<div class="stepper"><button data-m="${esc(p.uid)}" aria-label="One less">−</button><span>${qty}</span><button data-p="${esc(p.uid)}" aria-label="One more">+</button></div>`
           : `<button class="add" data-p="${esc(p.uid)}">Add to basket</button>`}</div>`;
@@ -136,7 +155,7 @@ function renderProducts() {
   const groups = {};
   for (const p of list) (groups[p.category || "Other"] ||= []).push(p);
   const names = Object.keys(groups);
-  $("#products").innerHTML = names.map(g => `${names.length > 1 ? `<h2 class="cat-title">${esc(g)}</h2>` : ""}<div class="grid">${groups[g].map(card).join("")}</div>`).join("");
+  $("#products").innerHTML = names.map(g => `${names.length > 1 ? `<h2 class="cat-title">${esc(g)}<small>${groups[g].length} ${groups[g].length === 1 ? "item" : "items"}</small></h2>` : ""}<div class="grid">${groups[g].map(card).join("")}</div>`).join("");
   $("#products").querySelectorAll("[data-p]").forEach(b => (b.onclick = () => {
     const first = !basket[b.dataset.p];
     setQty(b.dataset.p, (basket[b.dataset.p] || 0) + 1);
@@ -267,6 +286,7 @@ function wirePanel() { $("#drawer").querySelectorAll("[data-close]").forEach(b =
 
 /* ------------------------------------------------------------ start */
 $("#logo").innerHTML = LOGO;
+$("#logo-foot").innerHTML = LOGO;
 $("#open-basket").onclick = () => openPanel("basket");
 $("#search").oninput = e => { filter.search = e.target.value; renderProducts(); };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
@@ -275,7 +295,9 @@ const checkOnline = DEMO ? Promise.resolve(params.has("pay"))
   : call("functions/v1/shop-orders/info").then(r => !!r.pay_online).catch(() => false);
 checkOnline.then(v => {
   onlineAvailable = v;
-  if (v) $("#hero-text").innerHTML = "Pick what you need and pay safely with <b>MoMo</b> or <b>card</b>, or pay when you collect. We'll have it ready for you.";
+  if (v) {
+    $("#hero-text").innerHTML = "Order your packaging online and we'll have it ready. Pay safely with <b>MoMo</b> or <b>card</b> now, or pay when you collect.";
+  }
 });
 loadCatalog().then(() => {
   const ref = params.get("order") || params.get("reference");

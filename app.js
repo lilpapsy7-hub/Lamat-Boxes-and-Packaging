@@ -163,12 +163,11 @@ function toast(msg) {
   t.textContent = msg; t.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600);
 }
-const LOGO = `<svg class="logo" viewBox="0 0 160 110" aria-hidden="true">
-  <g transform="rotate(-6 55 68)"><path d="M28 50h56v40H28z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/>
-  <path d="M28 50l14-14h56L84 50z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/><path d="M84 50l14-14v40l-14 14z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/>
-  <path d="M52 50h8v20h-8z" fill="#2F6FDE"/></g>
-  <g transform="rotate(8 105 62)"><path d="M78 40h54l4 60H74z" fill="#F9CFE1" stroke="#EC5B9A" stroke-width="3"/>
-  <path d="M93 40c0-22 24-22 24 0" fill="none" stroke="#EC5B9A" stroke-width="4"/></g></svg>`;
+const LOGO = `<svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
+  <rect width="48" height="48" rx="12" fill="#2457D6"/>
+  <path d="M10 18l14-7 14 7-14 7z" fill="#fff"/><path d="M10 18v14l14 7V25z" fill="#DCE6FC"/><path d="M38 18v14l-14 7V25z" fill="#B9CCF7"/>
+  <path d="M19.5 15.2l14 7v4" fill="none" stroke="#E8508F" stroke-width="3"/>
+  <rect x="29" y="27" width="12" height="13" rx="2" fill="#E8508F"/><path d="M32 28.5v-2a3 3 0 0 1 6 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`;
 
 let view = { screen: null, tab: "sell", search: "", category: "", cartOpen: false, signName: "", pin: "" };
 let user = null;          // signed-in staff record
