@@ -1,0 +1,1204 @@
+"""Shop Sales: the window app (Tkinter)."""
+from __future__ import annotations
+
+import threading
+import tkinter as tk
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from .db import (CURRENCY, PAYMENT_METHODS, CartLine, Product, ShopDB, ShopError, Staff,
+                 calculate_totals, money)
+from .sync import sync_now
+from . import __version__, theme, updater
+from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
+
+SYNC_EVERY_MS = 60_000
+
+BIG = ("Segoe UI", 14, "bold")
+TITLE = ("Segoe UI", 20, "bold")
+
+
+def parse_day(text: str) -> date:
+    try:
+        return datetime.strptime(text.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise ShopError("Dates must look like 2026-12-06.")
+
+
+class ShopApp(tk.Tk):
+    def __init__(self, db: ShopDB):
+        super().__init__()
+        self.db = db
+        self.user: Staff | None = None
+        self.title(f"Shop Sales {__version__}")
+        self.geometry("1080x720")
+        self.minsize(900, 660)
+        theme.apply_style(self)
+        self.option_add("*Toplevel.background", WHITE)
+        self.option_add("*Frame.background", WHITE)
+        self.report_callback_exception = self._on_error
+        self.status = tk.StringVar(value=db.get_local("last_sync") or "")
+        ttk.Label(self, textvariable=self.status, style="Status.TLabel").pack(side="bottom", fill="x")
+        # the patterned backdrop; every screen sits on it in a white panel
+        self.backdrop = tk.Canvas(self, highlightthickness=0, bg=theme.BACKDROP)
+        self.backdrop.pack(fill="both", expand=True)
+        self.container = ttk.Frame(self.backdrop)
+        self._panel = self.backdrop.create_window(0, 0, window=self.container, anchor="nw")
+        self.card_mode = True
+        self._drawn_size = (0, 0)
+        self.backdrop.bind("<Configure>", lambda _e: self._layout())
+        self._sync_thread: threading.Thread | None = None
+        self._sync_result = None
+        self.show_start()
+        self.after(1500, self._auto_sync)
+        if updater.running_as_exe():
+            self.after(4000, self.check_for_update)
+
+    # ---------- updates ----------
+    def check_for_update(self, quiet: bool = True):
+        result = {}
+
+        def work():
+            result["update"] = updater.check()
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+
+        def wait():
+            if t.is_alive():
+                self.after(300, wait)
+                return
+            upd = result.get("update")
+            if upd:
+                self.offer_update(upd)
+            elif not quiet:
+                messagebox.showinfo("Updates", f"You have the newest version ({__version__}).", parent=self)
+
+        wait()
+
+    def offer_update(self, upd: dict):
+        notes = upd["notes"][:800]
+        if not messagebox.askyesno(
+                "New version", f"Shop Sales {upd['version']} is ready (you have {__version__}).\n\n{notes}\n\n"
+                               "Update now? The app closes for a few seconds and opens again. "
+                               "Your sales are kept.", parent=self):
+            return
+        self.status.set("Downloading the new version…")
+        box = {}
+
+        def work():
+            try:
+                box["path"] = updater.download(upd["url"])
+            except Exception as e:
+                box["error"] = str(e)
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+
+        def wait():
+            if t.is_alive():
+                self.after(300, wait)
+            elif "error" in box:
+                self.status.set("Update failed")
+                messagebox.showerror("Update", f"The update couldn't download: {box['error']}", parent=self)
+            else:
+                self.db.close()
+                updater.install_and_restart(box["path"])
+
+        wait()
+
+    # ---------- syncing in the background ----------
+    def sync_enabled(self) -> bool:
+        return bool(self.db.get_local("sync_folder") or self.db.get_local("sync_code"))
+
+    def request_sync(self, on_done=None):
+        """Start a sync in the background unless one is already running."""
+        if not self.sync_enabled() or (self._sync_thread and self._sync_thread.is_alive()):
+            return False
+        self.status.set("Syncing…")
+
+        def work():
+            try:
+                self._sync_result = (True, sync_now(self.db.path))
+            except ShopError as e:
+                self._sync_result = (False, str(e))
+            except Exception as e:  # never let a sync problem stop selling
+                self._sync_result = (False, f"Sync problem: {e}")
+
+        self._sync_thread = threading.Thread(target=work, daemon=True)
+        self._sync_thread.start()
+        self.after(300, self._check_sync, on_done)
+        return True
+
+    def _check_sync(self, on_done):
+        if self._sync_thread and self._sync_thread.is_alive():
+            self.after(300, self._check_sync, on_done)
+            return
+        ok, msg = self._sync_result or (False, "")
+        self.status.set(msg if ok else f"Not synced: {msg}")
+        for child in self.container.winfo_children():
+            if hasattr(child, "on_synced"):
+                child.on_synced()
+        if on_done:
+            on_done(ok, msg)
+
+    def _auto_sync(self):
+        self.request_sync()
+        self.after(SYNC_EVERY_MS, self._auto_sync)
+
+    def _on_error(self, exc_type, exc, tb):
+        if isinstance(exc, ShopError):
+            messagebox.showerror("Check this", str(exc), parent=self)
+        else:
+            messagebox.showerror("Something went wrong", f"{exc_type.__name__}: {exc}", parent=self)
+
+    def clear(self):
+        for child in self.container.winfo_children():
+            child.destroy()
+
+    def _layout(self):
+        c = self.backdrop
+        w, h = c.winfo_width(), c.winfo_height()
+        if w < 10 or h < 10:
+            return
+        if (w, h) != self._drawn_size:
+            theme.draw_pattern(c, w, h)
+            self._drawn_size = (w, h)
+        if self.card_mode:  # start screens: a centred card with the pattern all around
+            cw, ch = min(640, w - 60), h - 50
+            c.coords(self._panel, (w - cw) // 2, 25)
+        else:  # working screens: nearly full size, the pattern framing them
+            cw, ch = w - 56, h - 48
+            c.coords(self._panel, 28, 24)
+        c.itemconfigure(self._panel, width=cw, height=ch)
+        c.tag_raise(self._panel)
+
+    def show_start(self):
+        self.user = None
+        self.card_mode = True
+        self._layout()
+        self.clear()
+        if self.db.has_owner():
+            SignInScreen(self.container, self).pack(fill="both", expand=True)
+        else:
+            FirstRunScreen(self.container, self).pack(fill="both", expand=True)
+
+    def signed_in(self, user: Staff):
+        self.user = user
+        self.card_mode = False
+        self._layout()
+        self.clear()
+        MainScreen(self.container, self).pack(fill="both", expand=True)
+
+
+# ---------------------------------------------------------------- start screens
+class FirstRunScreen(ttk.Frame):
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master, padding=(40, 24))
+        self.app = app
+        ttk.Label(self, text="Welcome to Shop Sales", font=TITLE, foreground=BLUE_DARK).pack(pady=(10, 8))
+        ttk.Label(self, text="Set up the owner account. You'll add staff and products next.").pack(pady=(0, 20))
+        form = ttk.Frame(self)
+        form.pack()
+        self.shop = ttk.Entry(form, width=30)
+        self.name = ttk.Entry(form, width=30)
+        self.pin = ttk.Entry(form, width=30, show="•")
+        self.pin2 = ttk.Entry(form, width=30, show="•")
+        rows = [("Shop name", self.shop), ("Your name", self.name),
+                ("PIN (4 to 8 digits)", self.pin), ("PIN again", self.pin2)]
+        for i, (label, entry) in enumerate(rows):
+            ttk.Label(form, text=label).grid(row=i, column=0, sticky="w", pady=6, padx=(0, 12))
+            entry.grid(row=i, column=1, pady=6)
+        self.shop.insert(0, app.db.get_setting("shop_name"))
+        ttk.Button(self, text="Create owner and start", style="Pink.TButton", command=self.create).pack(pady=14, ipadx=20)
+        ttk.Separator(self).pack(fill="x", pady=6)
+        ttk.Label(self, text="Already using Shop Sales on another PC?", font=BIG, foreground=PINK_DARK).pack(pady=(4, 4))
+        ttk.Label(self, text="Connect this PC to your shop instead, and your staff, products and sales "
+                             "will be copied here.", wraplength=520, justify="center").pack()
+        ttk.Button(self, text="Join my existing shop…", command=lambda: SyncDialog(self, app, joining=True)
+                   ).pack(pady=10)
+        self.name.focus_set()
+
+    def on_synced(self):
+        if self.app.db.has_owner():
+            self.app.show_start()
+
+    def create(self):
+        if self.pin.get() != self.pin2.get():
+            raise ShopError("The two PINs don't match.")
+        if self.shop.get().strip():
+            self.app.db.set_setting("shop_name", self.shop.get().strip())
+        user = self.app.db.add_staff(self.name.get(), self.pin.get(), "owner")
+        self.app.signed_in(user)
+
+
+class SignInScreen(ttk.Frame):
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master, padding=40)
+        self.app = app
+        theme.logo(self).pack(pady=(40, 0))
+        ttk.Label(self, text=app.db.get_setting("shop_name"), font=TITLE, foreground=BLUE_DARK).pack(pady=(4, 4))
+        ttk.Label(self, text="Sign in to start selling").pack(pady=(0, 20))
+        form = ttk.Frame(self)
+        form.pack()
+        names = [s.name for s in app.db.list_staff(include_inactive=False)]
+        ttk.Label(form, text="Name").grid(row=0, column=0, sticky="w", pady=6, padx=(0, 12))
+        self.name = ttk.Combobox(form, values=names, state="readonly", width=28)
+        self.name.grid(row=0, column=1, pady=6)
+        ttk.Label(form, text="PIN").grid(row=1, column=0, sticky="w", pady=6, padx=(0, 12))
+        self.pin = ttk.Entry(form, width=30, show="•")
+        self.pin.grid(row=1, column=1, pady=6)
+        self.pin.bind("<Return>", lambda _e: self.sign_in())
+        ttk.Button(self, text="Sign in", style="Pink.TButton", command=self.sign_in).pack(pady=20, ipadx=30)
+        if len(names) == 1:
+            self.name.set(names[0])
+            self.pin.focus_set()
+        else:
+            self.name.focus_set()
+
+    def on_synced(self):
+        self.name["values"] = [s.name for s in self.app.db.list_staff(include_inactive=False)]
+
+    def sign_in(self):
+        try:
+            user = self.app.db.sign_in(self.name.get(), self.pin.get())
+        finally:
+            self.pin.delete(0, tk.END)
+        self.app.signed_in(user)
+
+
+# ---------------------------------------------------------------- main
+class MainScreen(ttk.Frame):
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master)
+        self.app = app
+        top = ttk.Frame(self, padding=(14, 10), style="Header.TFrame")
+        top.pack(fill="x")
+        ttk.Label(top, text=app.db.get_setting("shop_name"), style="Header.TLabel").pack(side="left")
+        ttk.Button(top, text="Sign out", style="Header.TButton", command=app.show_start).pack(side="right")
+        role = "Owner" if app.user.is_owner else "Staff"
+        ttk.Label(top, text=f"{app.user.name} ({role})", style="HeaderSmall.TLabel").pack(side="right", padx=12)
+
+        tabs = ttk.Notebook(self)
+        tabs.pack(fill="both", expand=True, padx=8, pady=(6, 8))
+        self.sell = SellTab(tabs, app)
+        self.mine = MySalesTab(tabs, app)
+        tabs.add(self.sell, text="  Sell  ")
+        tabs.add(self.mine, text="  My sales today  ")
+        self.orders = OrdersTab(tabs, app, self)
+        tabs.add(self.orders, text="  Website orders  ")
+        if app.user.is_owner:
+            self.products = ProductsTab(tabs, app)
+            self.reports = ReportsTab(tabs, app)
+            tabs.add(self.products, text="  Products  ")
+            tabs.add(self.reports, text="  Reports  ")
+            tabs.add(SettingsTab(tabs, app), text="  Settings  ")
+        tabs.bind("<<NotebookTabChanged>>", lambda _e: self._refresh(tabs))
+        self.tabs = tabs
+        self.seen_new = app.db.new_web_orders()
+        self.update_orders_title()
+
+    def update_orders_title(self):
+        if not hasattr(self, "seen_new"):
+            return  # still building the screen
+        n = self.app.db.new_web_orders()
+        self.tabs.tab(self.orders, text=f"  Website orders ({n})  " if n else "  Website orders  ")
+        if n > self.seen_new:
+            self.app.bell()
+            self.app.status.set(f"New website order! {n} waiting in the Website orders tab.")
+        self.seen_new = n
+
+    def show_sell(self):
+        self.tabs.select(self.sell)
+
+    def on_synced(self):
+        self.update_orders_title()
+        widget = self.nametowidget(self.tabs.select())
+        if not isinstance(widget, SettingsTab) and hasattr(widget, "refresh"):
+            widget.refresh()
+        if isinstance(widget, SettingsTab):
+            widget.show_sync_status()
+
+    def _refresh(self, tabs):
+        widget = self.nametowidget(tabs.select())
+        if hasattr(widget, "refresh"):
+            widget.refresh()
+
+
+# ---------------------------------------------------------------- sell
+class SellTab(ttk.Frame):
+    COLUMNS = 3
+
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master, padding=8)
+        self.app = app
+        self.cart: list[CartLine] = []
+        self.columnconfigure(0, weight=3)
+        self.columnconfigure(1, weight=2)
+        self.rowconfigure(0, weight=1)
+
+        # left: product picker
+        left = ttk.Frame(self)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        bar = ttk.Frame(left)
+        bar.pack(fill="x", pady=(0, 6))
+        ttk.Label(bar, text="Search").pack(side="left")
+        self.search = tk.StringVar()
+        self.search.trace_add("write", lambda *_: self.draw_products())
+        entry = ttk.Entry(bar, textvariable=self.search)
+        entry.pack(side="left", fill="x", expand=True, padx=6)
+        ttk.Label(bar, text="Category").pack(side="left")
+        self.category = ttk.Combobox(bar, state="readonly", width=14)
+        self.category.pack(side="left", padx=(6, 0))
+        self.category.bind("<<ComboboxSelected>>", lambda _e: self.draw_products())
+
+        # product buttons sit straight on a canvas, so the bags-and-boxes pattern shows between them
+        self.pcanvas = canvas = tk.Canvas(left, highlightthickness=1, highlightbackground=theme.LINE,
+                                          bg=theme.BACKDROP)
+        scroll = ttk.Scrollbar(left, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
+        canvas.bind("<Configure>", lambda _e: self.layout_products())
+        self.product_buttons: list[ttk.Button] = []
+
+        # right: cart
+        self.ringing: str | None = None  # the website order being paid for, if any
+        right = ttk.LabelFrame(self, text="Cart", padding=8)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=1)
+        self.table = ttk.Treeview(right, columns=("name", "qty", "total"), show="headings", height=10)
+        for col, text, width, anchor in (("name", "Item", 160, "w"), ("qty", "Qty", 50, "center"),
+                                         ("total", "Total", 100, "e")):
+            self.table.heading(col, text=text)
+            self.table.column(col, width=width, anchor=anchor)
+        self.table.grid(row=0, column=0, sticky="nsew")
+        btns = ttk.Frame(right)
+        btns.grid(row=1, column=0, sticky="ew", pady=6)
+        ttk.Button(btns, text="+1", width=4, command=lambda: self.change_qty(1)).pack(side="left")
+        ttk.Button(btns, text="−1", width=4, command=lambda: self.change_qty(-1)).pack(side="left", padx=4)
+        ttk.Label(btns, text="Qty").pack(side="left", padx=(8, 2))
+        self.qty_entry = ttk.Entry(btns, width=6, justify="center")
+        self.qty_entry.pack(side="left")
+        self.qty_entry.bind("<Return>", lambda _e: self.set_qty())
+        ttk.Button(btns, text="Set", width=4, command=self.set_qty).pack(side="left", padx=(2, 8))
+        ttk.Button(btns, text="Remove", style="Ghost.TButton", command=self.remove_line).pack(side="left")
+        self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_selected_qty())
+        self.table.bind("<Double-1>", lambda _e: (self.qty_entry.focus_set(),
+                                                   self.qty_entry.select_range(0, tk.END)))
+        ttk.Button(btns, text="Clear cart", style="Ghost.TButton", command=self.clear_cart).pack(side="right")
+
+        sums = ttk.Frame(right)
+        sums.grid(row=2, column=0, sticky="ew")
+        sums.columnconfigure(1, weight=1)
+        self.sub_lbl, self.tax_lbl, self.total_lbl = ttk.Label(sums), ttk.Label(sums), ttk.Label(sums, font=BIG, foreground=PINK_DARK)
+        self.tax_name = ttk.Label(sums)
+        ttk.Label(sums, text="Subtotal").grid(row=0, column=0, sticky="w")
+        self.sub_lbl.grid(row=0, column=1, sticky="e")
+        self.tax_name.grid(row=1, column=0, sticky="w")
+        self.tax_lbl.grid(row=1, column=1, sticky="e")
+        ttk.Label(sums, text="Total", font=BIG, foreground=PINK_DARK).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self.total_lbl.grid(row=2, column=1, sticky="e", pady=(4, 0))
+
+        pay = ttk.Frame(right)
+        pay.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        for i, method in enumerate(PAYMENT_METHODS):
+            pay.columnconfigure(i, weight=1)
+            ttk.Button(pay, text=f"Paid by {method}", style="Pay.TButton",
+                       command=lambda m=method: self.charge(m)).grid(row=0, column=i, sticky="ew", padx=2)
+        self.refresh()
+        entry.focus_set()
+
+    def refresh(self):
+        cats = self.app.db.categories()
+        self.category["values"] = ["All"] + cats
+        if self.category.get() not in self.category["values"]:
+            self.category.set("All")
+        self.draw_products()
+        self.draw_cart()
+
+    def draw_products(self):
+        for b in self.product_buttons:
+            b.destroy()
+        cat = self.category.get()
+        products = self.app.db.list_products(search=self.search.get(),
+                                             category="" if cat in ("", "All") else cat)
+        self.empty_msg = "" if products else (
+            "No products yet. The owner can add them in the Products tab."
+            if not self.search.get() else "No products match.")
+        self.product_buttons = [
+            ttk.Button(self.pcanvas, text=f"{p.name}\n{money(p.price)}", style="Product.TButton",
+                       command=lambda p=p: self.add(p)) for p in products]
+        self.layout_products()
+
+    def layout_products(self):
+        c = self.pcanvas
+        w = max(c.winfo_width(), 200)
+        gap, bh = 10, 74
+        bw = (w - gap * (self.COLUMNS + 1)) / self.COLUMNS
+        rows = (len(self.product_buttons) + self.COLUMNS - 1) // self.COLUMNS
+        height = max(c.winfo_height(), int(gap + rows * (bh + gap)))
+        c.delete("all")
+        theme.draw_pattern(c, w, height, seed=11)
+        if self.empty_msg:
+            c.create_rectangle(20, 20, w - 20, 70, fill=WHITE, outline=theme.LINE)
+            c.create_text(w / 2, 45, text=self.empty_msg, fill=theme.INK, font=("Segoe UI", 10))
+        for i, b in enumerate(self.product_buttons):
+            r, col = divmod(i, self.COLUMNS)
+            c.create_window(gap + col * (bw + gap), gap + r * (bh + gap), window=b, anchor="nw",
+                            width=bw, height=bh)
+        c.configure(scrollregion=(0, 0, w, height))
+
+    def add(self, product: Product):
+        for line in self.cart:
+            if line.product_id == product.id:
+                line.quantity += 1
+                break
+        else:
+            self.cart.append(CartLine(product.id, product.name, product.price, 1))
+        self.draw_cart(select=product.id)
+
+    def _selected_index(self):
+        sel = self.table.selection()
+        return self.table.index(sel[0]) if sel else None
+
+    def change_qty(self, delta):
+        i = self._selected_index()
+        if i is None:
+            return
+        line = self.cart[i]
+        line.quantity += delta
+        if line.quantity <= 0:
+            del self.cart[i]
+        self.draw_cart(select=line.product_id)
+
+    def show_selected_qty(self):
+        i = self._selected_index()
+        self.qty_entry.delete(0, tk.END)
+        if i is not None and i < len(self.cart):
+            self.qty_entry.insert(0, str(self.cart[i].quantity))
+
+    def set_qty(self):
+        i = self._selected_index()
+        if i is None:
+            raise ShopError("Select an item in the cart first.")
+        text = self.qty_entry.get().strip()
+        if not text.isdigit():
+            raise ShopError("Quantity must be a whole number, like 3. Use 0 to remove the item.")
+        line = self.cart[i]
+        line.quantity = int(text)
+        if line.quantity == 0:
+            del self.cart[i]
+        self.draw_cart(select=line.product_id)
+
+    def remove_line(self):
+        i = self._selected_index()
+        if i is not None:
+            del self.cart[i]
+            self.draw_cart()
+
+    def clear_cart(self):
+        if self.cart and messagebox.askyesno("Clear cart", "Remove everything from the cart?", parent=self):
+            self.cart.clear()
+            self.ringing = None
+            self.draw_cart()
+
+    def load_web_order(self, uid: str):
+        if self.cart and not self.ringing and not messagebox.askyesno(
+                "Cart not empty", "The cart has items in it. Replace them with this website order?", parent=self):
+            return False
+        self.cart = self.app.db.cart_for_web_order(uid)
+        self.ringing = uid
+        self.draw_cart()
+        return True
+
+    def totals(self):
+        return calculate_totals(((l.price, l.quantity) for l in self.cart), self.app.db.tax_rate)
+
+    def draw_cart(self, select=None):
+        frame = self.table.master
+        if self.ringing:
+            o = self.app.db.get_web_order(self.ringing)
+            frame.config(text=f"Cart: website order {o.get('reference', '')} for {o.get('customer', {}).get('name', '')}")
+        else:
+            frame.config(text="Cart")
+        self.table.delete(*self.table.get_children())
+        for line in self.cart:
+            iid = self.table.insert("", tk.END, values=(line.name, line.quantity, money(line.line_total)))
+            if line.product_id == select:
+                self.table.selection_set(iid)
+                self.table.see(iid)
+        sub, tax, total = self.totals()
+        self.sub_lbl.config(text=money(sub))
+        self.tax_name.config(text=f"Tax ({self.app.db.tax_rate}%)")
+        self.tax_lbl.config(text=money(tax))
+        self.total_lbl.config(text=money(total))
+
+    def charge(self, method: str):
+        if not self.cart:
+            raise ShopError("The cart is empty. Tap a product to add it.")
+        _, _, total = self.totals()
+        dialog = PaymentDialog(self, method, total)
+        if dialog.result is None:
+            return
+        cash_given, reference = dialog.result
+        if self.ringing:
+            ref = self.app.db.get_web_order(self.ringing).get("reference", "")
+            reference = " · ".join(x for x in (f"Web order {ref}", reference) if x)
+        sale_id = self.app.db.record_sale(self.app.user, self.cart, method, cash_given, reference,
+                                          web_order_uid=self.ringing)
+        self.cart.clear()
+        self.ringing = None
+        self.draw_cart()
+        self.app.request_sync()
+        ReceiptDialog(self, self.app.db.get_sale(sale_id), self.app.db.get_setting("shop_name"))
+
+
+class PaymentDialog(simpledialog.Dialog):
+    def __init__(self, master, method: str, total: Decimal):
+        self.method, self.total = method, total
+        super().__init__(master, title=f"Paid by {method}")
+
+    def body(self, frame):
+        ttk.Label(frame, text=f"Total to pay: {money(self.total)}", font=BIG).grid(
+            row=0, column=0, columnspan=2, pady=(0, 10))
+        self.entry = ttk.Entry(frame, width=20)
+        self.change = ttk.Label(frame, font=BIG)
+        if self.method == "Cash":
+            ttk.Label(frame, text=f"Cash given ({CURRENCY})").grid(row=1, column=0, sticky="w")
+            self.entry.grid(row=1, column=1, padx=6)
+            ttk.Label(frame, text="Change").grid(row=2, column=0, sticky="w", pady=(8, 0))
+            self.change.grid(row=2, column=1, sticky="e", pady=(8, 0))
+            self.entry.bind("<KeyRelease>", lambda _e: self.update_change())
+            ttk.Label(frame, text="Leave blank if they gave the exact amount.").grid(
+                row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        elif self.method == "MoMo":
+            ttk.Label(frame, text="MoMo reference (optional)").grid(row=1, column=0, sticky="w")
+            self.entry.grid(row=1, column=1, padx=6)
+        else:
+            ttk.Label(frame, text="Card reference (optional)").grid(row=1, column=0, sticky="w")
+            self.entry.grid(row=1, column=1, padx=6)
+        return self.entry
+
+    def update_change(self):
+        try:
+            given = Decimal(self.entry.get().replace(",", ""))
+            diff = given - self.total
+            self.change.config(text=money(diff) if diff >= 0 else "Not enough")
+        except Exception:
+            self.change.config(text="")
+
+    def validate(self):
+        if self.method == "Cash" and self.entry.get().strip():
+            try:
+                given = Decimal(self.entry.get().replace(",", ""))
+            except Exception:
+                messagebox.showerror("Check this", "Cash given must be a number.", parent=self)
+                return False
+            if given < self.total:
+                messagebox.showerror("Check this", f"Cash given is less than {money(self.total)}.", parent=self)
+                return False
+        return True
+
+    def apply(self):
+        text = self.entry.get().strip()
+        self.result = (text or None, "") if self.method == "Cash" else (None, text)
+
+
+class ReceiptDialog(tk.Toplevel):
+    def __init__(self, master, data: dict, shop_name: str):
+        super().__init__(master)
+        sale, items = data["sale"], data["items"]
+        self.title(f"Receipt — sale {sale['id']}")
+        self.transient(master)
+        lines = [shop_name, f"Sale no. {sale['id']}",
+                 sale["created_at"].replace("T", " "), f"Served by {sale['staff_name']}", "-" * 38]
+        for i in items:
+            lines.append(f"{i['quantity']} x {i['name']}")
+            lines.append(f"{'':4}{money(Decimal(i['price']))} each{money(Decimal(i['line_total'])):>18}")
+        lines += ["-" * 38,
+                  f"{'Subtotal':<18}{money(Decimal(sale['subtotal'])):>20}",
+                  f"{'Tax ' + sale['tax_rate'] + '%':<18}{money(Decimal(sale['tax'])):>20}",
+                  f"{'TOTAL':<18}{money(Decimal(sale['total'])):>20}",
+                  f"Paid by {sale['payment']}"]
+        if sale["payment"] == "Cash" and sale["cash_given"]:
+            lines += [f"{'Cash given':<18}{money(Decimal(sale['cash_given'])):>20}",
+                      f"{'Change':<18}{money(Decimal(sale['change_given'])):>20}"]
+        if sale["reference"]:
+            lines.append(f"Reference: {sale['reference']}")
+        text = tk.Text(self, width=40, height=min(28, len(lines) + 1), font=("Consolas", 11))
+        text.insert("1.0", "\n".join(lines))
+        text.config(state="disabled")
+        text.pack(padx=12, pady=12)
+        if sale["payment"] == "Cash" and sale["change_given"]:
+            ttk.Label(self, text=f"Give change: {money(Decimal(sale['change_given']))}", font=BIG).pack()
+        ttk.Button(self, text="Next customer", command=self.destroy).pack(pady=12)
+        self.bind("<Return>", lambda _e: self.destroy())
+        self.grab_set()
+        self.focus_set()
+
+
+# ---------------------------------------------------------------- website orders
+def _short_time(stamp: str) -> str:
+    try:
+        return datetime.fromisoformat(str(stamp)[:19]).strftime("%d %b %H:%M")
+    except ValueError:
+        return str(stamp)[:16]
+
+
+class OrdersTab(ttk.Frame):
+    """Orders customers placed on the shop website. Pay-at-collection orders are rung up through
+    the Sell tab; orders paid online are already a sale and only need handing over."""
+
+    def __init__(self, master, app: ShopApp, main: "MainScreen"):
+        super().__init__(master, padding=8)
+        self.app, self.main = app, main
+        top = ttk.Frame(self)
+        top.pack(fill="x")
+        self.headline = ttk.Label(top, font=BIG, foreground=BLUE_DARK)
+        self.headline.pack(side="left")
+        ttk.Button(top, text="Check for new orders", style="Ghost.TButton",
+                   command=lambda: app.request_sync()).pack(side="right")
+        self.show_all = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top, text="Show finished orders", variable=self.show_all,
+                        command=self.refresh).pack(side="right", padx=10)
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, pady=(8, 0))
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=0)
+        body.rowconfigure(0, weight=1)
+        self.table = ttk.Treeview(body, columns=("time", "ref", "customer", "phone", "total", "pay", "status"),
+                                  show="headings")
+        for c, t, w, a in (("time", "Placed", 95, "w"), ("ref", "Order", 140, "w"), ("customer", "Customer", 100, "w"),
+                           ("phone", "Phone", 100, "w"), ("total", "Total", 90, "e"), ("pay", "Payment", 105, "w"),
+                           ("status", "Status", 110, "w")):
+            self.table.heading(c, text=t)
+            self.table.column(c, width=w, minwidth=60, anchor=a, stretch=c in ("customer", "status"))
+        self.table.grid(row=0, column=0, sticky="nsew")
+        self.table.tag_configure("new", background=theme.PINK_LIGHT)
+        self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_detail())
+
+        side = ttk.LabelFrame(body, text="Order details", padding=10)
+        side.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        self.detail = tk.Text(side, width=34, height=14, font=("Consolas", 10), relief="flat", wrap="word",
+                              bg=theme.BACKDROP)
+        self.detail.pack(fill="both", expand=True)
+        self.detail.config(state="disabled")
+        self.btns = ttk.Frame(side)
+        self.btns.pack(fill="x", pady=(8, 0))
+        self.refresh()
+
+    def refresh(self):
+        orders = self.app.db.list_web_orders()
+        new = [o for o in orders if o.get("status") == "new"]
+        self.headline.config(text=f"{len(new)} new website order{'s' if len(new) != 1 else ''}" if new
+                             else "No new website orders")
+        shown = orders if self.show_all.get() else new
+        keep = self.table.selection()
+        self.table.delete(*self.table.get_children())
+        for o in shown[:300]:
+            c = o.get("customer", {})
+            status = o.get("status", "")
+            label = {"new": "New", "collected": "Collected", "cancelled": "Cancelled"}.get(status, status)
+            if status != "new" and o.get("handled_by"):
+                label += f" by {o['handled_by']}"
+            self.table.insert("", tk.END, iid=o["uid"], tags=("new",) if status == "new" else (), values=(
+                _short_time(o.get("created_at", "")), o.get("reference", ""), c.get("name", ""),
+                c.get("phone", ""), money(Decimal(o.get("total", "0"))),
+                f"Paid ({o.get('payment', '')})" if o.get("paid") else "Pay at shop", label))
+        for iid in keep:
+            if self.table.exists(iid):
+                self.table.selection_set(iid)
+        self.show_detail()
+        self.main.update_orders_title()
+
+    def show_detail(self):
+        for b in self.btns.winfo_children():
+            b.destroy()
+        sel = self.table.selection()
+        self.detail.config(state="normal")
+        self.detail.delete("1.0", tk.END)
+        if not sel:
+            self.detail.insert("1.0", "Click an order to see what the customer wants.")
+            self.detail.config(state="disabled")
+            return
+        o = self.app.db.get_web_order(sel[0])
+        c = o.get("customer", {})
+        lines = [f"Order {o.get('reference', '')}", str(o.get("created_at", "")).replace("T", " "), "",
+                 f"Customer: {c.get('name', '')}", f"Phone:    {c.get('phone', '')}"]
+        if c.get("note"):
+            lines.append(f"Note:     {c['note']}")
+        lines.append("")
+        for i in o.get("items", []):
+            left, right = f"{i['quantity']} x {i['name']}", money(Decimal(i["line_total"]))
+            lines.append(f"{left:<{max(len(left) + 1, 32 - len(right))}}{right}")
+        tot = money(Decimal(o.get("total", "0")))
+        lines += ["", f"{'TOTAL':<{32 - len(tot)}}{tot}",
+                  f"Paid online by {o.get('payment', '')}" if o.get("paid") else "Not paid yet: customer pays at the shop"]
+        if o.get("status") != "new":
+            lines += ["", f"{o.get('status', '').capitalize()} by {o.get('handled_by', '')} "
+                          f"at {str(o.get('handled_at', '')).replace('T', ' ')[:16]}"]
+        self.detail.insert("1.0", "\n".join(lines))
+        self.detail.config(state="disabled")
+        if o.get("status") != "new":
+            return
+        if o.get("paid"):
+            ttk.Button(self.btns, text="Handed over to customer", style="Pink.TButton",
+                       command=lambda: self.finish(o, "collected")).pack(fill="x")
+        else:
+            ttk.Button(self.btns, text="Collected: take payment", style="Pink.TButton",
+                       command=lambda: self.ring(o)).pack(fill="x")
+            ttk.Button(self.btns, text="Cancel order", style="Ghost.TButton",
+                       command=lambda: self.finish(o, "cancelled")).pack(fill="x", pady=(6, 0))
+
+    def ring(self, o):
+        if self.main.sell.load_web_order(o["uid"]):
+            self.main.show_sell()
+            self.app.status.set(f"Order for {o.get('customer', {}).get('name', 'the customer')} is in the cart. "
+                                "Click how they paid.")
+
+    def finish(self, o, status):
+        if status == "cancelled" and not messagebox.askyesno(
+                "Cancel order", "Cancel this website order? The customer has not paid.", parent=self):
+            return
+        self.app.db.finish_web_order(o["uid"], status, self.app.user)
+        self.app.request_sync()
+        self.refresh()
+
+
+# ---------------------------------------------------------------- my sales
+class SalesTable(ttk.Treeview):
+    def __init__(self, master, show_staff=True):
+        cols = ("id", "time", "staff", "payment", "total", "status") if show_staff else \
+               ("id", "time", "payment", "total", "status")
+        super().__init__(master, columns=cols, show="headings")
+        heads = {"id": ("Sale no.", 70), "time": ("Time", 150), "staff": ("Staff", 120),
+                 "payment": ("Paid by", 90), "total": ("Total", 120), "status": ("Status", 160)}
+        for c in cols:
+            self.heading(c, text=heads[c][0])
+            self.column(c, width=heads[c][1], anchor="e" if c == "total" else "w")
+        self.show_staff = show_staff
+
+    def fill(self, sales):
+        self.delete(*self.get_children())
+        for s in sales:
+            vals = [s["id"], s["created_at"].replace("T", " "), s["payment"], money(Decimal(s["total"])),
+                    f"Undone: {s['void_reason']}" if s["voided"] else ""]
+            if self.show_staff:
+                vals.insert(2, s["staff_name"])
+            self.insert("", tk.END, iid=str(s["id"]), values=vals)
+
+
+class MySalesTab(ttk.Frame):
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master, padding=8)
+        self.app = app
+        self.summary = ttk.Label(self, font=BIG)
+        self.summary.pack(anchor="w")
+        self.split = ttk.Label(self)
+        self.split.pack(anchor="w", pady=(2, 8))
+        self.table = SalesTable(self, show_staff=False)
+        self.table.pack(fill="both", expand=True)
+        self.table.bind("<Double-1>", self.open_receipt)
+        ttk.Label(self, text="Double-click a sale to see its receipt.").pack(anchor="w", pady=4)
+        self.refresh()
+
+    def refresh(self):
+        today = date.today()
+        rep = self.app.db.report(today, today, self.app.user.id)
+        self.summary.config(text=f"Today: {rep['count']} sales, {money(rep['total'])}")
+        self.split.config(text="   ".join(f"{m}: {money(v)}" for m, v in rep["by_payment"].items()))
+        self.table.fill(self.app.db.list_sales(today, today, self.app.user.id))
+
+    def open_receipt(self, _e=None):
+        sel = self.table.selection()
+        if sel:
+            ReceiptDialog(self, self.app.db.get_sale(int(sel[0])), self.app.db.get_setting("shop_name"))
+
+
+# ---------------------------------------------------------------- products
+class ProductsTab(ttk.Frame):
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master, padding=8)
+        self.app = app
+        self.editing: int | None = None
+        form = ttk.LabelFrame(self, text="Add or edit a product", padding=8)
+        form.pack(fill="x")
+        self.name, self.price, self.cat = ttk.Entry(form, width=28), ttk.Entry(form, width=10), ttk.Combobox(form, width=16)
+        self.hidden = tk.BooleanVar()
+        for i, (label, w) in enumerate((("Name", self.name), (f"Price ({CURRENCY})", self.price), ("Category", self.cat))):
+            ttk.Label(form, text=label).grid(row=0, column=i * 2, sticky="w", padx=(0 if i == 0 else 10, 4))
+            w.grid(row=0, column=i * 2 + 1)
+        ttk.Checkbutton(form, text="Hidden from Sell", variable=self.hidden).grid(row=0, column=6, padx=10)
+        self.save_btn = ttk.Button(form, text="Add product", command=self.save)
+        self.save_btn.grid(row=0, column=7)
+        ttk.Button(form, text="Cancel", style="Ghost.TButton", command=self.reset).grid(row=0, column=8, padx=4)
+        for w in (self.name, self.price, self.cat):
+            w.bind("<Return>", lambda _e: self.save())
+
+        self.table = ttk.Treeview(self, columns=("name", "price", "cat", "hidden"), show="headings")
+        for c, t, wd in (("name", "Product", 260), ("price", "Price", 120), ("cat", "Category", 160), ("hidden", "Hidden", 80)):
+            self.table.heading(c, text=t)
+            self.table.column(c, width=wd, anchor="e" if c == "price" else "w")
+        self.table.pack(fill="both", expand=True, pady=8)
+        self.table.bind("<Double-1>", self.edit_selected)
+        ttk.Label(self, text="Double-click a product to change it. Hide products you no longer sell; "
+                             "old sales keep their names and prices.").pack(anchor="w")
+        self.refresh()
+
+    def refresh(self):
+        self.table.delete(*self.table.get_children())
+        self.products = {p.id: p for p in self.app.db.list_products(include_hidden=True)}
+        for p in self.products.values():
+            self.table.insert("", tk.END, iid=str(p.id),
+                              values=(p.name, money(p.price), p.category, "Yes" if p.hidden else ""))
+        self.cat["values"] = sorted({p.category for p in self.products.values() if p.category})
+
+    def reset(self):
+        self.editing = None
+        for w in (self.name, self.price):
+            w.delete(0, tk.END)
+        self.cat.set("")
+        self.hidden.set(False)
+        self.save_btn.config(text="Add product")
+        self.name.focus_set()
+
+    def edit_selected(self, _e=None):
+        sel = self.table.selection()
+        if not sel:
+            return
+        p = self.products[int(sel[0])]
+        self.reset()
+        self.editing = p.id
+        self.name.insert(0, p.name)
+        self.price.insert(0, str(p.price))
+        self.cat.set(p.category)
+        self.hidden.set(p.hidden)
+        self.save_btn.config(text="Save changes")
+
+    def save(self):
+        if self.editing is None:
+            self.app.db.add_product(self.name.get(), self.price.get(), self.cat.get())
+        else:
+            self.app.db.update_product(self.editing, self.name.get(), self.price.get(),
+                                       self.cat.get(), self.hidden.get())
+        self.reset()
+        self.refresh()
+
+
+# ---------------------------------------------------------------- reports
+class ReportsTab(ttk.Frame):
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master, padding=8)
+        self.app = app
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        ttk.Label(bar, text="From").pack(side="left")
+        self.start = ttk.Entry(bar, width=12)
+        self.start.pack(side="left", padx=4)
+        ttk.Label(bar, text="To").pack(side="left")
+        self.end = ttk.Entry(bar, width=12)
+        self.end.pack(side="left", padx=4)
+        ttk.Button(bar, text="Show", command=self.refresh).pack(side="left", padx=4)
+        ttk.Button(bar, text="Today", command=lambda: self.set_range(0)).pack(side="left")
+        ttk.Button(bar, text="Last 7 days", command=lambda: self.set_range(6)).pack(side="left", padx=4)
+        ttk.Button(bar, text="Last 30 days", command=lambda: self.set_range(29)).pack(side="left")
+
+        line = ttk.Frame(self)
+        line.pack(fill="x", pady=(10, 4))
+        self.headline = ttk.Label(line, font=BIG, foreground=BLUE_DARK)
+        self.headline.pack(side="left")
+        ttk.Button(line, text="Download CSV", style="Pink.TButton", command=self.export).pack(side="right")
+        ttk.Button(line, text="Undo selected sale", style="Ghost.TButton", command=self.void).pack(side="right", padx=6)
+        boxes = ttk.Frame(self)
+        boxes.pack(fill="x")
+        for i in range(3):
+            boxes.columnconfigure(i, weight=1)
+        self.pay_box = self._box(boxes, "Daily close: by payment method", 0)
+        self.staff_box = self._box(boxes, "By staff member", 1)
+        self.best = ttk.Treeview(self._frame(boxes, "Best sellers", 2), columns=("name", "qty", "value"),
+                                 show="headings", height=6)
+        for c, t, w in (("name", "Product", 140), ("qty", "Qty", 50), ("value", "Sales", 100)):
+            self.best.heading(c, text=t)
+            self.best.column(c, width=w, anchor="w" if c == "name" else "e")
+        self.best.pack(fill="both", expand=True)
+        ttk.Label(self, text="All sales (double-click for the receipt)").pack(anchor="w", pady=(10, 2))
+        self.table = SalesTable(self)
+        self.table.pack(fill="both", expand=True)
+        self.table.bind("<Double-1>", self.open_receipt)
+        self.set_range(0)
+
+    def _frame(self, parent, title, col):
+        f = ttk.LabelFrame(parent, text=title, padding=8)
+        f.grid(row=0, column=col, sticky="nsew", padx=3)
+        return f
+
+    def _box(self, parent, title, col):
+        lbl = ttk.Label(self._frame(parent, title, col), justify="left", font=("Consolas", 11))
+        lbl.pack(anchor="w")
+        return lbl
+
+    def set_range(self, days_back):
+        today = date.today()
+        for w, d in ((self.start, today - timedelta(days=days_back)), (self.end, today)):
+            w.delete(0, tk.END)
+            w.insert(0, d.isoformat())
+        self.refresh()
+
+    def dates(self):
+        start, end = parse_day(self.start.get()), parse_day(self.end.get())
+        if end < start:
+            raise ShopError("The To date is before the From date.")
+        return start, end
+
+    def refresh(self):
+        start, end = self.dates()
+        rep = self.app.db.report(start, end)
+        self.headline.config(text=f"{rep['count']} sales, {money(rep['total'])} (tax {money(rep['tax'])})")
+        self.pay_box.config(text="\n".join(f"{m:<6}{money(v):>18}" for m, v in rep["by_payment"].items()))
+        self.staff_box.config(text="\n".join(f"{n[:12]:<12}{money(v):>16}" for n, v in rep["by_staff"].items())
+                              or "No sales")
+        self.best.delete(*self.best.get_children())
+        for name, qty, value in rep["best_sellers"][:20]:
+            self.best.insert("", tk.END, values=(name, qty, money(value)))
+        self.table.fill(self.app.db.list_sales(start, end))
+
+    def open_receipt(self, _e=None):
+        sel = self.table.selection()
+        if sel:
+            ReceiptDialog(self, self.app.db.get_sale(int(sel[0])), self.app.db.get_setting("shop_name"))
+
+    def void(self):
+        sel = self.table.selection()
+        if not sel:
+            raise ShopError("Select a sale in the list first.")
+        reason = simpledialog.askstring("Undo sale", f"Why undo sale {sel[0]}?", parent=self)
+        if reason is None:
+            return
+        self.app.db.void_sale(int(sel[0]), self.app.user, reason)
+        self.refresh()
+
+    def export(self):
+        start, end = self.dates()
+        path = filedialog.asksaveasfilename(
+            parent=self, defaultextension=".csv", filetypes=[("CSV file", "*.csv")],
+            initialfile=f"sales_{start.isoformat()}_to_{end.isoformat()}.csv")
+        if path:
+            n = self.app.db.export_csv(start, end, path)
+            messagebox.showinfo("Saved", f"Saved {n} item rows to\n{path}", parent=self)
+
+
+# ---------------------------------------------------------------- settings
+class SettingsTab(ttk.Frame):
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master, padding=8)
+        self.app = app
+        shop = ttk.LabelFrame(self, text="Shop", padding=8)
+        shop.pack(fill="x")
+        ttk.Label(shop, text="Shop name").grid(row=0, column=0, sticky="w")
+        self.shop_name = ttk.Entry(shop, width=30)
+        self.shop_name.grid(row=0, column=1, padx=6, pady=3)
+        ttk.Label(shop, text="Tax rate (%)").grid(row=1, column=0, sticky="w")
+        self.tax = ttk.Entry(shop, width=8)
+        self.tax.grid(row=1, column=1, sticky="w", padx=6, pady=3)
+        ttk.Button(shop, text="Save", command=self.save_shop).grid(row=2, column=1, sticky="w", padx=6, pady=4)
+        ttk.Button(shop, text="Check for updates", style="Ghost.TButton",
+                   command=lambda: app.check_for_update(quiet=False)).grid(row=3, column=1, sticky="w", padx=6)
+        ttk.Label(shop, text=f"Version {__version__}\nSales are saved on this PC in:\n{app.db.path}", foreground=MUTED).grid(
+            row=0, column=2, rowspan=3, padx=20, sticky="w")
+
+        share = ttk.LabelFrame(self, text="Sharing sales between PCs", padding=8)
+        share.pack(fill="x", pady=(8, 0))
+        self.sync_info = ttk.Label(share, justify="left")
+        self.sync_info.pack(side="left", anchor="w")
+        ttk.Button(share, text="Sync now", command=self.sync_now).pack(side="right")
+        ttk.Button(share, text="Set up sharing…", command=lambda: SyncDialog(self, app)).pack(side="right", padx=6)
+
+        staff = ttk.LabelFrame(self, text="Staff", padding=8)
+        staff.pack(fill="both", expand=True, pady=8)
+        add = ttk.Frame(staff)
+        add.pack(fill="x")
+        ttk.Label(add, text="Name").pack(side="left")
+        self.s_name = ttk.Entry(add, width=20)
+        self.s_name.pack(side="left", padx=4)
+        ttk.Label(add, text="PIN").pack(side="left")
+        self.s_pin = ttk.Entry(add, width=10, show="•")
+        self.s_pin.pack(side="left", padx=4)
+        self.s_role = ttk.Combobox(add, values=["staff", "owner"], state="readonly", width=8)
+        self.s_role.set("staff")
+        self.s_role.pack(side="left", padx=4)
+        ttk.Button(add, text="Add person", command=self.add_staff).pack(side="left", padx=4)
+
+        self.table = ttk.Treeview(staff, columns=("name", "role", "active"), show="headings", height=8)
+        for c, t in (("name", "Name"), ("role", "Role"), ("active", "Can sign in")):
+            self.table.heading(c, text=t)
+        self.table.pack(fill="both", expand=True, pady=6)
+        row = ttk.Frame(staff)
+        row.pack(fill="x")
+        ttk.Button(row, text="Turn sign-in on/off", command=self.toggle).pack(side="left")
+        ttk.Button(row, text="Reset PIN", command=self.reset_pin).pack(side="left", padx=4)
+        self.refresh()
+
+    def refresh(self):
+        self.shop_name.delete(0, tk.END)
+        self.shop_name.insert(0, self.app.db.get_setting("shop_name"))
+        self.tax.delete(0, tk.END)
+        self.tax.insert(0, self.app.db.get_setting("tax_rate"))
+        self.show_sync_status()
+        self.table.delete(*self.table.get_children())
+        self.staff = {s.id: s for s in self.app.db.list_staff()}
+        for s in self.staff.values():
+            self.table.insert("", tk.END, iid=str(s.id), values=(s.name, s.role, "Yes" if s.active else "No"))
+
+    def show_sync_status(self):
+        db = self.app.db
+        folder, code = db.get_local("sync_folder"), db.get_local("sync_code")
+        lines = [f"This PC: {db.get_local('device_name')}",
+                 f"Shop folder: {folder or 'off'}",
+                 f"Online: {'on' if code else 'off'}",
+                 db.get_local("last_sync") or "Not synced yet"]
+        self.sync_info.config(text="\n".join(lines))
+
+    def sync_now(self):
+        if not self.app.sync_enabled():
+            raise ShopError("Sharing is off. Click Set up sharing first.")
+        self.app.request_sync(on_done=lambda ok, msg: (
+            self.refresh(),
+            messagebox.showinfo("Sync", msg, parent=self) if ok else messagebox.showerror("Sync", msg, parent=self)))
+
+    def save_shop(self):
+        self.app.db.set_tax_rate(self.tax.get())
+        if self.shop_name.get().strip():
+            self.app.db.set_setting("shop_name", self.shop_name.get().strip())
+        messagebox.showinfo("Saved", "Shop settings saved.", parent=self)
+
+    def add_staff(self):
+        self.app.db.add_staff(self.s_name.get(), self.s_pin.get(), self.s_role.get())
+        self.s_name.delete(0, tk.END)
+        self.s_pin.delete(0, tk.END)
+        self.refresh()
+
+    def _selected(self):
+        sel = self.table.selection()
+        if not sel:
+            raise ShopError("Select a person in the list first.")
+        return self.staff[int(sel[0])]
+
+    def toggle(self):
+        s = self._selected()
+        self.app.db.set_staff_active(s.id, not s.active)
+        self.refresh()
+
+    def reset_pin(self):
+        s = self._selected()
+        pin = simpledialog.askstring("Reset PIN", f"New PIN for {s.name} (4 to 8 digits)", parent=self, show="•")
+        if pin is not None:
+            self.app.db.reset_pin(s.id, pin)
+            messagebox.showinfo("Done", f"PIN changed for {s.name}.", parent=self)
+
+
+class SyncDialog(tk.Toplevel):
+    """Set where this PC shares its sales: a shared shop folder, the online database, or both."""
+
+    def __init__(self, master, app: ShopApp, joining: bool = False):
+        super().__init__(master)
+        self.app, self.joining = app, joining
+        self.title("Join my shop" if joining else "Sharing sales between PCs")
+        self.transient(master)
+        self.resizable(False, False)
+        db = app.db
+        body = ttk.Frame(self, padding=16)
+        body.pack(fill="both")
+        ttk.Label(body, text="Use one or both. Every PC in the shop should use the same settings.",
+                  wraplength=520).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+
+        ttk.Label(body, text="This PC's name").grid(row=1, column=0, sticky="w")
+        self.pc_name = ttk.Entry(body, width=40)
+        self.pc_name.insert(0, db.get_local("device_name"))
+        self.pc_name.grid(row=1, column=1, sticky="w", pady=4)
+
+        ttk.Label(body, text="Shop folder", font=("Segoe UI", 10, "bold")).grid(row=2, column=0, sticky="w", pady=(12, 0))
+        ttk.Label(body, text="A folder every PC can open, for example a shared folder on the shop network\n"
+                             "(like \\\\SHOP-PC\\ShopSales) or a OneDrive or Google Drive folder. Works without internet "
+                             "on the shop network.", wraplength=520, foreground=MUTED).grid(
+            row=3, column=0, columnspan=3, sticky="w")
+        self.folder = ttk.Entry(body, width=48)
+        self.folder.insert(0, db.get_local("sync_folder"))
+        self.folder.grid(row=4, column=0, columnspan=2, sticky="we", pady=4)
+        ttk.Button(body, text="Browse…", style="Ghost.TButton", command=self.browse).grid(row=4, column=2, padx=(6, 0))
+
+        ttk.Label(body, text="Online", font=("Segoe UI", 10, "bold")).grid(row=5, column=0, sticky="w", pady=(12, 0))
+        ttk.Label(body, text="Needs internet. Choose a sync code of at least 8 characters and type the same code on "
+                             "every PC. The first PC to sync sets the code. Keep it private: anyone with it can see "
+                             "your sales.", wraplength=520, foreground=MUTED).grid(
+            row=6, column=0, columnspan=3, sticky="w")
+        ttk.Label(body, text="Sync code").grid(row=7, column=0, sticky="w")
+        self.code = ttk.Entry(body, width=30, show="•")
+        self.code.insert(0, db.get_local("sync_code"))
+        self.code.grid(row=7, column=1, sticky="w", pady=4)
+        self.show = tk.BooleanVar()
+        ttk.Checkbutton(body, text="Show", variable=self.show,
+                        command=lambda: self.code.config(show="" if self.show.get() else "•")).grid(row=7, column=2)
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=8, column=0, columnspan=3, sticky="e", pady=(16, 0))
+        self.go = ttk.Button(buttons, text="Join and copy my shop" if joining else "Save and sync", command=self.save)
+        self.go.pack(side="right")
+        ttk.Button(buttons, text="Cancel", style="Ghost.TButton", command=self.destroy).pack(side="right", padx=6)
+        self.msg = ttk.Label(body, foreground=MUTED, wraplength=520)
+        self.msg.grid(row=9, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.grab_set()
+
+    def browse(self):
+        path = filedialog.askdirectory(parent=self, title="Pick the shared shop folder")
+        if path:
+            self.folder.delete(0, tk.END)
+            self.folder.insert(0, path)
+
+    def save(self):
+        folder, code = self.folder.get().strip(), self.code.get().strip()
+        if code and len(code) < 8:
+            raise ShopError("The sync code must be at least 8 characters.")
+        if self.joining and not folder and not code:
+            raise ShopError("Enter the shop folder, the online sync code, or both.")
+        db = self.app.db
+        if self.pc_name.get().strip():
+            db.set_local("device_name", self.pc_name.get().strip())
+        db.set_local("sync_folder", folder)
+        db.set_local("sync_code", code)
+        if not folder and not code:
+            db.set_local("last_sync", "Sharing is off")
+            self.app.status.set("Sharing is off")
+            self.destroy()
+            return
+        self.go.config(state="disabled")
+        self.msg.config(text="Syncing… this can take a minute the first time.")
+        if not self.app.request_sync(on_done=self.done):
+            self.after(1000, self.save)  # a sync was already running; try again when it ends
+
+    def done(self, ok, msg):
+        if not self.winfo_exists():
+            return
+        if ok:
+            if self.joining and not self.app.db.has_owner():
+                self.msg.config(text="Connected, but no shop was found there yet. Check the folder or code, "
+                                     "and that the other PC has synced.")
+                self.go.config(state="normal")
+                return
+            messagebox.showinfo("Sync", msg, parent=self)
+            self.destroy()
+        else:
+            self.msg.config(text=msg)
+            self.go.config(state="normal")
+
+
+def main():
+    db = ShopDB()
+    try:
+        ShopApp(db).mainloop()
+    finally:
+        db.close()
