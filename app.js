@@ -137,10 +137,15 @@ function renderChips() {
     `<button data-c="${esc(c)}" class="${c === filter.category ? "on" : ""}">${c ? esc(c) : "Everything"}</button>`).join("");
   $("#chips").querySelectorAll("button").forEach(b => (b.onclick = () => { filter.category = b.dataset.c; renderChips(); renderProducts(); }));
 }
+// Product photos come from the shop's own storage; anything else is ignored.
+function photoUrl(u) {
+  return typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/product-images/`) ? u : "";
+}
 function card(p) {
   const qty = basket[p.uid] || 0;
   const tone = [...new Set(catalog.products.map(x => x.category || ""))].indexOf(p.category || "") % 2 ? "p" : "b";
-  return `<div class="card"><div class="thumb ${tone}">${iconFor(p.name, p.category)}</div>
+  const img = photoUrl(p.image);
+  return `<div class="card"><div class="thumb ${tone}${img ? " has-photo" : ""}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}</div>
     <div class="name">${esc(p.name)}</div><div class="price">${money(toCents(p.price))}</div>
     ${qty ? `<div class="stepper"><button data-m="${esc(p.uid)}" aria-label="One less">−</button><span>${qty}</span><button data-p="${esc(p.uid)}" aria-label="One more">+</button></div>`
           : `<button class="add" data-p="${esc(p.uid)}">Add to basket</button>`}</div>`;

@@ -118,3 +118,7 @@ main { padding: 10px 10px calc(190px + var(--safe-bottom)); }
 .olater { color: var(--muted); margin: 18px 4px 6px; font-size: 15px; }
 
 h1, h2, h3 { font-family: "Outfit", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.01em; }
+
+/* product photos */
+.prod.has-photo { padding-top: 6px; }
+.prod img { width: 100%; height: 64px; object-fit: cover; border-radius: 8px; margin-bottom: 4px; display: block; }
