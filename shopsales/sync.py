@@ -112,6 +112,89 @@ def online_sync(db: ShopDB, code: str) -> tuple[int, int]:
     return brought, len(records)
 
 
+# ---------------------------------------------------------------- product photos
+PHOTO_MAX_SIDE = 900
+
+
+def prepare_photo(file_path: str) -> bytes:
+    """Shrink a photo to at most 900 px on its longest side and save it as a JPEG."""
+    from io import BytesIO
+
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    try:
+        with Image.open(file_path) as im:
+            im = ImageOps.exif_transpose(im)  # phone photos: turn them the right way up
+            if im.mode in ("RGBA", "LA", "P"):
+                im = im.convert("RGBA")
+                bg = Image.new("RGB", im.size, (255, 255, 255))
+                bg.paste(im, mask=im.split()[-1])
+                im = bg
+            else:
+                im = im.convert("RGB")
+            im.thumbnail((PHOTO_MAX_SIDE, PHOTO_MAX_SIDE))
+            out = BytesIO()
+            im.save(out, "JPEG", quality=82, optimize=True)
+            return out.getvalue()
+    except (UnidentifiedImageError, OSError):
+        raise ShopError("That file isn't a picture this app can open. Use a JPG or PNG photo.")
+
+
+def upload_photo(code: str, product_uid: str, file_path: str) -> str:
+    """Send a product photo to the online photo store. Returns its web address."""
+    import base64
+    if not code:
+        raise ShopError("Switch on Online sharing in Settings first. Photos are stored online "
+                        "so every PC, phone and the website can show them.")
+    body = {"code": code, "product_uid": product_uid, "content_type": "image/jpeg",
+            "data": base64.b64encode(prepare_photo(file_path)).decode()}
+    req = urllib.request.Request(
+        f"{ONLINE_URL}/functions/v1/product-image", data=json.dumps(body).encode(), method="POST",
+        headers={"apikey": ONLINE_KEY, "Authorization": f"Bearer {ONLINE_KEY}",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            url = json.loads(resp.read()).get("url")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read()).get("error", "")
+        except ValueError:
+            msg = ""
+        if e.code == 403:
+            raise ShopError("The online sync code is wrong, so the photo wasn't saved.")
+        raise ShopError(msg or f"The photo couldn't be saved ({e.code}). Try again.")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise ShopError("No internet connection. Connect and try the photo again.")
+    if not url:
+        raise ShopError("The photo couldn't be saved. Try again.")
+    return url
+
+
+def photo_cache_path(db_path: str, url: str) -> Path:
+    import hashlib
+    return Path(db_path).parent / "photos" / (hashlib.sha256(url.encode()).hexdigest()[:24] + ".img")
+
+
+def fetch_photo(db_path: str, url: str) -> Path | None:
+    """Download a product photo once and keep it next to the database. None when offline."""
+    if not url:
+        return None
+    path = photo_cache_path(db_path, url)
+    if path.exists():
+        return path
+    if not url.startswith(ONLINE_URL + "/storage/"):
+        return None  # only fetch photos from our own photo store
+    try:
+        with urllib.request.urlopen(url, timeout=20) as resp:
+            data = resp.read(3 * 1024 * 1024)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+    return path
+
+
 # ---------------------------------------------------------------- both
 def sync_now(db_path: str) -> str:
     """Run one sync using this PC's saved sync settings. Opens its own connection so it can run

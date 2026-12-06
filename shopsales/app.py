@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .db import (CURRENCY, PAYMENT_METHODS, CartLine, Product, ShopDB, ShopError, Staff,
                  calculate_totals, money)
-from .sync import sync_now
+from .sync import fetch_photo, photo_cache_path, prepare_photo, sync_now, upload_photo
 from . import __version__, theme, updater
 from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
 
@@ -52,10 +52,70 @@ class ShopApp(tk.Tk):
         self.backdrop.bind("<Configure>", lambda _e: self._layout())
         self._sync_thread: threading.Thread | None = None
         self._sync_result = None
+        self._photos: dict = {}  # (url, size) -> PhotoImage; Tk needs us to keep them alive
+        self._fetching: set = set()
         self.show_start()
         self.after(1500, self._auto_sync)
         if updater.running_as_exe():
             self.after(4000, self.check_for_update)
+
+    # ---------- background work ----------
+    def in_background(self, work, done, failed=None):
+        """Run work() on another thread, then done(result) or failed(ShopError) back on the window."""
+        box = {}
+
+        def run():
+            try:
+                box["ok"] = work()
+            except ShopError as e:
+                box["err"] = e
+            except Exception as e:  # keep the till running whatever happens
+                box["err"] = ShopError(f"Something went wrong: {e}")
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+
+        def wait():
+            if t.is_alive():
+                self.after(200, wait)
+            elif "err" in box:
+                (failed or (lambda e: messagebox.showerror("Shop Sales", str(e), parent=self)))(box["err"])
+            else:
+                done(box.get("ok"))
+
+        self.after(200, wait)
+
+    # ---------- product photos ----------
+    def photo(self, url: str, size: int, when_ready=None):
+        """A square-fitted thumbnail of a product photo, or None. If the photo isn't on this PC
+        yet it is downloaded in the background and when_ready() is called once it arrives."""
+        if not url:
+            return None
+        key = (url, size)
+        if key in self._photos:
+            return self._photos[key]
+        path = photo_cache_path(self.db.path, url)
+        if path.exists():
+            try:
+                from PIL import Image, ImageTk
+                with Image.open(path) as im:
+                    im = im.convert("RGB")
+                    im.thumbnail((size, size))
+                    self._photos[key] = ImageTk.PhotoImage(im)
+                return self._photos[key]
+            except Exception:
+                return None
+        if url not in self._fetching:
+            self._fetching.add(url)
+            db_path = self.db.path
+
+            def done(got):
+                self._fetching.discard(url)
+                if got and when_ready:
+                    when_ready()
+
+            self.in_background(lambda: fetch_photo(db_path, url), done, lambda _e: self._fetching.discard(url))
+        return None
 
     # ---------- updates ----------
     def check_for_update(self, quiet: bool = True):
@@ -431,15 +491,33 @@ class SellTab(ttk.Frame):
         self.empty_msg = "" if products else (
             "No products yet. The owner can add them in the Products tab."
             if not self.search.get() else "No products match.")
-        self.product_buttons = [
-            ttk.Button(self.pcanvas, text=f"{p.name}\n{money(p.price)}", style="Product.TButton",
-                       command=lambda p=p: self.add(p)) for p in products]
+        self.product_buttons = []
+        for p in products:
+            img = self.app.photo(p.image, 58, when_ready=self._photo_arrived)
+            b = ttk.Button(self.pcanvas, text=f"{p.name}\n{money(p.price)}", style="Product.TButton",
+                           command=lambda p=p: self.add(p))
+            if img is not None:
+                b.configure(image=img, compound="top")
+            self.product_buttons.append(b)
         self.layout_products()
+
+    def _photo_arrived(self):
+        # several photos can arrive together: redraw once
+        if not getattr(self, "_redraw_pending", False):
+            self._redraw_pending = True
+
+            def redraw():
+                self._redraw_pending = False
+                if self.winfo_exists():
+                    self.draw_products()
+
+            self.after(300, redraw)
 
     def layout_products(self):
         c = self.pcanvas
         w = max(c.winfo_width(), 200)
-        gap, bh = 10, 74
+        gap = 10
+        bh = 136 if any(str(b.cget("image")) for b in self.product_buttons) else 74
         bw = (w - gap * (self.COLUMNS + 1)) / self.COLUMNS
         rows = (len(self.product_buttons) + self.COLUMNS - 1) // self.COLUMNS
         height = max(c.winfo_height(), int(gap + rows * (bh + gap)))
@@ -842,23 +920,122 @@ class ProductsTab(ttk.Frame):
         for w in (self.name, self.price, self.cat):
             w.bind("<Return>", lambda _e: self.save())
 
-        self.table = ttk.Treeview(self, columns=("name", "price", "cat", "hidden"), show="headings")
-        for c, t, wd in (("name", "Product", 260), ("price", "Price", 120), ("cat", "Category", 160), ("hidden", "Hidden", 80)):
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, pady=8)
+        self.table = ttk.Treeview(body, columns=("name", "price", "cat", "photo", "hidden"), show="headings")
+        for c, t, wd in (("name", "Product", 240), ("price", "Price", 110), ("cat", "Category", 140),
+                         ("photo", "Photo", 60), ("hidden", "Hidden", 70)):
             self.table.heading(c, text=t)
             self.table.column(c, width=wd, anchor="e" if c == "price" else "w")
-        self.table.pack(fill="both", expand=True, pady=8)
+        self.table.pack(side="left", fill="both", expand=True)
         self.table.bind("<Double-1>", self.edit_selected)
-        ttk.Label(self, text="Double-click a product to change it. Hide products you no longer sell; "
-                             "old sales keep their names and prices.").pack(anchor="w")
+        self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_photo())
+
+        side = ttk.LabelFrame(body, text="Product photo", padding=8)
+        side.pack(side="right", fill="y", padx=(8, 0))
+        self.PHOTO = 190
+        self.photo_box = tk.Canvas(side, width=self.PHOTO, height=self.PHOTO, bg=theme.BLUE_LIGHT,
+                                   highlightthickness=1, highlightbackground=theme.LINE)
+        self.photo_box.pack()
+        self.photo_name = ttk.Label(side, text="", font=(theme.HEAD, 11, "bold"), wraplength=self.PHOTO)
+        self.photo_name.pack(anchor="w", pady=(6, 2))
+        self.choose_btn = ttk.Button(side, text="Choose photo…", style="Pink.TButton", command=self.choose_photo)
+        self.choose_btn.pack(fill="x", pady=(4, 2))
+        self.remove_btn = ttk.Button(side, text="Remove photo", style="Ghost.TButton", command=self.remove_photo)
+        self.remove_btn.pack(fill="x")
+        ttk.Label(side, text="Shows on Sell, the phone app and your website. Needs Online sharing.", wraplength=self.PHOTO, foreground=MUTED,
+                  justify="left").pack(anchor="w", pady=(8, 0))
+        ttk.Label(self, text="Click a product to see or change its photo. Double-click to change its name or price. "
+                             "Hide products you no longer sell; old sales keep their names and prices.").pack(anchor="w")
+        self.busy = False
         self.refresh()
 
-    def refresh(self):
+    # ---------- photos ----------
+    def selected_product(self) -> Product | None:
+        sel = self.table.selection()
+        return self.products.get(int(sel[0])) if sel else None
+
+    def show_photo(self, message: str = ""):
+        c, n = self.photo_box, self.PHOTO
+        c.delete("all")
+        p = self.selected_product()
+        self.photo_name.config(text=p.name if p else "")
+        state = "!disabled" if p and not self.busy else "disabled"
+        self.choose_btn.state([state])
+        self.remove_btn.state([state if p and p.image else "disabled"])
+        if p is not None:
+            self.choose_btn.config(text="Change photo…" if p.image else "Choose photo…")
+        img = self.app.photo(p.image, n, when_ready=lambda: self.winfo_exists() and self.show_photo()) if p else None
+        if img is not None:
+            c.create_image(n / 2, n / 2, image=img)
+            return
+        text = message or ("Pick a product on the left" if p is None else
+                           "Loading photo…" if p.image else "No photo yet")
+        c.create_text(n / 2, n / 2, text=text, fill=theme.MUTED, font=(theme.FONT, 10), width=n - 30,
+                      justify="center")
+
+    def choose_photo(self):
+        p = self.selected_product()
+        if p is None or self.busy:
+            return
+        path = filedialog.askopenfilename(
+            parent=self, title=f"Photo for {p.name}",
+            filetypes=[("Pictures", "*.jpg *.jpeg *.png *.webp *.bmp *.gif"), ("All files", "*.*")])
+        if not path:
+            return
+        code, uid, db_path = self.app.db.get_local("sync_code"), self.app.db.product_uid(p.id), self.app.db.path
+        if not code:
+            raise ShopError("Switch on Online sharing in Settings first. Photos are stored online "
+                            "so every PC, phone and the website can show them.")
+
+        def work():
+            url = upload_photo(code, uid, path)
+            # keep our own copy so it shows straight away, even before a download
+            cache = photo_cache_path(db_path, url)
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_bytes(prepare_photo(path))
+            return url
+
+        def done(url):
+            self.busy = False
+            self.app.db.set_product_image(p.id, url)
+            self.refresh(keep=p.id)
+            self.app.request_sync()
+
+        def failed(e):
+            self.busy = False
+            self.show_photo()
+            messagebox.showerror("Photo not saved", str(e), parent=self)
+
+        self.busy = True
+        self.show_photo("Saving photo…")
+        self.app.in_background(work, done, failed)
+
+    def remove_photo(self):
+        p = self.selected_product()
+        if p is None or not p.image or self.busy:
+            return
+        if not messagebox.askyesno("Remove photo", f"Remove the photo of {p.name}?", parent=self):
+            return
+        self.app.db.set_product_image(p.id, "")
+        self.refresh(keep=p.id)
+        self.app.request_sync()
+
+    def refresh(self, keep: int | None = None):
+        if keep is None:
+            sel = self.table.selection()
+            keep = int(sel[0]) if sel else None
         self.table.delete(*self.table.get_children())
         self.products = {p.id: p for p in self.app.db.list_products(include_hidden=True)}
         for p in self.products.values():
             self.table.insert("", tk.END, iid=str(p.id),
-                              values=(p.name, money(p.price), p.category, "Yes" if p.hidden else ""))
+                              values=(p.name, money(p.price), p.category, "Yes" if p.image else "",
+                                      "Yes" if p.hidden else ""))
         self.cat["values"] = sorted({p.category for p in self.products.values() if p.category})
+        if keep in self.products:
+            self.table.selection_set(str(keep))
+            self.table.see(str(keep))
+        self.show_photo()
 
     def reset(self):
         self.editing = None

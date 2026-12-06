@@ -89,7 +89,7 @@ MIGRATIONS = {
     "staff": ["uid TEXT", "updated_at TEXT NOT NULL DEFAULT ''", "device TEXT NOT NULL DEFAULT ''",
               "lseq INTEGER NOT NULL DEFAULT 0"],
     "products": ["uid TEXT", "updated_at TEXT NOT NULL DEFAULT ''", "device TEXT NOT NULL DEFAULT ''",
-                 "lseq INTEGER NOT NULL DEFAULT 0"],
+                 "lseq INTEGER NOT NULL DEFAULT 0", "image TEXT NOT NULL DEFAULT ''"],
     "sales": ["uid TEXT", "staff_uid TEXT", "updated_at TEXT NOT NULL DEFAULT ''",
               "device TEXT NOT NULL DEFAULT ''", "lseq INTEGER NOT NULL DEFAULT 0"],
     "sale_items": ["product_uid TEXT"],
@@ -166,6 +166,7 @@ class Product:
     price: Decimal
     category: str
     hidden: bool
+    image: str = ""  # public web address of the product photo, '' when there is none
 
 
 @dataclass
@@ -372,7 +373,19 @@ class ShopDB:
             sql += " AND category = ?"
             args.append(category)
         rows = self.conn.execute(sql + " ORDER BY category, name", args).fetchall()
-        return [Product(r["id"], r["name"], Decimal(r["price"]), r["category"], bool(r["hidden"])) for r in rows]
+        return [Product(r["id"], r["name"], Decimal(r["price"]), r["category"], bool(r["hidden"]), r["image"])
+                for r in rows]
+
+    def set_product_image(self, product_id: int, url: str):
+        self.conn.execute("UPDATE products SET image = ? WHERE id = ?", (url or "", product_id))
+        self._touch("products", product_id)
+        self.conn.commit()
+
+    def product_uid(self, product_id: int) -> str:
+        row = self.conn.execute("SELECT uid FROM products WHERE id = ?", (product_id,)).fetchone()
+        if row is None:
+            raise ShopError("That product no longer exists.")
+        return row["uid"]
 
     def categories(self) -> list[str]:
         rows = self.conn.execute(
@@ -511,7 +524,7 @@ class ShopDB:
                                  ("name", "role", "pin_salt", "pin_hash", "active")}))
         for r in q("SELECT * FROM products WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("product", r["uid"], r, {k: r[k] for k in
-                                 ("name", "price", "category", "hidden")}))
+                                 ("name", "price", "category", "hidden", "image")}))
         for r in q("SELECT * FROM web_orders WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("web_order", r["uid"], r, json.loads(r["data"])))
         for r in q("""SELECT s.*, st.name AS staff_name FROM sales s JOIN staff st ON st.id = s.staff_id
@@ -593,12 +606,14 @@ class ShopDB:
         if not self._newer(rec, row):
             return False
         name = self._free_name("products", d["name"], uid)
+        # A change from an older app version has no "image": keep the photo we already have.
+        image = d["image"] if "image" in d else (row["image"] if row is not None else "")
         if row is None:
-            self.conn.execute("INSERT INTO products(uid, name, price, category, hidden) VALUES (?,?,?,?,?)",
-                              (uid, name, d["price"], d["category"], int(d["hidden"])))
+            self.conn.execute("INSERT INTO products(uid, name, price, category, hidden, image) VALUES (?,?,?,?,?,?)",
+                              (uid, name, d["price"], d["category"], int(d["hidden"]), image or ""))
         else:
-            self.conn.execute("UPDATE products SET name=?, price=?, category=?, hidden=? WHERE uid=?",
-                              (name, d["price"], d["category"], int(d["hidden"]), uid))
+            self.conn.execute("UPDATE products SET name=?, price=?, category=?, hidden=?, image=? WHERE uid=?",
+                              (name, d["price"], d["category"], int(d["hidden"]), image or "", uid))
         self._stamp("products", "uid", uid, rec)
         return True
 

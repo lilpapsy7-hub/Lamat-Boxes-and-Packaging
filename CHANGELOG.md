@@ -1,5 +1,10 @@
 # Changes
 
+## 0.0.3
+- **Product photos.** In Products, click a product, then **Choose photo…**. The photo is shrunk and stored online,
+  so it shows on the Sell screen of every PC, in the staff phone app and on the shop website.
+  **Change photo…** and **Remove photo** are there too. Online sharing must be on.
+
 ## 0.0.2
 - New Lamat look to match the shop website and staff app: royal blue and pink, Outfit and Figtree fonts.
 - New Lamat icon for the window and the .exe.
