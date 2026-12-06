@@ -1,0 +1,436 @@
+/* Shop Sales phone app.
+ * Shares the same online records as the Windows app: settings, staff, products and sales.
+ * Works offline: sales wait in an outbox on the phone and are sent when there is internet. */
+"use strict";
+
+const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co";
+const ONLINE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrY2JiZHJseXRzZXZudmxhYmRwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzgxNzksImV4cCI6MjExMjE1NDE3OX0.MrthrpPgChfgWeFBwDk_p26p1kIY_U9j1W4QnI249AA";
+const CURRENCY = "GHS";
+const PAYMENTS = ["Cash", "MoMo", "Card"];
+const STORE_KEY = "shopsales.v1";
+const SYNC_EVERY_MS = 60000;
+const KEEP_SALES_DAYS = 35;
+
+/* ------------------------------------------------------------ storage */
+let S = load();
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (s && s.device) return s;
+  } catch (e) { /* start fresh */ }
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
+  return { device: hex, code: "", cursor: 0, records: {}, outbox: [], lastSync: "" };
+}
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(S)); }
+
+/* ------------------------------------------------------------ money (whole pesewas, no float errors) */
+function toCents(text) {
+  const m = String(text).trim().replace(/,/g, "").match(/^(\d*)(?:\.(\d*))?$/);
+  if (!m || (m[1] === "" && !m[2])) return null;
+  const frac = (m[2] || "").padEnd(3, "0");
+  let cents = BigInt(m[1] || "0") * 100n + BigInt(frac.slice(0, 2));
+  if (Number(frac[2]) >= 5) cents += 1n; // round half up, like the PC app
+  return cents;
+}
+const fixed = c => { const neg = c < 0n; if (neg) c = -c; return (neg ? "-" : "") + (c / 100n) + "." + String(c % 100n).padStart(2, "0"); };
+function moneyNice(c) {
+  const [w, f] = fixed(c).split(".");
+  return `${CURRENCY} ${w.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${f}`;
+}
+function taxCents(subtotal, rateText) {
+  // tax = subtotal * rate / 100, rounded half up to the pesewa
+  const [w, f = ""] = String(rateText).split(".");
+  const scale = 10n ** BigInt(f.length);
+  const rate = BigInt(w || "0") * scale + BigInt(f || "0");
+  const num = subtotal * rate, den = 100n * scale;
+  return (num * 2n + den) / (2n * den);
+}
+
+/* ------------------------------------------------------------ records */
+const nowUtc = () => { // same shape the PC app writes: 2026-12-06T20:00:00.123000+00:00
+  const d = new Date().toISOString();
+  return d.slice(0, 23) + "000+00:00";
+};
+const localStamp = (d = new Date()) => {
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+const todayStr = () => localStamp().slice(0, 10);
+const newer = (a, b) => !b || a.updated_at > b.updated_at || (a.updated_at === b.updated_at && a.device > b.device);
+function mergeAll(list) {
+  let n = 0;
+  for (const r of list) {
+    const k = r.kind + ":" + r.uid, cur = S.records[k];
+    if (newer(r, cur)) { S.records[k] = { kind: r.kind, uid: r.uid, updated_at: r.updated_at, device: r.device, data: r.data }; n++; }
+  }
+  return n;
+}
+const all = kind => Object.values(S.records).filter(r => r.kind === kind);
+const setting = (key, dflt) => (S.records["setting:" + key] || { data: { value: dflt } }).data.value;
+const staffList = () => all("staff").filter(r => r.data.active && r.data.pin_hash).sort((a, b) => a.data.name.localeCompare(b.data.name));
+const products = () => all("product").filter(r => !r.data.hidden)
+  .sort((a, b) => (a.data.category || "").localeCompare(b.data.category || "") || a.data.name.localeCompare(b.data.name));
+const sales = () => all("sale").sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
+
+/* ------------------------------------------------------------ online sync */
+async function rpc(name, body) {
+  let res;
+  try {
+    res = await fetch(`${ONLINE_URL}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (e) { throw new Error("No internet. Sales are kept on this phone and sent later."); }
+  const text = await res.text();
+  if (!res.ok) {
+    if (text.includes("Wrong sync code")) throw new Error("Wrong sync code. Use the same code as on the shop PC.");
+    if (text.includes("at least 8")) throw new Error("The sync code must be at least 8 characters.");
+    throw new Error(`Sync failed (${res.status}). Try again later.`);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+let syncing = null;
+function syncNow() {
+  if (!S.code) return Promise.resolve();
+  if (syncing) return syncing;
+  syncing = (async () => {
+    try {
+      let after = Math.max(0, S.cursor - 100), cursor = S.cursor, got = 0;
+      for (;;) {
+        const rows = await rpc("pull_records", { p_code: S.code, p_after: after, p_limit: 500 }) || [];
+        if (!rows.length) break;
+        got += mergeAll(rows);
+        after = Math.max(...rows.map(r => r.seq));
+        cursor = Math.max(cursor, after);
+        if (rows.length < 500) break;
+      }
+      S.cursor = cursor;
+      const sending = S.outbox.slice();
+      for (let i = 0; i < sending.length; i += 200) {
+        await rpc("push_records", { p_code: S.code, p_records: sending.slice(i, i + 200) });
+      }
+      const sent = new Set(sending.map(r => r.kind + ":" + r.uid + ":" + r.updated_at));
+      S.outbox = S.outbox.filter(r => !sent.has(r.kind + ":" + r.uid + ":" + r.updated_at));
+      prune();
+      S.lastSync = `Synced at ${localStamp().slice(11, 16)}`;
+      S.syncError = "";
+      save();
+      return got;
+    } catch (e) {
+      S.syncError = e.message;
+      save();
+      throw e;
+    } finally {
+      syncing = null;
+    }
+  })();
+  return syncing;
+}
+function prune() { // phones only keep recent sales; the PC and the online database keep everything
+  const cutoff = localStamp(new Date(Date.now() - KEEP_SALES_DAYS * 864e5));
+  const waiting = new Set(S.outbox.map(r => r.uid));
+  for (const [k, r] of Object.entries(S.records)) {
+    if (r.kind === "sale" && r.data.created_at < cutoff && !waiting.has(r.uid)) delete S.records[k];
+  }
+}
+function backgroundSync() {
+  const done = () => {
+    // don't redraw under someone's fingers: typing, or a payment or receipt open
+    const busy = document.activeElement && document.activeElement.tagName === "INPUT" || document.querySelector(".sheet-bg");
+    if (busy) renderSyncLine(); else render();
+  };
+  syncNow().then(done, done);
+}
+
+/* ------------------------------------------------------------ PIN check (same as the PC app) */
+async function pinMatches(pin, salt, hash) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bytes = new Uint8Array(salt.match(/../g).map(h => parseInt(h, 16)));
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: bytes, iterations: 120000 }, key, 256);
+  const hex = Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, "0")).join("");
+  return hex === hash;
+}
+
+/* ------------------------------------------------------------ ui helpers */
+const app = document.getElementById("app");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600);
+}
+const LOGO = `<svg class="logo" viewBox="0 0 160 110" aria-hidden="true">
+  <g transform="rotate(-6 55 68)"><path d="M28 50h56v40H28z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/>
+  <path d="M28 50l14-14h56L84 50z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/><path d="M84 50l14-14v40l-14 14z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/>
+  <path d="M52 50h8v20h-8z" fill="#2F6FDE"/></g>
+  <g transform="rotate(8 105 62)"><path d="M78 40h54l4 60H74z" fill="#F9CFE1" stroke="#EC5B9A" stroke-width="3"/>
+  <path d="M93 40c0-22 24-22 24 0" fill="none" stroke="#EC5B9A" stroke-width="4"/></g></svg>`;
+
+let view = { screen: null, tab: "sell", search: "", category: "", cartOpen: false, signName: "", pin: "" };
+let user = null;          // signed-in staff record
+let cart = [];            // [{uid, name, price (cents), qty}]
+
+function render() {
+  if (!S.code || !staffList().length) return renderJoin();
+  if (!user) return renderSignIn();
+  return renderMain();
+}
+
+/* ------------------------------------------------------------ join */
+function renderJoin(err = "") {
+  app.innerHTML = `<div class="card">${LOGO}<h1>Shop Sales</h1>
+    <p class="muted">Connect this phone to your shop. On the shop PC, open Settings, then Set up sharing, and use the same online sync code here.</p>
+    <label for="code">Sync code</label><input id="code" type="password" autocomplete="off" value="${esc(S.code)}" placeholder="At least 8 characters">
+    <p class="error">${esc(err || (S.code && !staffList().length ? "Connected, but no shop was found yet. Make sure the PC has synced online." : ""))}</p>
+    <button class="btn pink wide" id="join">Connect</button></div>`;
+  const go = async () => {
+    const code = document.getElementById("code").value.trim();
+    if (code.length < 8) return renderJoin("The sync code must be at least 8 characters.");
+    const b = document.getElementById("join"); b.disabled = true; b.textContent = "Connecting…";
+    S.code = code; S.cursor = 0; save();
+    try { await syncNow(); render(); } catch (e) { renderJoin(e.message); }
+  };
+  document.getElementById("join").onclick = go;
+  document.getElementById("code").onkeydown = e => { if (e.key === "Enter") go(); };
+}
+
+/* ------------------------------------------------------------ sign in */
+function renderSignIn(err = "") {
+  const people = staffList();
+  if (!people.some(p => p.data.name === view.signName)) view.signName = people.length === 1 ? people[0].data.name : "";
+  const dots = "•".repeat(view.pin.length) || "&nbsp;";
+  app.innerHTML = `<div class="card">${LOGO}<h1>${esc(setting("shop_name", "My Shop"))}</h1>
+    <p class="muted">Tap your name, then enter your PIN</p>
+    <div class="names">${people.map(p => `<button data-n="${esc(p.data.name)}" class="${p.data.name === view.signName ? "on" : ""}">${esc(p.data.name)}</button>`).join("")}</div>
+    <div class="pin-dots">${dots}</div><p class="error">${esc(err)}</p>
+    <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join("")}
+      <button data-k="del">⌫</button><button data-k="0">0</button><button class="go" data-k="go">Sign in</button></div>
+    <p class="muted" style="margin-top:16px">${esc(S.lastSync || "")}</p></div>`;
+  app.querySelectorAll(".names button").forEach(b => (b.onclick = () => { view.signName = b.dataset.n; view.pin = ""; renderSignIn(); }));
+  app.querySelectorAll(".keypad button").forEach(b => (b.onclick = async () => {
+    const k = b.dataset.k;
+    if (k === "del") view.pin = view.pin.slice(0, -1);
+    else if (k !== "go") { if (view.pin.length < 8) view.pin += k; }
+    else {
+      if (!view.signName) return renderSignIn("Tap your name first.");
+      const rec = people.find(p => p.data.name === view.signName);
+      b.disabled = true;
+      const ok = rec && view.pin.length >= 4 && await pinMatches(view.pin, rec.data.pin_salt, rec.data.pin_hash);
+      view.pin = "";
+      if (!ok) return renderSignIn("Name or PIN is wrong.");
+      user = rec; view.tab = "sell"; cart = [];
+      return render();
+    }
+    renderSignIn();
+  }));
+}
+
+/* ------------------------------------------------------------ main */
+function renderMain() {
+  // a PIN change or removal on the PC signs this person out
+  const fresh = S.records["staff:" + user.uid];
+  if (!fresh || !fresh.data.active || fresh.data.pin_hash !== user.data.pin_hash) { user = null; return render(); }
+  user = fresh;
+  const owner = user.data.role === "owner";
+  app.innerHTML = `<header class="top"><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
+      <div class="who">${esc(user.data.name)}</div><button id="out">Sign out</button></header>
+    <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">Sell</button>
+      <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${owner ? "Today" : "My sales today"}</button></nav>
+    <div class="sync" id="syncline"></div><main id="main"></main>`;
+  document.getElementById("out").onclick = () => { user = null; cart = []; render(); };
+  app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
+  renderSyncLine();
+  if (view.tab === "sell") renderSell(); else renderToday();
+}
+function renderSyncLine() {
+  const el = document.getElementById("syncline");
+  if (!el) return;
+  const waiting = S.outbox.length ? ` · ${S.outbox.length} sale${S.outbox.length > 1 ? "s" : ""} waiting to send` : "";
+  el.textContent = (S.syncError ? "Not synced: " + S.syncError : (S.lastSync || "Not synced yet")) + waiting;
+}
+
+/* ------------------------------------------------------------ sell */
+function renderSell() {
+  const main = document.getElementById("main");
+  const cats = [...new Set(products().map(p => p.data.category).filter(Boolean))].sort();
+  const list = products().filter(p => (!view.category || p.data.category === view.category) &&
+    p.data.name.toLowerCase().includes(view.search.toLowerCase()));
+  const inCart = Object.fromEntries(cart.map(l => [l.uid, l.qty]));
+  main.innerHTML = `<div class="filters"><input id="search" type="search" placeholder="Search products" value="${esc(view.search)}"></div>
+    ${cats.length ? `<div class="chips"><button data-c="" class="${!view.category ? "on" : ""}">All</button>${cats.map(c => `<button data-c="${esc(c)}" class="${view.category === c ? "on" : ""}">${esc(c)}</button>`).join("")}</div>` : ""}
+    ${list.length ? `<div class="grid">${list.map(p => `<button class="prod" data-u="${p.uid}">${esc(p.data.name)}<small>${moneyNice(toCents(p.data.price))}</small>${inCart[p.uid] ? `<span class="badge">${inCart[p.uid]}</span>` : ""}</button>`).join("")}</div>`
+      : `<div class="empty">${products().length ? "No products match." : "No products yet. Add them on the shop PC in Products."}</div>`}`;
+  const s = document.getElementById("search");
+  s.oninput = () => { view.search = s.value; const pos = s.selectionStart; renderSell(); const n = document.getElementById("search"); n.focus(); n.setSelectionRange(pos, pos); };
+  main.querySelectorAll(".chips button").forEach(b => (b.onclick = () => { view.category = b.dataset.c; renderSell(); }));
+  main.querySelectorAll(".prod").forEach(b => (b.onclick = () => {
+    const p = S.records["product:" + b.dataset.u];
+    const line = cart.find(l => l.uid === p.uid);
+    if (line) line.qty++; else cart.push({ uid: p.uid, name: p.data.name, price: toCents(p.data.price), qty: 1 });
+    renderSell();
+  }));
+  renderCart();
+}
+function totals() {
+  const sub = cart.reduce((a, l) => a + l.price * BigInt(l.qty), 0n);
+  const rate = setting("tax_rate", "10");
+  const tax = taxCents(sub, rate);
+  return { sub, tax, total: sub + tax, rate };
+}
+function renderCart() {
+  let bar = document.querySelector(".cartbar");
+  if (!bar) { bar = document.createElement("div"); bar.className = "cartbar"; app.appendChild(bar); }
+  if (!cart.length) { bar.innerHTML = `<div class="sum"><span class="muted">Tap a product to start a sale</span><b>${moneyNice(0n)}</b></div>`; return; }
+  const t = totals(), items = cart.reduce((a, l) => a + l.qty, 0);
+  bar.innerHTML = `<div class="sum"><button class="toggle" id="tog">${view.cartOpen ? "▾ Hide" : "▸ Show"} cart (${items} item${items > 1 ? "s" : ""})</button><b>${moneyNice(t.total)}</b></div>
+    ${view.cartOpen ? `<div class="lines">${cart.map((l, i) => `<div class="line"><div class="nm">${esc(l.name)}<small>${moneyNice(l.price)} each</small></div>
+        <button data-m="${i}">−</button><input inputmode="numeric" data-q="${i}" value="${l.qty}"><button data-p="${i}">+</button>
+        </div><div class="line" style="grid-template-columns:1fr auto;border:0;padding-top:0"><span></span><span class="tot">${moneyNice(l.price * BigInt(l.qty))}</span></div>`).join("")}
+      <div class="sale muted"><span>Subtotal ${moneyNice(t.sub)} · Tax (${esc(t.rate)}%) ${moneyNice(t.tax)}</span><button class="btn ghost" id="clear" style="padding:6px 10px">Clear</button></div></div>` : ""}
+    <div class="pay">${PAYMENTS.map(m => `<button data-pay="${m}">${m}</button>`).join("")}</div>`;
+  document.getElementById("tog").onclick = () => { view.cartOpen = !view.cartOpen; renderCart(); };
+  bar.querySelectorAll("[data-m]").forEach(b => (b.onclick = () => { const l = cart[b.dataset.m]; l.qty--; if (l.qty <= 0) cart.splice(b.dataset.m, 1); renderSell(); }));
+  bar.querySelectorAll("[data-p]").forEach(b => (b.onclick = () => { cart[b.dataset.p].qty++; renderSell(); }));
+  bar.querySelectorAll("[data-q]").forEach(inp => (inp.onchange = () => {
+    const v = inp.value.trim();
+    if (!/^\d+$/.test(v)) { toast("Quantity must be a whole number. Use 0 to remove."); return renderCart(); }
+    if (+v === 0) cart.splice(inp.dataset.q, 1); else cart[inp.dataset.q].qty = +v;
+    renderSell();
+  }));
+  const clr = document.getElementById("clear");
+  if (clr) clr.onclick = () => { if (confirm("Remove everything from the cart?")) { cart = []; renderSell(); } };
+  bar.querySelectorAll("[data-pay]").forEach(b => (b.onclick = () => paySheet(b.dataset.pay)));
+}
+
+function sheet(html) {
+  const bg = document.createElement("div");
+  bg.className = "sheet-bg";
+  bg.innerHTML = `<div class="sheet">${html}</div>`;
+  document.body.appendChild(bg);
+  bg.onclick = e => { if (e.target === bg) bg.remove(); };
+  return bg;
+}
+function paySheet(method) {
+  const t = totals();
+  const quick = method === "Cash" ? [...new Set([t.total, ...[1000n, 2000n, 5000n, 10000n, 20000n].filter(c => c > t.total)].map(String))]
+    .slice(0, 5).map(BigInt) : [];
+  const bg = sheet(`<h2>Paid by ${method}</h2><div class="big">${moneyNice(t.total)}</div>
+    ${method === "Cash" ? `<label>Cash given (${CURRENCY})</label><input id="given" inputmode="decimal" placeholder="Leave empty if exact">
+      <div class="quick">${quick.map(c => `<button data-c="${c}">${c === t.total ? "Exact" : moneyNice(c)}</button>`).join("")}</div>
+      <div class="change" id="chg"></div>`
+      : `<label>${method} reference (optional)</label><input id="ref" autocomplete="off">`}
+    <p class="error" id="perr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Confirm sale</button></div>`);
+  const given = bg.querySelector("#given");
+  const showChange = () => {
+    const c = given.value.trim() ? toCents(given.value) : t.total;
+    bg.querySelector("#chg").textContent = c === null ? "" : c >= t.total ? "Change: " + moneyNice(c - t.total) : "Not enough cash";
+  };
+  if (given) {
+    given.oninput = showChange; showChange();
+    bg.querySelectorAll(".quick button").forEach(b => (b.onclick = () => { given.value = fixed(BigInt(b.dataset.c)); showChange(); }));
+  }
+  bg.querySelector("#cancel").onclick = () => bg.remove();
+  bg.querySelector("#ok").onclick = () => {
+    let cashGiven = null, change = null, reference = "";
+    if (method === "Cash") {
+      const c = given.value.trim() ? toCents(given.value) : t.total;
+      if (c === null) return (bg.querySelector("#perr").textContent = "Cash given must be a number, like 50.");
+      if (c < t.total) return (bg.querySelector("#perr").textContent = "Cash given is less than the total.");
+      cashGiven = c; change = c - t.total;
+    } else reference = bg.querySelector("#ref").value.trim();
+    const rec = recordSale(method, t, cashGiven, change, reference);
+    bg.remove();
+    cart = []; view.cartOpen = false;
+    renderSell();
+    receiptSheet(rec);
+    backgroundSync();
+  };
+}
+function recordSale(method, t, cashGiven, change, reference) {
+  const uid = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") :
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+  const rec = {
+    kind: "sale", uid, updated_at: nowUtc(), device: S.device,
+    data: {
+      created_at: localStamp(), staff_uid: user.uid, staff_name: user.data.name,
+      subtotal: fixed(t.sub), tax_rate: String(t.rate), tax: fixed(t.tax), total: fixed(t.total),
+      payment: method, cash_given: cashGiven === null ? null : fixed(cashGiven),
+      change_given: change === null ? null : fixed(change), reference, voided: 0, void_reason: "",
+      items: cart.map(l => ({ product_uid: l.uid, name: l.name, price: fixed(l.price), quantity: l.qty, line_total: fixed(l.price * BigInt(l.qty)) })),
+    },
+  };
+  S.records["sale:" + uid] = rec;
+  S.outbox.push(rec);
+  save();
+  return rec;
+}
+function receiptText(rec) {
+  const d = rec.data, L = [setting("shop_name", "My Shop"), d.created_at.replace("T", " "), `Served by ${d.staff_name}`, "-".repeat(32)];
+  for (const i of d.items) { L.push(`${i.quantity} x ${i.name}`); L.push(`   ${moneyNice(toCents(i.price))} each`.padEnd(18) + moneyNice(toCents(i.line_total)).padStart(14)); }
+  L.push("-".repeat(32));
+  L.push("Subtotal".padEnd(16) + moneyNice(toCents(d.subtotal)).padStart(16));
+  L.push(`Tax ${d.tax_rate}%`.padEnd(16) + moneyNice(toCents(d.tax)).padStart(16));
+  L.push("TOTAL".padEnd(16) + moneyNice(toCents(d.total)).padStart(16));
+  L.push(`Paid by ${d.payment}`);
+  if (d.cash_given) { L.push("Cash given".padEnd(16) + moneyNice(toCents(d.cash_given)).padStart(16)); L.push("Change".padEnd(16) + moneyNice(toCents(d.change_given)).padStart(16)); }
+  if (d.reference) L.push(`Reference: ${d.reference}`);
+  if (d.voided) L.push(`UNDONE: ${d.void_reason}`);
+  return L.join("\n");
+}
+function receiptSheet(rec) {
+  const d = rec.data;
+  const bg = sheet(`<h2>Sale saved</h2>${d.change_given && toCents(d.change_given) > 0n ? `<div class="change">Give change: ${moneyNice(toCents(d.change_given))}</div>` : ""}
+    <div class="receipt">${esc(receiptText(rec))}</div>
+    <div class="row2">${navigator.share ? `<button class="btn ghost" id="share">Share receipt</button>` : "<span></span>"}<button class="btn pink" id="next">Next customer</button></div>`);
+  bg.querySelector("#next").onclick = () => bg.remove();
+  const sh = bg.querySelector("#share");
+  if (sh) sh.onclick = () => navigator.share({ text: receiptText(rec) }).catch(() => {});
+}
+
+/* ------------------------------------------------------------ today */
+function renderToday() {
+  const owner = user.data.role === "owner";
+  const day = todayStr();
+  const list = sales().filter(s => s.data.created_at.startsWith(day) && (owner || s.data.staff_uid === user.uid));
+  const live = list.filter(s => !s.data.voided);
+  const by = Object.fromEntries(PAYMENTS.map(p => [p, 0n]));
+  let total = 0n;
+  const byStaff = {};
+  for (const s of live) {
+    const c = toCents(s.data.total);
+    total += c; by[s.data.payment] += c;
+    byStaff[s.data.staff_name] = (byStaff[s.data.staff_name] || 0n) + c;
+  }
+  const waiting = new Set(S.outbox.map(r => r.uid));
+  document.getElementById("main").innerHTML = `
+    <div class="panel"><h3>${owner ? "Shop total today" : "Your sales today"}</h3><div class="kpi">${moneyNice(total)}</div>
+      <div class="muted">${live.length} sale${live.length === 1 ? "" : "s"}</div></div>
+    <div class="panel"><h3>By payment method</h3><div class="split">${PAYMENTS.map(p => `<div>${p}<b>${moneyNice(by[p])}</b></div>`).join("")}</div></div>
+    ${owner && Object.keys(byStaff).length ? `<div class="panel"><h3>By staff member</h3>${Object.entries(byStaff).sort((a, b) => (b[1] > a[1] ? 1 : -1))
+      .map(([n, c]) => `<div class="sale"><span>${esc(n)}</span><b>${moneyNice(c)}</b></div>`).join("")}</div>` : ""}
+    <div class="panel"><h3>Sales</h3>${list.length ? list.map(s => `<div class="sale" data-u="${s.uid}"><span>${s.data.created_at.slice(11, 16)} · ${esc(s.data.payment)}${owner ? " · " + esc(s.data.staff_name) : ""}
+        ${waiting.has(s.uid) ? `<div class="pending">Waiting to send</div>` : ""}${s.data.voided ? `<div class="void">Undone</div>` : ""}</span><b>${moneyNice(toCents(s.data.total))}</b></div>`).join("")
+      : `<div class="muted">No sales yet today.</div>`}</div>
+    <button class="btn ghost wide" id="syncbtn">Sync now</button>
+    <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
+  document.querySelector(".cartbar")?.remove();
+  document.querySelectorAll("#main .sale[data-u]").forEach(el => (el.onclick = () => {
+    const bg = sheet(`<h2>Receipt</h2><div class="receipt">${esc(receiptText(S.records["sale:" + el.dataset.u]))}</div>
+      <div class="row2"><span></span><button class="btn pink" id="close">Close</button></div>`);
+    bg.querySelector("#close").onclick = () => bg.remove();
+  }));
+  document.getElementById("syncbtn").onclick = async () => {
+    try { const n = await syncNow(); toast(n ? `Synced, ${n} updates came in` : "Synced"); } catch (e) { toast(e.message); }
+    render();
+  };
+}
+
+/* ------------------------------------------------------------ start */
+render();
+if (S.code) backgroundSync();
+setInterval(() => { if (S.code && !document.querySelector(".sheet-bg")) backgroundSync(); }, SYNC_EVERY_MS);
+window.addEventListener("online", () => backgroundSync());
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
