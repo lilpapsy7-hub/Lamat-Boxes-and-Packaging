@@ -71,6 +71,8 @@ const staffList = () => all("staff").filter(r => r.data.active && r.data.pin_has
 const products = () => all("product").filter(r => !r.data.hidden)
   .sort((a, b) => (a.data.category || "").localeCompare(b.data.category || "") || a.data.name.localeCompare(b.data.name));
 const sales = () => all("sale").sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
+const webOrders = () => all("web_order").sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
+const openOrders = () => webOrders().filter(o => o.data.status === "new");
 
 /* ------------------------------------------------------------ online sync */
 async function rpc(name, body) {
@@ -171,6 +173,7 @@ const LOGO = `<svg class="logo" viewBox="0 0 160 110" aria-hidden="true">
 let view = { screen: null, tab: "sell", search: "", category: "", cartOpen: false, signName: "", pin: "" };
 let user = null;          // signed-in staff record
 let cart = [];            // [{uid, name, price (cents), qty}]
+let ringing = null;       // the website order being rung up, if any
 
 function render() {
   if (!S.code || !staffList().length) return renderJoin();
@@ -237,12 +240,13 @@ function renderMain() {
   app.innerHTML = `<header class="top"><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
       <div class="who">${esc(user.data.name)}</div><button id="out">Sign out</button></header>
     <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">Sell</button>
+      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">Orders${openOrders().length ? ` (${openOrders().length})` : ""}</button>
       <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${owner ? "Today" : "My sales today"}</button></nav>
     <div class="sync" id="syncline"></div><main id="main"></main>`;
-  document.getElementById("out").onclick = () => { user = null; cart = []; render(); };
+  document.getElementById("out").onclick = () => { user = null; cart = []; ringing = null; render(); };
   app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
   renderSyncLine();
-  if (view.tab === "sell") renderSell(); else renderToday();
+  if (view.tab === "sell") renderSell(); else if (view.tab === "orders") renderOrders(); else renderToday();
 }
 function renderSyncLine() {
   const el = document.getElementById("syncline");
@@ -300,7 +304,7 @@ function renderCart() {
     renderSell();
   }));
   const clr = document.getElementById("clear");
-  if (clr) clr.onclick = () => { if (confirm("Remove everything from the cart?")) { cart = []; renderSell(); } };
+  if (clr) clr.onclick = () => { if (confirm("Remove everything from the cart?")) { cart = []; ringing = null; renderSell(); } };
   bar.querySelectorAll("[data-pay]").forEach(b => (b.onclick = () => paySheet(b.dataset.pay)));
 }
 
@@ -341,7 +345,9 @@ function paySheet(method) {
       if (c < t.total) return (bg.querySelector("#perr").textContent = "Cash given is less than the total.");
       cashGiven = c; change = c - t.total;
     } else reference = bg.querySelector("#ref").value.trim();
+    if (ringing) reference = [`Web order ${ringing.data.reference}`, reference].filter(Boolean).join(" · ");
     const rec = recordSale(method, t, cashGiven, change, reference);
+    if (ringing) { finishOrder(ringing, "collected", rec.uid); ringing = null; }
     bg.remove();
     cart = []; view.cartOpen = false;
     renderSell();
@@ -391,6 +397,53 @@ function receiptSheet(rec) {
 }
 
 /* ------------------------------------------------------------ today */
+/* ------------------------------------------------------------ website orders */
+function finishOrder(o, status, saleUid = "") {
+  const rec = {
+    kind: "web_order", uid: o.uid, updated_at: nowUtc(), device: S.device,
+    data: { ...o.data, status, handled_by: user.data.name, handled_at: localStamp(), sale_uid: saleUid },
+  };
+  S.records["web_order:" + o.uid] = rec;
+  S.outbox.push(rec);
+  save();
+}
+function renderOrders() {
+  document.querySelector(".cartbar")?.remove();
+  const open = openOrders();
+  const done = webOrders().filter(o => o.data.status !== "new").slice(0, 15);
+  const card = o => {
+    const d = o.data, c = d.customer || {};
+    return `<div class="panel order"><div class="ohead"><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
+      <div class="muted">${esc(String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
+      ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
+      ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
+      <div class="sale"><b>Total (pay at the shop)</b><b>${moneyNice(toCents(d.total))}</b></div>
+      ${d.status === "new" ? `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">Collected: take payment</button></div>`
+        : `<div class="muted">${d.status === "collected" ? "Collected" : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
+  };
+  document.getElementById("main").innerHTML = `
+    ${open.length ? open.map(card).join("") : `<div class="empty">No new website orders. New orders show here within a minute.</div>`}
+    ${done.length ? `<h3 class="olater">Earlier orders</h3>${done.map(card).join("")}` : ""}
+    <button class="btn ghost wide" id="syncbtn" style="margin-top:10px">Check for new orders</button>`;
+  const find = uid => S.records["web_order:" + uid];
+  document.querySelectorAll("[data-ring]").forEach(b => (b.onclick = () => {
+    const o = find(b.dataset.ring);
+    cart = (o.data.items || []).map(i => ({ uid: i.product_uid, name: i.name, price: toCents(i.price), qty: i.quantity }));
+    ringing = o; view.tab = "sell"; view.cartOpen = true;
+    renderMain();
+    toast(`Order for ${o.data.customer?.name || "customer"} is in the cart. Tap how they paid.`);
+  }));
+  document.querySelectorAll("[data-cancel]").forEach(b => (b.onclick = () => {
+    if (!confirm("Cancel this website order? The customer has not paid yet.")) return;
+    finishOrder(find(b.dataset.cancel), "cancelled");
+    renderMain(); backgroundSync();
+  }));
+  document.getElementById("syncbtn").onclick = async () => {
+    try { await syncNow(); toast("Up to date"); } catch (e) { toast(e.message); }
+    renderMain();
+  };
+}
+
 function renderToday() {
   const owner = user.data.role === "owner";
   const day = todayStr();
@@ -401,14 +454,14 @@ function renderToday() {
   const byStaff = {};
   for (const s of live) {
     const c = toCents(s.data.total);
-    total += c; by[s.data.payment] += c;
+    total += c; by[s.data.payment] = (by[s.data.payment] || 0n) + c;
     byStaff[s.data.staff_name] = (byStaff[s.data.staff_name] || 0n) + c;
   }
   const waiting = new Set(S.outbox.map(r => r.uid));
   document.getElementById("main").innerHTML = `
     <div class="panel"><h3>${owner ? "Shop total today" : "Your sales today"}</h3><div class="kpi">${moneyNice(total)}</div>
       <div class="muted">${live.length} sale${live.length === 1 ? "" : "s"}</div></div>
-    <div class="panel"><h3>By payment method</h3><div class="split">${PAYMENTS.map(p => `<div>${p}<b>${moneyNice(by[p])}</b></div>`).join("")}</div></div>
+    <div class="panel"><h3>By payment method</h3><div class="split">${Object.keys(by).map(p => `<div>${esc(p)}<b>${moneyNice(by[p])}</b></div>`).join("")}</div></div>
     ${owner && Object.keys(byStaff).length ? `<div class="panel"><h3>By staff member</h3>${Object.entries(byStaff).sort((a, b) => (b[1] > a[1] ? 1 : -1))
       .map(([n, c]) => `<div class="sale"><span>${esc(n)}</span><b>${moneyNice(c)}</b></div>`).join("")}</div>` : ""}
     <div class="panel"><h3>Sales</h3>${list.length ? list.map(s => `<div class="sale" data-u="${s.uid}"><span>${s.data.created_at.slice(11, 16)} · ${esc(s.data.payment)}${owner ? " · " + esc(s.data.staff_name) : ""}

@@ -1,0 +1,267 @@
+/* Customer shop website.
+ * Reads the public price list from the shop's online database, keeps a basket on this device,
+ * and sends customers to Paystack to pay with MoMo or card. Staff data and sales are never read here.
+ * Add ?demo to the address to try it with sample products. */
+"use strict";
+
+const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co";
+const ONLINE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrY2JiZHJseXRzZXZudmxhYmRwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzgxNzksImV4cCI6MjExMjE1NDE3OX0.MrthrpPgChfgWeFBwDk_p26p1kIY_U9j1W4QnI249AA";
+const CURRENCY = "GHS";
+// false: customers order now and pay when they collect. true: pay online with Paystack first
+// (needs the Paystack secret key set up in Supabase).
+const PAY_ONLINE = false;
+const BASKET_KEY = "shopweb.basket.v1";
+const DETAILS_KEY = "shopweb.details.v1";
+const params = new URLSearchParams(location.search);
+const DEMO = params.has("demo");
+
+const LOGO = `<svg viewBox="0 0 160 110" aria-hidden="true">
+  <g transform="rotate(-6 55 68)"><path d="M28 50h56v40H28z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/>
+  <path d="M28 50l14-14h56L84 50z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/><path d="M84 50l14-14v40l-14 14z" fill="#C9DAFA" stroke="#2F6FDE" stroke-width="3"/>
+  <path d="M52 50h8v20h-8z" fill="#2F6FDE"/></g>
+  <g transform="rotate(8 105 62)"><path d="M78 40h54l4 60H74z" fill="#F9CFE1" stroke="#EC5B9A" stroke-width="3"/>
+  <path d="M93 40c0-22 24-22 24 0" fill="none" stroke="#EC5B9A" stroke-width="4"/></g></svg>`;
+
+const DEMO_CATALOG = {
+  shop_name: "Ama's Corner Shop", tax_rate: "0",
+  products: [
+    ["Bread (large)", "15.00", "Bakery"], ["Meat pie", "8.00", "Bakery"], ["Sugar bread", "10.00", "Bakery"],
+    ["Coca-Cola 500ml", "9.50", "Drinks"], ["Malta Guinness", "12.00", "Drinks"], ["Voltic water 1.5L", "6.00", "Drinks"], ["Sobolo", "7.00", "Drinks"],
+    ["Rice 5kg", "120.00", "Groceries"], ["Gari 1kg", "18.00", "Groceries"], ["Tomato paste", "5.50", "Groceries"], ["Frytol oil 1L", "45.00", "Groceries"],
+    ["Key soap", "7.00", "Household"], ["Tissue (4 rolls)", "22.00", "Household"],
+  ].map(([name, price, category], i) => ({ uid: "demo" + i, name, price, category })),
+};
+
+/* ------------------------------------------------------------ helpers */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function toCents(text) {
+  const m = String(text ?? "").trim().replace(/,/g, "").match(/^(\d*)(?:\.(\d*))?$/);
+  if (!m || (m[1] === "" && !m[2])) return null;
+  const frac = (m[2] || "").padEnd(3, "0");
+  let c = BigInt(m[1] || "0") * 100n + BigInt(frac.slice(0, 2));
+  if (Number(frac[2]) >= 5) c += 1n;
+  return c;
+}
+function money(c) {
+  const w = (c / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${CURRENCY} ${w}.${String(c % 100n).padStart(2, "0")}`;
+}
+function taxCents(sub, rateText) {
+  const [w, f = ""] = String(rateText).split(".");
+  const scale = 10n ** BigInt(f.length);
+  const rate = BigInt(w || "0") * scale + BigInt(f || "0");
+  const den = 100n * scale;
+  return (sub * rate * 2n + den) / (2n * den);
+}
+let toastTimer;
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2200);
+}
+async function call(path, body) {
+  let res;
+  try {
+    res = await fetch(`${ONLINE_URL}/${path}`, {
+      method: "POST",
+      headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+  } catch (e) { throw new Error("No internet connection. Please try again."); }
+  const out = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((out && (out.error || out.message)) || `Something went wrong (${res.status}).`);
+  return out;
+}
+
+/* ------------------------------------------------------------ state */
+let catalog = { shop_name: "", tax_rate: "0", products: [] };
+let basket = JSON.parse(localStorage.getItem(BASKET_KEY) || "{}"); // uid -> qty
+let filter = { search: "", category: "" };
+const saveBasket = () => localStorage.setItem(BASKET_KEY, JSON.stringify(basket));
+const product = uid => catalog.products.find(p => p.uid === uid);
+function lines() {
+  return Object.entries(basket).map(([uid, qty]) => ({ p: product(uid), qty })).filter(l => l.p && l.qty > 0);
+}
+function totals() {
+  const sub = lines().reduce((a, l) => a + toCents(l.p.price) * BigInt(l.qty), 0n);
+  const tax = taxCents(sub, catalog.tax_rate || "0");
+  return { sub, tax, total: sub + tax };
+}
+function setQty(uid, qty) {
+  if (qty <= 0) delete basket[uid]; else basket[uid] = Math.min(qty, 999);
+  saveBasket(); renderProducts(); renderCount();
+  if (!$("#drawer").hidden && view === "basket") renderBasket();
+}
+
+/* ------------------------------------------------------------ catalogue */
+async function loadCatalog() {
+  try {
+    catalog = DEMO ? DEMO_CATALOG : await call("rest/v1/rpc/shop_catalog");
+    catalog.products = (catalog.products || []).filter(p => toCents(p.price) !== null);
+  } catch (e) {
+    $("#products").innerHTML = `<div class="empty"><h3>We couldn't load the products</h3><p class="muted">${esc(e.message)}</p>
+      <button class="btn" style="max-width:220px" onclick="location.reload()">Try again</button></div>`;
+    return;
+  }
+  document.title = `${catalog.shop_name} · Shop online`;
+  $("#shop-name").textContent = catalog.shop_name;
+  for (const uid of Object.keys(basket)) if (!product(uid)) delete basket[uid]; // sold out or removed
+  saveBasket();
+  renderChips(); renderProducts(); renderCount();
+}
+function renderChips() {
+  const cats = [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
+  $("#chips").innerHTML = cats.length < 2 ? "" : ["", ...cats].map(c =>
+    `<button data-c="${esc(c)}" class="${c === filter.category ? "on" : ""}">${c ? esc(c) : "Everything"}</button>`).join("");
+  $("#chips").querySelectorAll("button").forEach(b => (b.onclick = () => { filter.category = b.dataset.c; renderChips(); renderProducts(); }));
+}
+function card(p) {
+  const qty = basket[p.uid] || 0;
+  const initials = p.name.split(/\s+/).filter(w => /^[\p{L}\d]/u.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+  const tone = [...p.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 2 ? "p" : "b";
+  return `<div class="card"><div class="thumb ${tone}">${esc(initials)}</div>
+    <div class="name">${esc(p.name)}</div><div class="price">${money(toCents(p.price))}</div>
+    ${qty ? `<div class="stepper"><button data-m="${esc(p.uid)}" aria-label="One less">−</button><span>${qty}</span><button data-p="${esc(p.uid)}" aria-label="One more">+</button></div>`
+          : `<button class="add" data-p="${esc(p.uid)}">Add to basket</button>`}</div>`;
+}
+function renderProducts() {
+  const q = filter.search.toLowerCase();
+  const list = catalog.products.filter(p => (!filter.category || p.category === filter.category) && p.name.toLowerCase().includes(q));
+  if (!catalog.products.length) {
+    $("#products").innerHTML = `<div class="empty"><h3>No products yet</h3><p class="muted">Please check back soon.</p></div>`; return;
+  }
+  if (!list.length) { $("#products").innerHTML = `<div class="empty"><p class="muted">Nothing matches “${esc(filter.search)}”.</p></div>`; return; }
+  const groups = {};
+  for (const p of list) (groups[p.category || "Other"] ||= []).push(p);
+  const names = Object.keys(groups);
+  $("#products").innerHTML = names.map(g => `${names.length > 1 ? `<h2 class="cat-title">${esc(g)}</h2>` : ""}<div class="grid">${groups[g].map(card).join("")}</div>`).join("");
+  $("#products").querySelectorAll("[data-p]").forEach(b => (b.onclick = () => {
+    const first = !basket[b.dataset.p];
+    setQty(b.dataset.p, (basket[b.dataset.p] || 0) + 1);
+    if (first) { toast("Added to your basket"); bump(); }
+  }));
+  $("#products").querySelectorAll("[data-m]").forEach(b => (b.onclick = () => setQty(b.dataset.m, (basket[b.dataset.m] || 0) - 1)));
+}
+function renderCount() { $("#count").textContent = lines().reduce((a, l) => a + l.qty, 0); }
+function bump() { const b = $("#open-basket"); b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump"); }
+
+/* ------------------------------------------------------------ basket & checkout */
+let view = "basket";
+function openPanel(v) { view = v; $("#drawer").hidden = false; document.body.style.overflow = "hidden"; ({ basket: renderBasket, checkout: renderCheckout }[v] || (() => {}))(); }
+function closePanel() {
+  $("#drawer").hidden = true; document.body.style.overflow = "";
+  if (params.has("order")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+}
+function totalsHtml() {
+  const t = totals(), rate = catalog.tax_rate || "0";
+  return `<div class="totals">${t.tax > 0n ? `<div><span>Subtotal</span><span>${money(t.sub)}</span></div><div><span>Tax (${esc(rate)}%)</span><span>${money(t.tax)}</span></div>` : ""}
+    <div class="grand"><span>Total</span><span>${money(t.total)}</span></div></div>`;
+}
+function renderBasket() {
+  $("#panel-title").textContent = "Your basket";
+  const ls = lines();
+  if (!ls.length) {
+    $("#panel-body").innerHTML = `<div class="empty"><p class="muted">Your basket is empty.</p><button class="btn" data-close>Start shopping</button></div>`;
+  } else {
+    $("#panel-body").innerHTML = ls.map(l => `<div class="line"><div class="nm">${esc(l.p.name)}<small>${money(toCents(l.p.price))} each</small></div>
+      <div class="stepper"><button data-m="${esc(l.p.uid)}">−</button><span>${l.qty}</span><button data-p="${esc(l.p.uid)}">+</button></div></div>`).join("")
+      + totalsHtml() + `<button class="btn" id="to-checkout">Checkout</button><button class="btn ghost" data-close>Keep shopping</button>`;
+    $("#to-checkout").onclick = () => openPanel("checkout");
+  }
+  wirePanel();
+  $("#panel-body").querySelectorAll("[data-p]").forEach(b => (b.onclick = () => setQty(b.dataset.p, basket[b.dataset.p] + 1)));
+  $("#panel-body").querySelectorAll("[data-m]").forEach(b => (b.onclick = () => setQty(b.dataset.m, basket[b.dataset.m] - 1)));
+}
+function renderCheckout() {
+  if (!lines().length) return openPanel("basket");
+  $("#panel-title").textContent = "Checkout";
+  const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
+  $("#panel-body").innerHTML = `<form id="co" novalidate>
+      <p class="muted" style="margin-top:0">We'll prepare your order for collection at the shop and call you when it's ready.${PAY_ONLINE ? "" : " You pay when you collect, by cash, MoMo or card."}</p>
+      <label for="nm">Your name</label><input id="nm" autocomplete="name" value="${esc(d.name)}">
+      <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
+      <label for="em">Email <small>${PAY_ONLINE ? "(for your receipt)" : "(optional)"}</small></label><input id="em" type="email" autocomplete="email" value="${esc(d.email)}">
+      <label for="nt">Note for the shop <small>(optional)</small></label><textarea id="nt" maxlength="300" placeholder="e.g. I'll pick up after 5pm"></textarea>
+      ${totalsHtml()}
+      <div class="err" id="err"></div>
+      <button class="btn" id="pay" type="submit">${payLabel()}</button>
+      ${PAY_ONLINE ? `<div class="pay-note">🔒 Pay with MoMo (MTN, Telecel, AirtelTigo) or card, through Paystack</div>` : ""}
+      <button class="btn ghost" type="button" id="back">Back to basket</button></form>`;
+  $("#back").onclick = () => openPanel("basket");
+  $("#co").onsubmit = async e => {
+    e.preventDefault();
+    const customer = { name: $("#nm").value.trim(), phone: $("#ph").value.trim(), email: $("#em").value.trim(), note: $("#nt").value.trim() };
+    const err = $("#err"); err.textContent = "";
+    if (!customer.name) return (err.textContent = "Please type your name.");
+    if (customer.phone.replace(/\D/g, "").length < 9) return (err.textContent = "Please type a phone number we can call.");
+    if ((PAY_ONLINE || customer.email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customer.email))
+      return (err.textContent = PAY_ONLINE ? "Please type an email address for your receipt." : "That email address doesn't look right.");
+    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email }));
+    if (DEMO) return (err.textContent = "This is the demo shop, so no order is sent.");
+    const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE ? "Opening secure payment…" : "Sending your order…";
+    try {
+      const out = await call("functions/v1/shop-orders/start", {
+        items: lines().map(l => ({ uid: l.p.uid, qty: l.qty })), customer,
+        pay: PAY_ONLINE ? "online" : "shop", return_url: location.href,
+      });
+      localStorage.setItem("shopweb.lastOrder", out.reference);
+      if (out.pay_url) location.href = out.pay_url;
+      else placed(out, customer.name);
+    } catch (ex) {
+      err.textContent = ex.message; btn.disabled = false; btn.textContent = payLabel();
+    }
+  };
+}
+function payLabel() { return PAY_ONLINE ? `Pay ${money(totals().total)}` : `Place order · ${money(totals().total)}`; }
+function placed(o, name) {
+  const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.p.name)}<small>${l.qty} × ${money(toCents(l.p.price))}</small></div><b>${money(toCents(l.p.price) * BigInt(l.qty))}</b></div>`).join("");
+  basket = {}; saveBasket(); renderProducts(); renderCount();
+  view = "order"; $("#panel-title").textContent = "Order sent";
+  $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Thank you, ${esc(name)}!</h3>
+    <p>Your order has been sent to the shop.</p><div class="ref">${esc(o.reference)}</div>
+    <p class="muted">We'll call you when it's ready. Show this order number when you collect, and pay <b>${CURRENCY} ${esc(o.total)}</b> by cash, MoMo or card.</p></div>${items}
+    <button class="btn" data-close style="margin-top:16px">Done</button>`;
+  wirePanel();
+}
+async function showOrder(reference, tries = 0) {
+  view = "order"; $("#drawer").hidden = false; $("#panel-title").textContent = "Your order";
+  if (!tries) $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Checking your payment</h3></div>`;
+  let o;
+  try { o = await call("functions/v1/shop-orders/status", { reference }); }
+  catch (e) { $("#panel-body").innerHTML = `<div class="done"><div class="tick bad">!</div><h3>We couldn't check this order</h3><p class="muted">${esc(e.message)}</p></div>`; return; }
+  if (o.status === "pending" && tries < 6) return setTimeout(() => showOrder(reference, tries + 1), 2500);
+  const items = (o.items || []).map(i => `<div class="line"><div class="nm">${esc(i.name)}<small>${i.quantity} × ${CURRENCY} ${esc(i.price)}</small></div><b>${CURRENCY} ${esc(i.line_total)}</b></div>`).join("");
+  if (o.status === "placed") {
+    $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Order received</h3><div class="ref">${esc(o.reference)}</div>
+      <p class="muted">Pay <b>${CURRENCY} ${esc(o.total)}</b> when you collect.</p></div>${items}<button class="btn" data-close style="margin-top:16px">Done</button>`;
+  } else if (o.status === "paid") {
+    basket = {}; saveBasket(); renderProducts(); renderCount();
+    $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Thank you, ${esc(o.name)}!</h3>
+      <p>Your payment of <b>${CURRENCY} ${esc(o.total)}</b> went through.</p><div class="ref">${esc(o.reference)}</div>
+      <p class="muted">Show this order number when you collect. We'll call you when it's ready.</p></div>${items}
+      <button class="btn" data-close style="margin-top:16px">Done</button>`;
+  } else if (o.status === "pending") {
+    $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Payment not confirmed yet</h3>
+      <p class="muted">If you approved the MoMo prompt, give it a minute. Your basket is still saved.</p><div class="ref">${esc(o.reference)}</div></div>
+      <button class="btn" id="again">Check again</button><button class="btn ghost" data-close>Back to shop</button>`;
+    $("#again").onclick = () => showOrder(reference);
+  } else {
+    $("#panel-body").innerHTML = `<div class="done"><div class="tick bad">!</div><h3>Payment didn't go through</h3>
+      <p class="muted">No money was taken for this order. Your basket is still saved, so you can try again.</p></div>
+      <button class="btn" id="retry">Try again</button>`;
+    $("#retry").onclick = () => openPanel("checkout");
+  }
+  wirePanel();
+}
+function wirePanel() { $("#drawer").querySelectorAll("[data-close]").forEach(b => (b.onclick = closePanel)); }
+
+/* ------------------------------------------------------------ start */
+$("#logo").innerHTML = LOGO;
+$("#open-basket").onclick = () => openPanel("basket");
+$("#search").oninput = e => { filter.search = e.target.value; renderProducts(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
+wirePanel();
+loadCatalog().then(() => {
+  const ref = params.get("order") || params.get("reference");
+  if (ref && !DEMO) showOrder(ref);
+});

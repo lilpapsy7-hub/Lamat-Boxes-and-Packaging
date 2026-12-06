@@ -1,5 +1,5 @@
 // Keeps the app working with no internet: the app files come from the phone's cache.
-const CACHE = "shopsales-v1";
+const CACHE = "shopsales-v2";
 const FILES = ["./", "index.html", "style.css", "app.js", "pattern.svg", "icon.svg", "icon-192.png", "icon-512.png",
                "icon-180.png", "manifest.webmanifest"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

@@ -107,3 +107,10 @@ main { padding: 10px 10px calc(190px + var(--safe-bottom)); }
 
 #toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); background: var(--ink); color: #fff;
          padding: 10px 16px; border-radius: 12px; z-index: 20; font-weight: 600; max-width: 90vw; text-align: center; }
+
+/* website orders */
+.order .ohead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 17px; }
+.order .oref { font-size: 12px; font-weight: 800; color: var(--pink-dark); background: var(--pink-light); padding: 3px 8px; border-radius: 6px; }
+.order a { color: var(--blue-dark); font-weight: 700; }
+.order .onote { background: var(--blue-light); border-radius: 8px; padding: 6px 10px; margin: 8px 0 2px; font-style: italic; }
+.olater { color: var(--muted); margin: 18px 4px 6px; font-size: 15px; }

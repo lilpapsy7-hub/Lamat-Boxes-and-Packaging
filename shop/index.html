@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2F6FDE">
+<meta name="description" content="Shop online, pay with MoMo or card, and collect at the shop.">
+<title>Shop online</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./"><span id="logo"></span><span id="shop-name">Our Shop</span></a>
+    <button class="basket-btn" id="open-basket" aria-label="Open basket">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 8a3 3 0 0 1 6 0" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      <span>Basket</span><b id="count">0</b>
+    </button>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap">
+    <h1>Shop online, collect at the shop</h1>
+    <p>Pick what you need and send your order. We'll have it ready, and you pay by <b>cash</b>, <b>MoMo</b> or <b>card</b> when you collect.</p>
+    <div class="search"><input id="search" type="search" placeholder="Search products" aria-label="Search products"></div>
+  </div>
+</section>
+
+<main class="wrap">
+  <div class="chips" id="chips"></div>
+  <div id="products" class="products"><p class="muted center">Loading products…</p></div>
+</main>
+
+<footer class="wrap foot">
+  <p>Order online, then collect and pay at the shop.</p>
+</footer>
+
+<div id="drawer" class="drawer" hidden>
+  <div class="shade" data-close></div>
+  <aside class="panel" role="dialog" aria-label="Your basket">
+    <div class="panel-head"><h2 id="panel-title">Your basket</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <div id="panel-body"></div>
+  </aside>
+</div>
+<div id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
