@@ -1,0 +1,3 @@
+# Plain static site: no build step. Netlify publishes this folder as it is.
+[build]
+  publish = "."
