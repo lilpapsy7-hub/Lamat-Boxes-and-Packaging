@@ -220,7 +220,7 @@ function renderAbout() {
   $("#foot-social").innerHTML = social;
   if (!a.ceo_name && !a.ceo_line && !social) { el.hidden = true; return; }
   el.hidden = false;
-  const photo = typeof a.photo_url === "string" && a.photo_url.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) ? a.photo_url : "";
+  const photo = typeof a.photo_url === "string" && (a.photo_url.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) || /^\/img\/[\w-]+\.(jpg|png|webp)$/.test(a.photo_url)) ? a.photo_url : "";
   el.innerHTML = `<div class="wrap about-inner">
     ${a.ceo_name || a.ceo_line ? `<div class="ceo">${photo ? `<img class="ceo-photo" src="${esc(photo)}" alt="${esc(a.ceo_name)}" loading="lazy">` : ""}
       <div class="ceo-text"><span class="eyebrow">Meet our CEO</span>${a.ceo_name ? `<h2>${esc(a.ceo_name)}</h2>` : ""}${a.ceo_title ? `<div class="ceo-title">${esc(a.ceo_title)}</div>` : ""}
