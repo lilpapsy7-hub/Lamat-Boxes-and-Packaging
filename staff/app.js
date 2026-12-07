@@ -541,29 +541,51 @@ function renderOrders() {
   };
 }
 
+const PERIODS = ["Today", "Yesterday", "This week", "This month"];
+function periodRange(period, now = new Date()) { // first and last day, as YYYY-MM-DD; weeks start on Monday
+  const day = d => localStamp(d).slice(0, 10);
+  const at = n => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
+  if (period === "Yesterday") return [day(at(-1)), day(at(-1))];
+  if (period === "This week") return [day(at(-((now.getDay() + 6) % 7))), day(now)];
+  if (period === "This month") return [day(new Date(now.getFullYear(), now.getMonth(), 1)), day(now)];
+  return [day(now), day(now)];
+}
 function renderToday() {
   const owner = user.data.role === "owner";
-  const day = todayStr();
-  const list = sales().filter(s => s.data.created_at.startsWith(day) && (owner || s.data.staff_uid === user.uid));
+  const period = PERIODS.includes(view.period) ? view.period : "Today";
+  const [from, to] = periodRange(period);
+  const oneDay = from === to;
+  const list = sales().filter(s => { const d = s.data.created_at.slice(0, 10); return d >= from && d <= to && (owner || s.data.staff_uid === user.uid); });
   const live = list.filter(s => !s.data.voided);
   const by = Object.fromEntries(PAYMENTS.map(p => [p, 0n]));
   let total = 0n;
-  const byStaff = {};
+  const byStaff = {}, items = {};
   for (const s of live) {
     const c = toCents(s.data.total);
     total += c; by[s.data.payment] = (by[s.data.payment] || 0n) + c;
     byStaff[s.data.staff_name] = (byStaff[s.data.staff_name] || 0n) + c;
+    for (const it of s.data.items || []) {
+      if (it.product_uid === "delivery") continue;
+      const e = items[it.name] || (items[it.name] = { qty: 0, cents: 0n });
+      e.qty += Number(it.quantity) || 0; e.cents += toCents(it.line_total);
+    }
   }
+  const best = Object.entries(items).sort((a, b) => (b[1].cents > a[1].cents ? 1 : b[1].cents < a[1].cents ? -1 : a[0].localeCompare(b[0]))).slice(0, 5);
+  const label = period.toLowerCase();
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const when = s => { const c = s.data.created_at; return oneDay ? c.slice(11, 16) : `${Number(c.slice(8, 10))} ${MONTHS[Number(c.slice(5, 7)) - 1]} ${c.slice(11, 16)}`; };
   const waiting = new Set(S.outbox.map(r => r.uid));
   document.getElementById("main").innerHTML = `
-    <div class="panel kpi-card"><h3>${owner ? "Shop total today" : "Your sales today"}</h3><div class="kpi">${moneyNice(total)}</div>
+    <div class="chips" id="periods">${PERIODS.map(p => `<button data-p="${p}" class="${p === period ? "on" : ""}">${p}</button>`).join("")}</div>
+    <div class="panel kpi-card"><h3>${owner ? "Shop total" : "Your sales"} ${esc(label)}</h3><div class="kpi">${moneyNice(total)}</div>
       <div class="kpi-sub">${live.length} sale${live.length === 1 ? "" : "s"}</div></div>
     <div class="panel"><h3>By payment method</h3><div class="split">${Object.keys(by).map(p => `<div class="pm-${p.toLowerCase()}">${ICON_PAY[p] || ""}<span>${esc(p)}</span><b>${moneyNice(by[p])}</b></div>`).join("")}</div></div>
     ${owner && Object.keys(byStaff).length ? `<div class="panel"><h3>By staff member</h3>${Object.entries(byStaff).sort((a, b) => (b[1] > a[1] ? 1 : -1))
       .map(([n, c]) => `<div class="staffrow"><i class="av">${initial(n)}</i><div><div class="sale"><span>${esc(n)}</span><b>${moneyNice(c)}</b></div><div class="bar"><span style="width:${total ? Number(c * 100n / total) : 0}%"></span></div></div></div>`).join("")}</div>` : ""}
-    <div class="panel"><h3>Sales</h3>${list.length ? list.map(s => `<div class="sale" data-u="${s.uid}"><span>${s.data.created_at.slice(11, 16)} · ${esc(s.data.payment)}${owner ? " · " + esc(s.data.staff_name) : ""}
+    ${best.length ? `<div class="panel"><h3>${owner ? "Best sellers" : "What you sold most"}</h3>${best.map(([n, e]) => `<div class="sale"><span>${esc(n)} <span class="muted">× ${e.qty}</span></span><b>${moneyNice(e.cents)}</b></div>`).join("")}</div>` : ""}
+    <div class="panel"><h3>Sales</h3>${list.length ? list.map(s => `<div class="sale" data-u="${s.uid}"><span>${when(s)} · ${esc(s.data.payment)}${owner ? " · " + esc(s.data.staff_name) : ""}
         ${waiting.has(s.uid) ? `<div class="pending">Waiting to send</div>` : ""}${s.data.voided ? `<div class="void">Undone</div>` : ""}</span><b>${moneyNice(toCents(s.data.total))}</b></div>`).join("")
-      : `<div class="muted">No sales yet today.</div>`}</div>
+      : `<div class="muted">No sales ${period === "Today" ? "yet today" : esc(label)}.</div>`}</div>
     ${owner ? `<div class="panel"><h3>Website delivery</h3><div class="muted" style="margin-bottom:10px">${esc(deliverySummary())}</div>
       <button class="btn ghost wide" id="delset">Change delivery options</button></div>
     <div class="panel"><h3>Website MoMo payments</h3><div class="muted" style="margin-bottom:10px">${esc(momoSummary())}</div>
@@ -574,6 +596,7 @@ function renderToday() {
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
   if (owner) { document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; wirePromos(); }
   document.querySelector(".cartbar")?.remove();
+  document.querySelectorAll("#periods button").forEach(b => (b.onclick = () => { view.period = b.dataset.p; renderToday(); }));
   document.querySelectorAll("#main .sale[data-u]").forEach(el => (el.onclick = () => {
     const bg = sheet(`<h2>Receipt</h2><div class="receipt">${esc(receiptText(S.records["sale:" + el.dataset.u]))}</div>
       <div class="row2"><span></span><button class="btn pink" id="close">Close</button></div>`);
