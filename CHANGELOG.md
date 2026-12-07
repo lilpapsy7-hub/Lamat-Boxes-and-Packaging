@@ -1,5 +1,9 @@
 # Changes
 
+## 0.2.1
+- **Shop Sales for Mac**, for Macs with an Apple chip (M1 to M4) and Intel Macs. It works like the Windows app,
+  shares sales with the PCs and phones, and updates itself the same way.
+
 ## 0.2.0 (security)
 - **Each PC has its own secret key.** The first time it syncs, a PC swaps the old shared sync code for its own key,
   by itself. New PCs and phones join with a **one-time join code** the owner makes in Settings, Devices and security,
