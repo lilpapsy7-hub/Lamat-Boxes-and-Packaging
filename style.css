@@ -205,3 +205,7 @@ label small { font-weight: 400; color: var(--muted); }
 .card select.size { font: inherit; border: 1.5px solid #CBD5EC; width: 100%; background: #fff; color: var(--ink); margin: 0 0 8px; padding: 8px 4px 8px 8px; border-radius: 8px; font-size: 14px; }
 .card .price small { font: 500 13px var(--text); color: var(--muted); }
 .card .in-basket { margin-top: 6px; text-align: center; font-size: 13px; font-weight: 700; color: var(--pink); }
+
+/* delivery */
+select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; padding: 11px 12px; width: 100%; background: #fff; color: var(--ink); }
+.choice + .choice { margin-top: 8px; }

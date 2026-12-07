@@ -12,6 +12,17 @@ const CURRENCY = "GHS";
 let onlineAvailable = false;
 let payChoice = "now";
 const PAY_ONLINE_NOW = () => onlineAvailable && payChoice === "now";
+// Delivery, set by the owner in the staff app: {mode: off|areas|flat|free|rider, flat_fee, areas:[{name, fee}]}
+let fulfil = "pickup", deliveryArea = "";
+const dset = () => catalog.delivery || { mode: "off" };
+const deliveryOn = () => ["areas", "flat", "free", "rider"].includes(dset().mode);
+const delivering = () => deliveryOn() && fulfil === "delivery";
+function deliveryFee() { // cents, or null when an area still has to be chosen
+  const d = dset();
+  if (d.mode === "areas") { const a = (d.areas || []).find(x => x.name === deliveryArea); return a ? toCents(a.fee) : null; }
+  if (d.mode === "flat") return toCents(d.flat_fee) ?? 0n;
+  return 0n;
+}
 const BASKET_KEY = "shopweb.basket.v1";
 const DETAILS_KEY = "shopweb.details.v1";
 const params = new URLSearchParams(location.search);
@@ -41,6 +52,7 @@ function iconFor(name, category) {
 
 const DEMO_CATALOG = {
   shop_name: "Lamat Boxes & Packaging", tax_rate: "0",
+  delivery: { mode: "areas", flat_fee: "0", areas: [{ name: "Osu", fee: "20.00" }, { name: "East Legon", fee: "30.00" }, { name: "Tema", fee: "40.00" }] },
   products: [
     ["Shipping box, small (20 pcs)", "85.00", "Boxes"], ["Shipping box, large (10 pcs)", "120.00", "Boxes"], ["Pizza box 12\" (50 pcs)", "150.00", "Boxes"], ["Cake box with window (10 pcs)", "60.00", "Boxes"],
     ["Paper bag, pink (50 pcs)", "95.00", "Paper bags"], ["Paper bag, blue (50 pcs)", "95.00", "Paper bags"], ["Gift bag with ribbon (12 pcs)", "48.00", "Paper bags"],
@@ -117,10 +129,11 @@ function lineFor(key, qty) {
 function lines() {
   return Object.entries(basket).map(([k, qty]) => lineFor(k, qty)).filter(Boolean);
 }
-function totals() {
+function totals(withDelivery = false) {
   const sub = lines().reduce((a, l) => a + l.price * BigInt(l.qty), 0n);
   const tax = taxCents(sub, catalog.tax_rate || "0");
-  return { sub, tax, total: sub + tax };
+  const fee = withDelivery && delivering() ? (deliveryFee() ?? 0n) : 0n; // delivery isn't taxed
+  return { sub, tax, fee, total: sub + tax + fee };
 }
 function setQty(uid, qty) {
   if (qty <= 0) delete basket[uid]; else basket[uid] = Math.min(qty, 999);
@@ -206,9 +219,11 @@ function closePanel() {
   $("#drawer").hidden = true; document.body.style.overflow = "";
   if (params.has("order")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
 }
-function totalsHtml() {
-  const t = totals(), rate = catalog.tax_rate || "0";
-  return `<div class="totals">${t.tax > 0n ? `<div><span>Subtotal</span><span>${money(t.sub)}</span></div><div><span>Tax (${esc(rate)}%)</span><span>${money(t.tax)}</span></div>` : ""}
+function totalsHtml(withDelivery = false) {
+  const t = totals(withDelivery), rate = catalog.tax_rate || "0";
+  const showDel = withDelivery && delivering() && dset().mode !== "rider";
+  const delRow = showDel ? `<div><span>Delivery${deliveryArea && dset().mode === "areas" ? ` (${esc(deliveryArea)})` : ""}</span><span>${dset().mode === "areas" && deliveryFee() === null ? "Choose your area" : t.fee > 0n ? money(t.fee) : "Free"}</span></div>` : "";
+  return `<div class="totals">${t.tax > 0n || showDel ? `<div><span>Subtotal</span><span>${money(t.sub)}</span></div>` : ""}${t.tax > 0n ? `<div><span>Tax (${esc(rate)}%)</span><span>${money(t.tax)}</span></div>` : ""}${delRow}
     <div class="grand"><span>Total</span><span>${money(t.total)}</span></div></div>`;
 }
 function renderBasket() {
@@ -231,25 +246,34 @@ function renderCheckout() {
   $("#panel-title").textContent = "Checkout";
   const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
   $("#panel-body").innerHTML = `<form id="co" novalidate>
-      <p class="muted" style="margin-top:0">We'll prepare your order for collection at the shop and call you when it's ready.${PAY_ONLINE_NOW() ? "" : " You pay when you collect, by cash, MoMo or card."}</p>
+      ${deliveryOn() ? `<div class="choice">
+        <label><input type="radio" name="ff" value="pickup" ${fulfil === "pickup" ? "checked" : ""}><span><b>Pick up</b><small>Collect at the shop</small></span></label>
+        <label><input type="radio" name="ff" value="delivery" ${fulfil === "delivery" ? "checked" : ""}><span><b>Delivery</b><small>${dset().mode === "free" ? "Free" : dset().mode === "rider" ? "Pay the rider" : dset().mode === "flat" ? money(deliveryFee()) : "Fee by area"}</small></span></label></div>` : ""}
+      <p class="muted" style="margin-top:0">${delivering() ? "We'll call you, then bring your order to you." : "We'll prepare your order for collection at the shop and call you when it's ready."}${PAY_ONLINE_NOW() ? "" : delivering() ? " You pay on delivery, by cash, MoMo or card." : " You pay when you collect, by cash, MoMo or card."}${delivering() && dset().mode === "rider" ? " The delivery fee is paid to the rider." : ""}</p>
       ${onlineAvailable ? `<div class="choice">
         <label><input type="radio" name="pc" value="now" ${payChoice === "now" ? "checked" : ""}><span><b>Pay now</b><small>MoMo or card</small></span></label>
-        <label><input type="radio" name="pc" value="shop" ${payChoice === "shop" ? "checked" : ""}><span><b>Pay when I collect</b><small>Cash, MoMo or card</small></span></label></div>` : ""}
+        <label><input type="radio" name="pc" value="shop" ${payChoice === "shop" ? "checked" : ""}><span><b>${delivering() ? "Pay on delivery" : "Pay when I collect"}</b><small>Cash, MoMo or card</small></span></label></div>` : ""}
       <label for="nm">Your name</label><input id="nm" autocomplete="name" value="${esc(d.name)}">
       <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
       <label for="em">Email <small>${PAY_ONLINE_NOW() ? "(for your receipt)" : "(optional)"}</small></label><input id="em" type="email" autocomplete="email" value="${esc(d.email)}">
-      <label for="nt">Note for the shop <small>(optional)</small></label><textarea id="nt" maxlength="300" placeholder="e.g. I'll pick up after 5pm"></textarea>
-      ${totalsHtml()}
+      ${delivering() ? `${dset().mode === "areas" ? `<label for="ar">Delivery area</label><select id="ar" class="area"><option value="">Choose your area</option>${(dset().areas || []).map(a => `<option value="${esc(a.name)}" ${a.name === deliveryArea ? "selected" : ""}>${esc(a.name)} · ${money(toCents(a.fee))}</option>`).join("")}</select>` : ""}
+      <label for="ad">Delivery address</label><textarea id="ad" maxlength="300" placeholder="House number, street, and a landmark">${esc(d.address)}</textarea>` : ""}
+      <label for="nt">Note for the shop <small>(optional)</small></label><textarea id="nt" maxlength="300" placeholder="${delivering() ? "e.g. Call when you're outside" : "e.g. I'll pick up after 5pm"}"></textarea>
+      ${totalsHtml(true)}
       <div class="err" id="err"></div>
       <button class="btn" id="pay" type="submit">${payLabel()}</button>
       ${PAY_ONLINE_NOW() ? `<div class="pay-note">🔒 Pay with MoMo (MTN, Telecel, AirtelTigo) or card, through Paystack</div>` : ""}
       <button class="btn ghost" type="button" id="back">Back to basket</button></form>`;
   $("#back").onclick = () => openPanel("basket");
-  $("#panel-body").querySelectorAll('input[name="pc"]').forEach(r => (r.onchange = () => {
-    const keep = { nm: $("#nm").value, ph: $("#ph").value, em: $("#em").value, nt: $("#nt").value };
-    payChoice = r.value; renderCheckout();
-    for (const [k, v] of Object.entries(keep)) $("#" + k).value = v;
-  }));
+  const rerender = change => {
+    const keep = {};
+    for (const k of ["nm", "ph", "em", "nt", "ad"]) if ($("#" + k)) keep[k] = $("#" + k).value;
+    change(); renderCheckout();
+    for (const [k, v] of Object.entries(keep)) if ($("#" + k)) $("#" + k).value = v;
+  };
+  $("#panel-body").querySelectorAll('input[name="pc"]').forEach(r => (r.onchange = () => rerender(() => (payChoice = r.value))));
+  $("#panel-body").querySelectorAll('input[name="ff"]').forEach(r => (r.onchange = () => rerender(() => (fulfil = r.value))));
+  if ($("#ar")) $("#ar").onchange = () => rerender(() => (deliveryArea = $("#ar").value));
   $("#co").onsubmit = async e => {
     e.preventDefault();
     const customer = { name: $("#nm").value.trim(), phone: $("#ph").value.trim(), email: $("#em").value.trim(), note: $("#nt").value.trim() };
@@ -258,30 +282,41 @@ function renderCheckout() {
     if (customer.phone.replace(/\D/g, "").length < 9) return (err.textContent = "Please type a phone number we can call.");
     if ((PAY_ONLINE_NOW() || customer.email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customer.email))
       return (err.textContent = PAY_ONLINE_NOW() ? "Please type an email address for your receipt." : "That email address doesn't look right.");
-    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email }));
+    let delivery = null;
+    if (delivering()) {
+      if (dset().mode === "areas" && deliveryFee() === null) return (err.textContent = "Please choose your delivery area.");
+      const address = $("#ad").value.trim();
+      if (address.length < 5) return (err.textContent = "Please type the delivery address, with a landmark.");
+      delivery = { area: dset().mode === "areas" ? deliveryArea : "", address };
+    }
+    const saved = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
+    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: delivery ? delivery.address : saved.address || "" }));
     if (DEMO) return (err.textContent = "This is the demo shop, so no order is sent.");
     const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
     try {
       const out = await call("functions/v1/shop-orders/start", {
-        items: lines().map(l => ({ uid: l.p.uid, size: l.size, qty: l.qty })), customer,
+        items: lines().map(l => ({ uid: l.p.uid, size: l.size, qty: l.qty })), customer, ...(delivery ? { delivery } : {}),
         pay: PAY_ONLINE_NOW() ? "online" : "shop", return_url: location.href,
       });
       localStorage.setItem("shopweb.lastOrder", out.reference);
       if (out.pay_url) location.href = out.pay_url;
-      else placed(out, customer.name);
+      else placed(out, customer.name, delivery);
     } catch (ex) {
       err.textContent = ex.message; btn.disabled = false; btn.textContent = payLabel();
     }
   };
 }
-function payLabel() { return PAY_ONLINE_NOW() ? `Pay ${money(totals().total)}` : `Place order · ${money(totals().total)}`; }
-function placed(o, name) {
-  const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("");
+function payLabel() { return PAY_ONLINE_NOW() ? `Pay ${money(totals(true).total)}` : `Place order · ${money(totals(true).total)}`; }
+function placed(o, name, delivery) {
+  const fee = totals(true).fee;
+  const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")
+    + (delivery && fee > 0n ? `<div class="line"><div class="nm">Delivery${delivery.area ? ` (${esc(delivery.area)})` : ""}</div><b>${money(fee)}</b></div>` : "");
   basket = {}; saveBasket(); renderProducts(); renderCount();
   view = "order"; $("#panel-title").textContent = "Order sent";
   $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Thank you, ${esc(name)}!</h3>
     <p>Your order has been sent to the shop.</p><div class="ref">${esc(o.reference)}</div>
-    <p class="muted">We'll call you when it's ready. Show this order number when you collect, and pay <b>${CURRENCY} ${esc(o.total)}</b> by cash, MoMo or card.</p></div>${items}
+    <p class="muted">${delivery ? `We'll call you, then deliver to: <b>${esc(delivery.address)}</b>. Pay <b>${CURRENCY} ${esc(o.total)}</b> on delivery by cash, MoMo or card${dset().mode === "rider" ? ", plus the rider's delivery fee" : ""}.`
+      : `We'll call you when it's ready. Show this order number when you collect, and pay <b>${CURRENCY} ${esc(o.total)}</b> by cash, MoMo or card.`}</p></div>${items}
     <button class="btn" data-close style="margin-top:16px">Done</button>`;
   wirePanel();
 }

@@ -303,7 +303,8 @@ function renderSell() {
 function totals() {
   const sub = cart.reduce((a, l) => a + l.price * BigInt(l.qty), 0n);
   const rate = setting("tax_rate", "10");
-  const tax = taxCents(sub, rate);
+  // a website order's delivery fee line is not taxed, same as on the website
+  const tax = taxCents(cart.filter(l => l.uid !== "delivery").reduce((a, l) => a + l.price * BigInt(l.qty), 0n), rate);
   return { sub, tax, total: sub + tax, rate };
 }
 function renderCart() {
@@ -386,7 +387,10 @@ function paySheet(method) {
       if (c < t.total) return (bg.querySelector("#perr").textContent = "Cash given is less than the total.");
       cashGiven = c; change = c - t.total;
     } else reference = bg.querySelector("#ref").value.trim();
-    if (ringing) reference = [`Web order ${ringing.data.reference}`, reference].filter(Boolean).join(" · ");
+    if (ringing) {
+      const dl = ringing.data.delivery;
+      reference = [`Web order ${ringing.data.reference}`, dl ? `Delivered to ${dl.area ? dl.area + ": " : ""}${dl.address}` : "", reference].filter(Boolean).join(" · ").slice(0, 400);
+    }
     const rec = recordSale(method, t, cashGiven, change, reference);
     if (ringing) { finishOrder(ringing, "collected", rec.uid); ringing = null; }
     bg.remove();
@@ -456,12 +460,13 @@ function renderOrders() {
     const d = o.data, c = d.customer || {};
     return `<div class="panel order"><div class="ohead"><i class="av">${initial(c.name)}</i><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
       <div class="muted">${esc(String(d.created_at).slice(0, 10) === todayStr() ? "Today " + String(d.created_at).slice(11, 16) : String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
+      ${d.delivery ? `<div class="odel"><span class="chip del">Delivery${d.delivery.area ? " · " + esc(d.delivery.area) : ""}</span><div>${esc(d.delivery.address)}</div>${d.delivery.mode === "rider" ? `<small class="muted">Rider collects the delivery fee</small>` : ""}</div>` : ""}
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
-      <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">Paid online${d.payment ? " · " + esc(d.payment) : ""}</span>` : `<span class="chip due">Pay at the shop</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
-      ${d.status === "new" ? (d.paid ? `<button class="btn pink wide" data-handed="${o.uid}" style="margin-top:10px">Handed over to customer</button>`
-        : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">Collected: take payment</button></div>`)
-        : `<div class="muted">${d.status === "collected" ? "Collected" : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
+      <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">Paid online${d.payment ? " · " + esc(d.payment) : ""}</span>` : `<span class="chip due">${d.delivery ? "Pay on delivery" : "Pay at the shop"}</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
+      ${d.status === "new" ? (d.paid ? `<button class="btn pink wide" data-handed="${o.uid}" style="margin-top:10px">${d.delivery ? "Delivered to customer" : "Handed over to customer"}</button>`
+        : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">${d.delivery ? "Delivered: take payment" : "Collected: take payment"}</button></div>`)
+        : `<div class="muted">${d.status === "collected" ? (d.delivery ? "Delivered" : "Collected") : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
   };
   document.getElementById("main").innerHTML = `
     ${open.length ? open.map(card).join("") : `<div class="empty">No new website orders. New orders show here within a minute.</div>`}
@@ -515,8 +520,11 @@ function renderToday() {
     <div class="panel"><h3>Sales</h3>${list.length ? list.map(s => `<div class="sale" data-u="${s.uid}"><span>${s.data.created_at.slice(11, 16)} · ${esc(s.data.payment)}${owner ? " · " + esc(s.data.staff_name) : ""}
         ${waiting.has(s.uid) ? `<div class="pending">Waiting to send</div>` : ""}${s.data.voided ? `<div class="void">Undone</div>` : ""}</span><b>${moneyNice(toCents(s.data.total))}</b></div>`).join("")
       : `<div class="muted">No sales yet today.</div>`}</div>
+    ${owner ? `<div class="panel"><h3>Website delivery</h3><div class="muted" style="margin-bottom:10px">${esc(deliverySummary())}</div>
+      <button class="btn ghost wide" id="delset">Change delivery options</button></div>` : ""}
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
+  if (owner) document.getElementById("delset").onclick = deliverySheet;
   document.querySelector(".cartbar")?.remove();
   document.querySelectorAll("#main .sale[data-u]").forEach(el => (el.onclick = () => {
     const bg = sheet(`<h2>Receipt</h2><div class="receipt">${esc(receiptText(S.records["sale:" + el.dataset.u]))}</div>
@@ -526,6 +534,60 @@ function renderToday() {
   document.getElementById("syncbtn").onclick = async () => {
     try { const n = await syncNow(); toast(n ? `Synced, ${n} updates came in` : "Synced"); } catch (e) { toast(e.message); }
     render();
+  };
+}
+
+/* ------------------------------------------------------------ website delivery (owner only) */
+// Stored as the "delivery" setting: {mode: off|areas|flat|free|rider, flat_fee, areas:[{name, fee}]}.
+// The website reads it; the shop PC ignores it.
+const DEL_MODES = { off: "No delivery, pickup only", areas: "A fee for each area", flat: "One flat fee", free: "Free delivery", rider: "Rider charges the customer" };
+function deliverySetting() {
+  const v = setting("delivery", null);
+  return v && typeof v === "object" ? v : { mode: "off", flat_fee: "0", areas: [] };
+}
+function deliverySummary() {
+  const d = deliverySetting();
+  if (d.mode === "areas") return (d.areas || []).length ? (d.areas || []).map(a => `${a.name} ${moneyNice(toCents(a.fee))}`).join(", ") : "Fee for each area, but no areas yet.";
+  if (d.mode === "flat") return `${DEL_MODES.flat}: ${moneyNice(toCents(d.flat_fee) ?? 0n)}`;
+  return DEL_MODES[d.mode] || DEL_MODES.off;
+}
+function deliverySheet() {
+  const d = deliverySetting();
+  const bg = sheet(`<h2>Website delivery</h2>
+    <div class="modes">${Object.entries(DEL_MODES).map(([k, t]) => `<label><input type="radio" name="dm" value="${k}" ${d.mode === k ? "checked" : ""}> ${t}</label>`).join("")}</div>
+    <div id="dm-areas"><label>Areas and fees, one per line</label><textarea id="areas" rows="6" placeholder="Osu 20\nEast Legon 30\nTema 40">${esc((d.areas || []).map(a => `${a.name} ${a.fee}`).join("\n"))}</textarea></div>
+    <div id="dm-flat"><label>Delivery fee (${CURRENCY})</label><input id="flat" inputmode="decimal" value="${esc(d.flat_fee && d.flat_fee !== "0" ? d.flat_fee : "")}"></div>
+    <p class="error" id="derr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
+  const mode = () => bg.querySelector('input[name="dm"]:checked')?.value || "off";
+  const show = () => { bg.querySelector("#dm-areas").hidden = mode() !== "areas"; bg.querySelector("#dm-flat").hidden = mode() !== "flat"; };
+  bg.querySelectorAll('input[name="dm"]').forEach(r => (r.onchange = show)); show();
+  bg.querySelector("#cancel").onclick = () => bg.remove();
+  bg.querySelector("#ok").onclick = () => {
+    const err = t => (bg.querySelector("#derr").textContent = t);
+    const value = { mode: mode(), flat_fee: "0", areas: [] };
+    if (value.mode === "areas") {
+      for (const raw of bg.querySelector("#areas").value.split("\n")) {
+        const line = raw.trim();
+        if (!line) continue;
+        const m = line.match(/^(.*?)[\s:,\-–]+(?:GHS|GH₵|₵)?\s*(\d+(?:\.\d{1,2})?)$/i);
+        if (!m || !m[1].trim()) return err(`"${line}" needs an area name and a fee, like "Osu 20".`);
+        value.areas.push({ name: m[1].trim().slice(0, 60), fee: fixed(toCents(m[2])) });
+      }
+      if (!value.areas.length) return err("Add at least one area, like \"Osu 20\".");
+    }
+    if (value.mode === "flat") {
+      const c = toCents(bg.querySelector("#flat").value);
+      if (c === null) return err("The fee must be a number, like 20.");
+      value.flat_fee = fixed(c);
+    }
+    const rec = { kind: "setting", uid: "delivery", updated_at: nowUtc(), device: S.device, data: { value } };
+    S.records["setting:delivery"] = rec;
+    S.outbox.push(rec);
+    save();
+    bg.remove();
+    renderMain(); backgroundSync();
+    toast("Saved. The website shows it within a minute.");
   };
 }
 
