@@ -14,6 +14,7 @@ from . import __version__, theme, updater
 from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
 
 SYNC_EVERY_MS = 60_000
+UPDATE_CHECK_EVERY_MS = 2 * 60 * 60 * 1000  # PCs that stay open all day still hear about new versions
 
 BIG = (theme.HEAD, 15, "bold")
 TITLE = (theme.HEAD, 22, "bold")
@@ -58,7 +59,7 @@ class ShopApp(tk.Tk):
         self.after(1500, self._auto_sync)
         if updater.running_as_exe():
             updater.cleanup_old()
-            self.after(4000, self.check_for_update)
+            self.after(4000, self._update_timer)
 
     # ---------- background work ----------
     def in_background(self, work, done, failed=None):
@@ -119,6 +120,19 @@ class ShopApp(tk.Tk):
         return None
 
     # ---------- updates ----------
+    pending_update: dict | None = None
+    _offered: str = ""
+
+    def _update_timer(self):
+        self.check_for_update()
+        self.after(UPDATE_CHECK_EVERY_MS, self._update_timer)
+
+    def _show_update_button(self):
+        """Tell whatever screen is showing that an update is waiting (every user sees it)."""
+        for child in self.container.winfo_children():
+            if hasattr(child, "show_update"):
+                child.show_update()
+
     def check_for_update(self, quiet: bool = True):
         result = {}
 
@@ -134,7 +148,13 @@ class ShopApp(tk.Tk):
                 return
             upd = result.get("update")
             if upd:
-                self.offer_update(upd)
+                self.pending_update = upd
+                self._show_update_button()
+                self.status.set(f"Shop Sales {upd['version']} is ready. Click Update in the top bar.")
+                # pop up by itself once per version; after that the button stays in the top bar
+                if not quiet or self._offered != upd["version"]:
+                    self._offered = upd["version"]
+                    self.offer_update(upd)
             elif not quiet:
                 messagebox.showinfo("Updates", f"You have the newest version ({__version__}).", parent=self)
 
@@ -246,6 +266,7 @@ class ShopApp(tk.Tk):
             SignInScreen(self.container, self).pack(fill="both", expand=True)
         else:
             FirstRunScreen(self.container, self).pack(fill="both", expand=True)
+        self._show_update_button()
 
     def signed_in(self, user: Staff):
         self.user = user
@@ -253,6 +274,7 @@ class ShopApp(tk.Tk):
         self._layout()
         self.clear()
         MainScreen(self.container, self).pack(fill="both", expand=True)
+        self._show_update_button()
 
 
 # ---------------------------------------------------------------- start screens
@@ -314,11 +336,21 @@ class SignInScreen(ttk.Frame):
         self.pin.grid(row=1, column=1, pady=6)
         self.pin.bind("<Return>", lambda _e: self.sign_in())
         ttk.Button(self, text="Sign in", style="Pink.TButton", command=self.sign_in).pack(pady=20, ipadx=30)
+        self.update_btn = None
+        ttk.Button(self, text=f"Version {__version__} · Check for updates", style="Ghost.TButton",
+                   command=lambda: app.check_for_update(quiet=False)).pack(side="bottom")
         if len(names) == 1:
             self.name.set(names[0])
             self.pin.focus_set()
         else:
             self.name.focus_set()
+
+    def show_update(self):
+        if self.app.pending_update and self.update_btn is None:
+            self.update_btn = ttk.Button(self, text=f"Update to {self.app.pending_update['version']}",
+                                         style="Pink.TButton",
+                                         command=lambda: self.app.offer_update(self.app.pending_update))
+            self.update_btn.pack(pady=(0, 6))
 
     def on_synced(self):
         self.name["values"] = [s.name for s in self.app.db.list_staff(include_inactive=False)]
@@ -342,6 +374,8 @@ class MainScreen(ttk.Frame):
         ttk.Button(top, text="Sign out", style="Header.TButton", command=app.show_start).pack(side="right")
         role = "Owner" if app.user.is_owner else "Staff"
         ttk.Label(top, text=f"{app.user.name} ({role})", style="HeaderSmall.TLabel").pack(side="right", padx=12)
+        self.top = top
+        self.update_btn = None
 
         tabs = ttk.Notebook(self)
         tabs.pack(fill="both", expand=True, padx=8, pady=(6, 8))
@@ -361,6 +395,13 @@ class MainScreen(ttk.Frame):
         self.tabs = tabs
         self.seen_new = app.db.new_web_orders()
         self.update_orders_title()
+
+    def show_update(self):
+        if self.app.pending_update and self.update_btn is None:
+            self.update_btn = ttk.Button(self.top, text=f"Update to {self.app.pending_update['version']}",
+                                         style="Header.TButton",
+                                         command=lambda: self.app.offer_update(self.app.pending_update))
+            self.update_btn.pack(side="right", padx=(0, 8))
 
     def update_orders_title(self):
         if not hasattr(self, "seen_new"):

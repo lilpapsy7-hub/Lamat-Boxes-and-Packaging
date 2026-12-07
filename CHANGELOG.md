@@ -1,5 +1,10 @@
 # Changes
 
+## 0.0.6
+- Every PC hears about new versions, whoever is signed in: the app checks when it opens and every 2 hours
+  while it stays open, and an **Update to …** button appears in the top bar for staff too.
+- The sign-in screen shows the version and a **Check for updates** button.
+
 ## 0.0.5
 - **Delivery.** Website orders for delivery show the address and landmark, and say "Pay on delivery".
   Take payment with **Delivered: take payment**, or **Delivered to customer** for orders paid online.
