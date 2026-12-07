@@ -421,3 +421,27 @@ select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; p
   .badge.in { right: 8px; }
   .card .add { font-size: 14px; }
 }
+
+/* ---------- background design ---------- */
+body { background-color: var(--mist);
+  background-image: radial-gradient(900px 520px at 100% 12%, rgba(214, 8, 94, .07), transparent 70%),
+    radial-gradient(800px 600px at 0% 60%, rgba(90, 8, 132, .07), transparent 70%),
+    radial-gradient(700px 500px at 100% 95%, rgba(246, 168, 20, .07), transparent 70%),
+    url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22160%22%20height%3D%22160%22%20viewBox%3D%220%200%20160%20160%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%234A0A6E%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20opacity%3D%22.07%22%3E%3Crect%20x%3D%2218%22%20y%3D%2226%22%20width%3D%2222%22%20height%3D%2218%22%20rx%3D%222%22/%3E%3Cpath%20d%3D%22M16%2026h26M29%2026v18M29%2026c-3-6-9-6-9-2s6%202%209%202c3%200%209%202%209-2s-6-4-9%202%22/%3E%3Cellipse%20cx%3D%22118%22%20cy%3D%2240%22%20rx%3D%229%22%20ry%3D%2211%22/%3E%3Cpath%20d%3D%22M118%2051l-2%203h4l-2-3M118%2054c-2%206%203%209%200%2016%22/%3E%3Cpath%20d%3D%22M70%20112v10M65%20117h10M66.5%20113.5l7%207M73.5%20113.5l-7%207%22/%3E%3Cpath%20d%3D%22M128%20110l14%208-14%208-14-8z%22/%3E%3Cpath%20d%3D%22M114%20118v12l14%208%2014-8v-12%22/%3E%3C/g%3E%3Cg%20fill%3D%22%23D6085E%22%20opacity%3D%22.09%22%3E%3Ccircle%20cx%3D%2286%22%20cy%3D%2230%22%20r%3D%222.4%22/%3E%3Ccircle%20cx%3D%2230%22%20cy%3D%2296%22%20r%3D%222%22/%3E%3Ccircle%20cx%3D%22148%22%20cy%3D%2280%22%20r%3D%221.8%22/%3E%3Ccircle%20cx%3D%2296%22%20cy%3D%22150%22%20r%3D%222.2%22/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 100% 100%, 100% 100%, 100% 100%, 160px 160px; background-attachment: scroll; }
+main.wrap { position: relative; padding-bottom: 12px; }
+.cat-title { position: relative; padding-left: 16px; }
+.cat-title::before { content: ""; position: absolute; left: 0; top: .2em; bottom: .2em; width: 5px; border-radius: 4px; background: linear-gradient(180deg, var(--pink), var(--navy)); }
+.chips button { box-shadow: 0 2px 6px -3px rgba(74, 10, 110, .2); }
+.chips button.on, .chips button[aria-pressed="true"] { box-shadow: 0 6px 14px -6px rgba(74, 10, 110, .55); }
+/* bookings: glows, confetti and a wave edge */
+.bookings { position: relative; overflow: hidden; isolation: isolate;
+  background: radial-gradient(600px 380px at 12% 0%, rgba(214, 8, 94, .45), transparent 70%),
+    radial-gradient(520px 360px at 92% 100%, rgba(246, 168, 20, .28), transparent 70%), var(--navy); }
+.bookings::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: .5;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, .22) 1.2px, transparent 1.6px); background-size: 26px 26px;
+  mask-image: linear-gradient(180deg, #000, transparent 75%); -webkit-mask-image: linear-gradient(180deg, #000, transparent 75%); }
+/* founder card and footer accents */
+.ceo-card { position: relative; overflow: hidden; }
+.ceo-card::before { content: ""; position: absolute; right: -60px; top: -60px; width: 180px; height: 180px; border-radius: 50%; background: radial-gradient(circle, rgba(214, 8, 94, .12), transparent 70%); pointer-events: none; }
+.foot { background: radial-gradient(700px 300px at 85% 0%, rgba(214, 8, 94, .28), transparent 70%), var(--navy); }
