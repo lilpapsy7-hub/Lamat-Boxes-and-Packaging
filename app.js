@@ -378,7 +378,6 @@ function thanksHtml({ name, reference, total, items, mode, delivery, momo, metho
       [delivery ? "We deliver to you" : "Collect at the shop", delivery ? `We will call you, then deliver to <b>${esc(delivery.address)}</b>.${rider ? " The delivery fee is paid on delivery." : ""}` : "We will call you when it is ready. Please show your order number."]]
     : [["We prepare your order", "Our team will carefully prepare your items."], ["We call you", delivery ? "We will call you to confirm and arrange delivery." : "We will call you when it is ready for collection."],
       [delivery ? "Pay on delivery" : "Pay when you collect", `Pay <b>${CURRENCY} ${esc(total)}</b> by ${esc(method || "cash, MoMo or card")}${rider ? ", plus the delivery fee confirmed when we call" : ""}.${delivery ? ` Delivery address: <b>${esc(delivery.address)}</b>.` : " Please show your order number."}`]];
-  const wa = c.whatsapp ? `https://wa.me/${intlPhone(c.whatsapp)}?text=${encodeURIComponent(`Hello ${catalog.shop_name || ""}, I just placed order ${reference}.`)}` : "";
   return `<div class="thanks">
     <div class="tk-top"><div class="tick">✓</div><h3>Thank you, ${esc(name)}</h3>
       <p>${esc(c.thanks || "Your order has been received. We appreciate your business and will be in touch shortly.")}</p>
@@ -386,8 +385,21 @@ function thanksHtml({ name, reference, total, items, mode, delivery, momo, metho
     <h4>What happens next</h4>
     <ol class="tk-steps">${steps.map(([t, d], i) => `<li class="${mode === "paid" && i === 0 ? "on" : ""}"><b>${t}</b><span>${d}</span></li>`).join("")}</ol>
     <h4>Your order</h4>${items}<div class="line tk-total"><b>Total</b><b>${CURRENCY} ${esc(total)}</b></div>
-    ${c.phone || wa ? `<div class="tk-help"><span>If you have any questions about your order, please contact us.</span><div class="row">${c.phone ? `<a class="btn ghost" href="tel:${esc(c.phone)}">Call us</a>` : ""}${wa ? `<a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp us</a>` : ""}</div></div>` : ""}
+    <div id="tkhelp">${helpHtml(reference)}</div>
     <button class="btn" data-close style="margin-top:16px">Back to the shop</button></div>`;
+}
+function helpHtml(reference) {
+  const c = contact();
+  const wa = c.whatsapp ? `https://wa.me/${intlPhone(c.whatsapp)}?text=${encodeURIComponent(`Hello ${catalog.shop_name || ""}, I just placed order ${reference}.`)}` : "";
+  return c.phone || wa ? `<div class="tk-help"><span>If you have any questions about your order, please contact us.</span><div class="row">${c.phone ? `<a class="btn ghost" href="tel:${esc(c.phone)}">Call us</a>` : ""}${wa ? `<a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp us</a>` : ""}</div></div>` : "";
+}
+// The page may have been open a while: fetch the shop's latest contact details for the thank-you page.
+function refreshHelp(reference) {
+  if (DEMO) return;
+  call("rest/v1/rpc/shop_catalog").then(c => {
+    catalog.contact = c.contact || {};
+    if ($("#tkhelp")) $("#tkhelp").innerHTML = helpHtml(reference);
+  }).catch(() => {});
 }
 function placed(o, name, delivery, momo) {
   const fee = totals(true).fee;
@@ -398,6 +410,7 @@ function placed(o, name, delivery, momo) {
   $("#panel-body").innerHTML = thanksHtml({ name, reference: o.reference, total: o.total, items, mode: momo ? "momo" : "later", delivery, momo,
     method: ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[payMethod] });
   $("#panel-body").scrollTop = 0;
+  refreshHelp(o.reference);
   wirePanel();
 }
 async function showOrder(reference, tries = 0) {
@@ -409,11 +422,11 @@ async function showOrder(reference, tries = 0) {
   if (o.status === "pending" && tries < 6) return setTimeout(() => showOrder(reference, tries + 1), 2500);
   const items = (o.items || []).map(i => `<div class="line"><div class="nm">${esc(i.name)}<small>${i.quantity} × ${CURRENCY} ${esc(i.price)}</small></div><b>${CURRENCY} ${esc(i.line_total)}</b></div>`).join("");
   if (o.status === "placed") {
-    $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "later" });
+    $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "later" }); refreshHelp(o.reference);
   } else if (o.status === "paid") {
     basket = {}; saveBasket(); renderProducts(); renderCount();
     $("#panel-title").textContent = "Order confirmed";
-    $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "paid" });
+    $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "paid" }); refreshHelp(o.reference);
   } else if (o.status === "pending") {
     $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Payment not confirmed yet</h3>
       <p class="muted">If you approved the MoMo prompt, give it a minute. Your basket is still saved.</p><div class="ref">${esc(o.reference)}</div></div>
