@@ -282,3 +282,11 @@ nav.tabs button.on { border-bottom-color: #F6A814; }
 .promoitem .pi small { color: var(--muted); }
 .promoitem .btn { padding: 7px 10px; font-size: 14px; flex: none; }
 #promolist + .btn { margin-top: 10px; }
+
+/* the payment method a website customer chose */
+.pay button.chosen { outline: 3px solid var(--pink, #e91e63); outline-offset: 2px; }
+
+/* website MoMo transfers */
+.chip.momo { background: #FFF4CC; color: #7A5B00; }
+.omomo { margin: 8px 0 2px; font-size: .9rem; }
+.omomo small { display: block; margin-top: 2px; }

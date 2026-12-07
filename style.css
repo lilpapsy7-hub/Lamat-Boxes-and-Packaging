@@ -223,3 +223,15 @@ select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; p
 .promo p { margin: 0; color: var(--muted); font-size: 15px; }
 .promo .add { display: block; text-align: center; text-decoration: none; border-radius: 12px; margin-top: 4px; background: #fff; color: var(--navy); border: 1.5px solid var(--navy); padding: 8px 0; font-weight: 700; }
 @media (max-width: 760px) { .promo-row { grid-auto-columns: 84%; } }
+
+/* ---------- how the customer will pay (pay later) ---------- */
+.howpay { margin: 10px 0 2px; }
+.howpay > span { display: block; font-weight: 600; font-size: .92rem; margin-bottom: 6px; }
+.choice.three { grid-template-columns: 1fr 1fr 1fr; }
+.choice.three label { align-items: center; padding: 10px 8px; }
+.choice.three b { font-size: .9rem; }
+
+/* ---------- manual MoMo ---------- */
+.momobox { border: 1.5px dashed var(--blue); background: var(--blue-soft); border-radius: 12px; padding: 12px; margin: 10px 0 4px; text-align: center; }
+.momobox .momonum { font-size: 1.5rem; font-weight: 800; letter-spacing: .04em; margin: 4px 0; user-select: all; }
+.momobox small { display: block; color: var(--muted); margin-top: 6px; text-align: left; }

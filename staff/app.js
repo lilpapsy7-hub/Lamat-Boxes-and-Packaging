@@ -318,7 +318,7 @@ function renderCart() {
         <button data-m="${i}">−</button><input inputmode="numeric" data-q="${i}" value="${l.qty}"><button data-p="${i}">+</button>
         </div><div class="line" style="grid-template-columns:1fr auto;border:0;padding-top:0"><span></span><span class="tot">${moneyNice(l.price * BigInt(l.qty))}</span></div>`).join("")}
       <div class="sale muted"><span>Subtotal ${moneyNice(t.sub)} · Tax (${esc(t.rate)}%) ${moneyNice(t.tax)}</span><button class="btn ghost" id="clear" style="padding:6px 10px">Clear</button></div></div>` : ""}
-    <div class="pay">${PAYMENTS.map(m => `<button data-pay="${m}" class="pm-${m.toLowerCase()}">${ICON_PAY[m] || ""}${m}</button>`).join("")}</div>`;
+    <div class="pay">${PAYMENTS.map(m => `<button data-pay="${m}" class="pm-${m.toLowerCase()}${ringing && ringing.data.pay_method === m ? " chosen" : ""}">${ICON_PAY[m] || ""}${m}</button>`).join("")}</div>`;
   document.getElementById("tog").onclick = () => { view.cartOpen = !view.cartOpen; renderCart(); };
   bar.querySelectorAll("[data-m]").forEach(b => (b.onclick = () => { const l = cart[b.dataset.m]; l.qty--; if (l.qty <= 0) cart.splice(b.dataset.m, 1); renderSell(); }));
   bar.querySelectorAll("[data-p]").forEach(b => (b.onclick = () => { cart[b.dataset.p].qty++; renderSell(); }));
@@ -391,6 +391,7 @@ function paySheet(method) {
     <p class="error" id="perr"></p>
     <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Confirm sale</button></div>`);
   const given = bg.querySelector("#given");
+  if (ringing && ringing.data.momo && method === "MoMo") bg.querySelector("#ref").value = ringing.data.momo.txid;
   const showChange = () => {
     const c = given.value.trim() ? toCents(given.value) : t.total;
     bg.querySelector("#chg").textContent = c === null ? "" : c >= t.total ? "Change: " + moneyNice(c - t.total) : "Not enough cash";
@@ -410,10 +411,11 @@ function paySheet(method) {
     } else reference = bg.querySelector("#ref").value.trim();
     if (ringing) {
       const dl = ringing.data.delivery;
-      reference = [`Web order ${ringing.data.reference}`, dl ? `Delivered to ${dl.area ? dl.area + ": " : ""}${dl.address}` : "", reference].filter(Boolean).join(" · ").slice(0, 400);
+      reference = [`Web order ${ringing.data.reference}`, dl ? `${ringing.data.momo ? "Deliver to" : "Delivered to"} ${dl.area ? dl.area + ": " : ""}${dl.address}` : "", reference].filter(Boolean).join(" · ").slice(0, 400);
     }
     const rec = recordSale(method, t, cashGiven, change, reference);
-    if (ringing) { finishOrder(ringing, "collected", rec.uid); ringing = null; }
+    if (ringing && ringing.data.momo && method === "MoMo") { momoConfirmed(ringing, rec.uid); ringing = null; }
+    else if (ringing) { finishOrder(ringing, "collected", rec.uid); ringing = null; }
     bg.remove();
     cart = []; view.cartOpen = false;
     renderSell();
@@ -464,6 +466,17 @@ function receiptSheet(rec) {
 
 /* ------------------------------------------------------------ today */
 /* ------------------------------------------------------------ website orders */
+// A website MoMo transfer was checked and has arrived: the sale is recorded now, and the order stays
+// open as paid so staff tap "Handed over" or "Delivered" later.
+function momoConfirmed(o, saleUid) {
+  const rec = {
+    kind: "web_order", uid: o.uid, updated_at: nowUtc(), device: S.device,
+    data: { ...o.data, paid: true, payment: "MoMo", sale_uid: saleUid, confirmed_by: user.data.name, confirmed_at: localStamp() },
+  };
+  S.records["web_order:" + o.uid] = rec;
+  S.outbox.push(rec);
+  save();
+}
 function finishOrder(o, status, saleUid = "") {
   const rec = {
     kind: "web_order", uid: o.uid, updated_at: nowUtc(), device: S.device,
@@ -484,9 +497,11 @@ function renderOrders() {
       ${d.delivery ? `<div class="odel"><span class="chip del">Delivery${d.delivery.area ? " · " + esc(d.delivery.area) : ""}</span><div>${esc(d.delivery.address)}</div>${d.delivery.mode === "rider" ? `<small class="muted">Delivery fee not included. Agree it by phone, then tap + Delivery when taking payment.</small>` : ""}</div>` : ""}
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
-      <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">Paid online${d.payment ? " · " + esc(d.payment) : ""}</span>` : `<span class="chip due">${d.delivery ? "Pay on delivery" : "Pay at the shop"}</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
+      <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">${d.momo ? "MoMo received" : "Paid online"}${d.payment && !d.momo ? " · " + esc(d.payment) : ""}</span>` : d.momo ? `<span class="chip momo">MoMo sent: check it</span>` : `<span class="chip due">${d.delivery ? "Pay on delivery" : "Pay at the shop"}${PAYMENTS.includes(d.pay_method) ? " · " + esc(d.pay_method) : ""}</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
+      ${d.momo ? `<div class="omomo">MoMo transaction ID <b>${esc(d.momo.txid)}</b>${d.momo.sender ? ` · from ${esc(d.momo.sender)}` : ""}${d.momo.to ? ` · to ${esc(d.momo.to)}` : ""}
+        ${d.paid ? "" : `<small class="muted">Check the shop's MoMo for this payment of ${moneyNice(toCents(d.total))} before confirming.</small>`}</div>` : ""}
       ${d.status === "new" ? (d.paid ? `<button class="btn pink wide" data-handed="${o.uid}" style="margin-top:10px">${d.delivery ? "Delivered to customer" : "Handed over to customer"}</button>`
-        : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">${d.delivery ? "Delivered: take payment" : "Collected: take payment"}</button></div>`)
+        : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">${d.momo ? "MoMo received: confirm" : d.delivery ? "Delivered: take payment" : "Collected: take payment"}</button></div>`)
         : `<div class="muted">${d.status === "collected" ? (d.delivery ? "Delivered" : "Collected") : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
   };
   document.getElementById("main").innerHTML = `
@@ -499,7 +514,14 @@ function renderOrders() {
     cart = (o.data.items || []).map(i => ({ uid: i.product_uid, name: i.name, price: toCents(i.price), qty: i.quantity }));
     ringing = o; view.tab = "sell"; view.cartOpen = true;
     renderMain();
-    toast(`Order for ${o.data.customer?.name || "customer"} is in the cart. Tap how they paid.`);
+    // The customer said on the website how they'd pay, so open that straight away.
+    // Staff can tap Cancel and pick another method if they paid differently.
+    const said = PAYMENTS.includes(o.data.pay_method) ? o.data.pay_method : "";
+    const who = o.data.customer?.name || "The customer";
+    if (o.data.momo) { paySheet("MoMo"); toast("Confirm once the money shows on the shop's MoMo."); }
+    else if (said && o.data.delivery && o.data.delivery.mode === "rider") toast(`${who} chose ${said}. Tap + Delivery to add the fee, then ${said}.`);
+    else if (said) { paySheet(said); toast(`${who} chose ${said}. Cancel to pick another way.`); }
+    else toast(`Order for ${who} is in the cart. Tap how they paid.`);
   }));
   document.querySelectorAll("[data-handed]").forEach(b => (b.onclick = () => {
     const o = find(b.dataset.handed);
@@ -508,7 +530,8 @@ function renderOrders() {
     toast("Marked as handed over. The sale was already recorded when they paid.");
   }));
   document.querySelectorAll("[data-cancel]").forEach(b => (b.onclick = () => {
-    if (!confirm("Cancel this website order? The customer has not paid yet.")) return;
+    const co = find(b.dataset.cancel);
+    if (!confirm(co && co.data.momo ? "Cancel this website order? Only do this if their MoMo payment never arrived, or after you've sent it back." : "Cancel this website order? The customer has not paid yet.")) return;
     finishOrder(find(b.dataset.cancel), "cancelled");
     renderMain(); backgroundSync();
   }));
@@ -543,11 +566,13 @@ function renderToday() {
       : `<div class="muted">No sales yet today.</div>`}</div>
     ${owner ? `<div class="panel"><h3>Website delivery</h3><div class="muted" style="margin-bottom:10px">${esc(deliverySummary())}</div>
       <button class="btn ghost wide" id="delset">Change delivery options</button></div>
+    <div class="panel"><h3>Website MoMo payments</h3><div class="muted" style="margin-bottom:10px">${esc(momoSummary())}</div>
+      <button class="btn ghost wide" id="momoset">${momoSetting().number ? "Change MoMo number" : "Set up MoMo payments"}</button></div>
     <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
       <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>` : ""}
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
-  if (owner) { document.getElementById("delset").onclick = deliverySheet; wirePromos(); }
+  if (owner) { document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; wirePromos(); }
   document.querySelector(".cartbar")?.remove();
   document.querySelectorAll("#main .sale[data-u]").forEach(el => (el.onclick = () => {
     const bg = sheet(`<h2>Receipt</h2><div class="receipt">${esc(receiptText(S.records["sale:" + el.dataset.u]))}</div>
@@ -611,6 +636,42 @@ function deliverySheet() {
     bg.remove();
     renderMain(); backgroundSync();
     toast("Saved. The website shows it within a minute.");
+  };
+}
+
+/* ------------------------------------------------------------ website MoMo payments (owner only) */
+// Stored as the "momo" setting: {number, name, network}. With a number set, website customers can send
+// the money by MoMo and type the transaction ID; staff confirm it in the Orders tab. The shop PC ignores it.
+function momoSetting() {
+  const v = setting("momo", null);
+  return v && typeof v === "object" ? v : { number: "", name: "", network: "" };
+}
+function momoSummary() {
+  const m = momoSetting();
+  return m.number ? `Customers send MoMo to ${m.number}${m.name ? " (" + m.name + ")" : ""}${m.network ? ", " + m.network : ""}. You confirm each one in Orders.`
+    : "Off. Set your MoMo number and customers can pay by MoMo transfer on the website.";
+}
+function momoSheet() {
+  const m = momoSetting();
+  const bg = sheet(`<h2>Website MoMo payments</h2>
+    <p class="muted">Customers see this number at checkout, send the money, and type the transaction ID. Check it arrived before you confirm the order. Leave the number empty to switch this off.</p>
+    <label>MoMo number</label><input id="mnum" type="tel" inputmode="tel" value="${esc(m.number)}" placeholder="024 000 0000">
+    <label>Account name customers will see</label><input id="mname" value="${esc(m.name)}" placeholder="Lamat Boxes and Decor">
+    <label>Network</label><select id="mnet">${["", "MTN", "Telecel", "AirtelTigo"].map(n => `<option value="${n}" ${m.network === n ? "selected" : ""}>${n || "Choose"}</option>`).join("")}</select>
+    <p class="error" id="merr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
+  bg.querySelector("#cancel").onclick = () => bg.remove();
+  bg.querySelector("#ok").onclick = () => {
+    const number = bg.querySelector("#mnum").value.trim().slice(0, 20), name = bg.querySelector("#mname").value.trim().slice(0, 80);
+    if (number && number.replace(/\D/g, "").length < 9) return (bg.querySelector("#merr").textContent = "That MoMo number looks too short.");
+    if (number && !name) return (bg.querySelector("#merr").textContent = "Type the account name, so customers can check they're paying the shop.");
+    const rec = { kind: "setting", uid: "momo", updated_at: nowUtc(), device: S.device, data: { value: { number, name, network: bg.querySelector("#mnet").value } } };
+    S.records["setting:momo"] = rec;
+    S.outbox.push(rec);
+    save();
+    bg.remove();
+    renderMain(); backgroundSync();
+    toast(number ? "Saved. The website offers MoMo within a minute." : "MoMo payments switched off on the website.");
   };
 }
 
