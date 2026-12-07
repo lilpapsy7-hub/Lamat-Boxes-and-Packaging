@@ -7,8 +7,9 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .db import (CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, PAYMENT_METHODS, CartLine, Product, ShopDB, ShopError, Staff,
-                 cart_totals, delivery_line, money, period_range)
+from .db import (CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMENT_METHODS, CartLine, NeedsOnlineSignIn,
+                 Product, ShopDB, ShopError, Staff, cart_totals, delivery_line, money, period_range)
+from . import sync as online
 from .sync import fetch_photo, photo_cache_path, prepare_photo, sync_now, upload_photo
 from . import __version__, theme, updater
 from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
@@ -196,9 +197,33 @@ class ShopApp(tk.Tk):
 
         wait()
 
+    # ---------- the owner's online sign-in ----------
+    def online_sign_in(self, uid: str, pin: str, done, failed):
+        """Check a PIN with the online shop in the background. done(result) gets the server's answer."""
+        key = self.db.get_local("device_key")
+        if not key:
+            return failed(ShopError("Online sharing isn't set up on this PC yet. Open Settings, then Set up sharing."))
+        self.in_background(lambda: online.server_sign_in(key, uid, pin), done, failed)
+
+    def end_owner_session(self):
+        token, key = online.owner_session(self.db), self.db.get_local("device_key")
+        self.db.set_local("owner_session", "")
+        if token and key:
+            threading.Thread(target=lambda: online._rpc("sign_out", {"p_key": key, "p_session": token}, timeout=10),
+                             daemon=True).start()
+
+    def owner_rpc(self, name: str, done, failed=None, **extra):
+        """Run an owner-only online function in the background (join codes, devices, change history)."""
+        key, session = self.db.get_local("device_key"), online.owner_session(self.db)
+        if not key:
+            raise ShopError("Online sharing isn't set up on this PC. Open Settings, then Set up sharing.")
+        if not session:
+            raise ShopError("This needs the owner signed in with internet on. Sign out, then sign in again.")
+        self.in_background(lambda: online._rpc(name, {"p_key": key, "p_session": session, **extra}), done, failed)
+
     # ---------- syncing in the background ----------
     def sync_enabled(self) -> bool:
-        return bool(self.db.get_local("sync_folder") or self.db.get_local("sync_code"))
+        return bool(self.db.get_local("sync_folder") or self.db.get_local("sync_code") or self.db.get_local("device_key"))
 
     def request_sync(self, on_done=None):
         """Start a sync in the background unless one is already running."""
@@ -264,6 +289,7 @@ class ShopApp(tk.Tk):
 
     def show_start(self):
         self.user = None
+        self.end_owner_session()
         self.card_mode = True
         self._layout()
         self.clear()
@@ -296,7 +322,7 @@ class FirstRunScreen(ttk.Frame):
         self.pin = ttk.Entry(form, width=30, show="•")
         self.pin2 = ttk.Entry(form, width=30, show="•")
         rows = [("Shop name", self.shop), ("Your name", self.name),
-                ("PIN (4 to 8 digits)", self.pin), ("PIN again", self.pin2)]
+                (f"PIN ({NEW_PIN_MIN} to 8 digits)", self.pin), ("PIN again", self.pin2)]
         for i, (label, entry) in enumerate(rows):
             ttk.Label(form, text=label).grid(row=i, column=0, sticky="w", pady=6, padx=(0, 12))
             entry.grid(row=i, column=1, pady=6)
@@ -361,11 +387,43 @@ class SignInScreen(ttk.Frame):
         self.name["values"] = [s.name for s in self.app.db.list_staff(include_inactive=False)]
 
     def sign_in(self):
+        name, pin = self.name.get(), self.pin.get().strip()
+        self.pin.delete(0, tk.END)
+        app = self.app
         try:
-            user = self.app.db.sign_in(self.name.get(), self.pin.get())
-        finally:
-            self.pin.delete(0, tk.END)
+            user = app.db.sign_in(name, pin)
+        except NeedsOnlineSignIn as need:
+            # this PC joined online and never had this person's PIN: only the online shop can check it
+            uid = need.uid
+
+            def ok(out):
+                online.save_owner_session(app.db, out["token"])
+                self._signed_in(app.db.staff_by_uid(uid), pin)
+
+            return app.online_sign_in(uid, pin, ok,
+                                      lambda e: messagebox.showerror("Sign in", str(e), parent=self))
+        if user.is_owner and app.db.get_local("device_key"):
+            # the owner also signs in online, so owner changes are accepted by the online shop
+            uid = app.db.staff_uid(user.id)
+
+            def ok(out):
+                online.save_owner_session(app.db, out["token"])
+                app.request_sync()
+
+            def failed(e):
+                app.status.set(f"Owner changes will be sent once you sign in with internet on ({e})")
+
+            app.online_sign_in(uid, pin, ok, failed)
+        self._signed_in(user, pin)
+
+    def _signed_in(self, user, pin):
         self.app.signed_in(user)
+        if len(pin) < NEW_PIN_MIN:
+            who = ("Change it in Settings, Staff: select your name, then Reset PIN." if user.is_owner
+                   else "Ask the owner to give you a new one.")
+            messagebox.showinfo("Make your PIN longer",
+                                f"Your PIN is only {len(pin)} digits, which is easy to guess. Please use "
+                                f"{NEW_PIN_MIN} to 8 digits. {who}", parent=self.app)
 
 
 # ---------------------------------------------------------------- main
@@ -1441,13 +1499,16 @@ class ProductsTab(ttk.Frame):
             filetypes=[("Pictures", "*.jpg *.jpeg *.png *.webp *.bmp *.gif"), ("All files", "*.*")])
         if not path:
             return
-        code, uid, db_path = self.app.db.get_local("sync_code"), self.app.db.product_uid(p.id), self.app.db.path
-        if not code:
+        key, uid, db_path = self.app.db.get_local("device_key"), self.app.db.product_uid(p.id), self.app.db.path
+        session = online.owner_session(self.app.db)
+        if not key:
             raise ShopError("Switch on Online sharing in Settings first. Photos are stored online "
                             "so every PC, phone and the website can show them.")
+        if not session:
+            raise ShopError("Saving a photo needs the owner signed in with internet on. Sign out, then sign in again.")
 
         def work():
-            url = upload_photo(code, uid, path)
+            url = upload_photo(key, session, uid, path)
             # keep our own copy so it shows straight away, even before a download
             cache = photo_cache_path(db_path, url)
             cache.parent.mkdir(parents=True, exist_ok=True)
@@ -1691,6 +1752,7 @@ class SettingsTab(ttk.Frame):
         row2.pack(fill="x", pady=(8, 0))
         row2.columnconfigure(0, weight=1, uniform="r2")
         row2.columnconfigure(1, weight=1, uniform="r2")
+        row2.columnconfigure(2, weight=1, uniform="r2")
         share = ttk.LabelFrame(row2, text="Sharing sales between PCs", padding=8)
         share.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
         self.sync_info = ttk.Label(share, justify="left")
@@ -1699,6 +1761,18 @@ class SettingsTab(ttk.Frame):
         sbtn.pack(anchor="w", pady=(6, 0))
         ttk.Button(sbtn, text="Set up sharing…", command=lambda: SyncDialog(self, app)).pack(side="left")
         ttk.Button(sbtn, text="Sync now", command=self.sync_now).pack(side="left", padx=6)
+
+        sec = ttk.LabelFrame(row2, text="Devices and security", padding=8)
+        sec.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
+        ttk.Label(sec, text="Join codes for new PCs and phones, lost phones, and who changed what.",
+                  foreground=MUTED, wraplength=300, justify="left").pack(anchor="w")
+        secb = ttk.Frame(sec)
+        secb.pack(anchor="w", pady=(6, 0))
+        ttk.Button(secb, text="Add device…", command=self.join_code).grid(row=0, column=0, sticky="we")
+        ttk.Button(secb, text="Devices…", command=lambda: DevicesDialog(self, app)).grid(row=0, column=1, sticky="we",
+                                                                                        padx=(6, 0))
+        ttk.Button(secb, text="Change history…", command=lambda: HistoryDialog(self, app)).grid(
+            row=1, column=0, columnspan=2, sticky="we", pady=(6, 0))
 
         deliv = ttk.LabelFrame(row2, text="Website delivery", padding=8)
         deliv.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
@@ -1713,7 +1787,7 @@ class SettingsTab(ttk.Frame):
         ttk.Label(add, text="Name").pack(side="left")
         self.s_name = ttk.Entry(add, width=20)
         self.s_name.pack(side="left", padx=4)
-        ttk.Label(add, text="PIN").pack(side="left")
+        ttk.Label(add, text=f"PIN ({NEW_PIN_MIN}-8 digits)").pack(side="left")
         self.s_pin = ttk.Entry(add, width=10, show="•")
         self.s_pin.pack(side="left", padx=4)
         self.s_role = ttk.Combobox(add, values=["staff", "owner"], state="readonly", width=8)
@@ -1750,12 +1824,22 @@ class SettingsTab(ttk.Frame):
 
     def show_sync_status(self):
         db = self.app.db
-        folder, code = db.get_local("sync_folder"), db.get_local("sync_code")
+        folder, code, key = db.get_local("sync_folder"), db.get_local("sync_code"), db.get_local("device_key")
         lines = [f"This PC: {db.get_local('device_name')}",
                  f"Shop folder: {folder or 'off'}",
-                 f"Online: {'on' if code else 'off'}",
+                 "Online: " + ("on, with this PC's own key" if key else
+                               "on (old sync code; it switches to its own key at the next sync)" if code else "off"),
                  db.get_local("last_sync") or "Not synced yet"]
         self.sync_info.config(text="\n".join(lines))
+
+    def join_code(self):
+        def show(out):
+            messagebox.showinfo(
+                "Add a phone or PC",
+                f"On the new phone or PC, choose Join and type this code:\n\n      {out['code']}\n\n"
+                f"It works once, for the next {out['minutes']} minutes. Don't send it to anyone else.", parent=self)
+
+        self.app.owner_rpc("owner_join_code", show)
 
     def sync_now(self):
         if not self.app.sync_enabled():
@@ -1789,7 +1873,7 @@ class SettingsTab(ttk.Frame):
 
     def reset_pin(self):
         s = self._selected()
-        pin = simpledialog.askstring("Reset PIN", f"New PIN for {s.name} (4 to 8 digits)", parent=self, show="•")
+        pin = simpledialog.askstring("Reset PIN", f"New PIN for {s.name} ({NEW_PIN_MIN} to 8 digits)", parent=self, show="•")
         if pin is not None:
             self.app.db.reset_pin(s.id, pin)
             messagebox.showinfo("Done", f"PIN changed for {s.name}.", parent=self)
@@ -1826,17 +1910,23 @@ class SyncDialog(tk.Toplevel):
         ttk.Button(body, text="Browse…", style="Ghost.TButton", command=self.browse).grid(row=4, column=2, padx=(6, 0))
 
         ttk.Label(body, text="Online", font=(theme.HEAD, 10, "bold")).grid(row=5, column=0, sticky="w", pady=(12, 0))
-        ttk.Label(body, text="Needs internet. Choose a sync code of at least 8 characters and type the same code on "
-                             "every PC. The first PC to sync sets the code. Keep it private: anyone with it can see "
-                             "your sales.", wraplength=520, foreground=MUTED).grid(
-            row=6, column=0, columnspan=3, sticky="w")
-        ttk.Label(body, text="Sync code").grid(row=7, column=0, sticky="w")
-        self.code = ttk.Entry(body, width=30, show="•")
-        self.code.insert(0, db.get_local("sync_code"))
-        self.code.grid(row=7, column=1, sticky="w", pady=4)
-        self.show = tk.BooleanVar()
-        ttk.Checkbutton(body, text="Show", variable=self.show,
-                        command=lambda: self.code.config(show="" if self.show.get() else "•")).grid(row=7, column=2)
+        self.has_key = bool(db.get_local("device_key"))
+        self.code = ttk.Entry(body, width=30)
+        self.new_shop = tk.BooleanVar()
+        self.online_off = tk.BooleanVar()
+        if self.has_key:
+            ttk.Label(body, text="Online sharing is on. This PC has its own secret key, so there's no code to type.",
+                      wraplength=520, foreground=MUTED).grid(row=6, column=0, columnspan=3, sticky="w")
+            ttk.Checkbutton(body, text="Turn online sharing off on this PC", variable=self.online_off).grid(
+                row=7, column=0, columnspan=3, sticky="w")
+        else:
+            ttk.Label(body, text="Needs internet. Type the join code the owner made (on the owner's PC: Settings, "
+                                 "Devices and security, Add a phone or PC). A code works once, for 30 minutes.",
+                      wraplength=520, foreground=MUTED).grid(row=6, column=0, columnspan=3, sticky="w")
+            ttk.Label(body, text="Join code").grid(row=7, column=0, sticky="w")
+            self.code.insert(0, db.get_local("sync_code"))
+            self.code.grid(row=7, column=1, sticky="w", pady=4)
+
 
         buttons = ttk.Frame(body)
         buttons.grid(row=8, column=0, columnspan=3, sticky="e", pady=(16, 0))
@@ -1855,24 +1945,64 @@ class SyncDialog(tk.Toplevel):
 
     def save(self):
         folder, code = self.folder.get().strip(), self.code.get().strip()
-        if code and len(code) < 8:
-            raise ShopError("The sync code must be at least 8 characters.")
-        if self.joining and not folder and not code:
-            raise ShopError("Enter the shop folder, the online sync code, or both.")
         db = self.app.db
         if self.pc_name.get().strip():
             db.set_local("device_name", self.pc_name.get().strip())
         db.set_local("sync_folder", folder)
-        db.set_local("sync_code", code)
-        if not folder and not code:
+        if self.has_key and self.online_off.get():
+            db.set_local("device_key", "")
+            db.set_local("owner_session", "")
+        online_wanted = (self.has_key and not self.online_off.get()) or bool(code) or self.new_shop.get()
+        if self.joining and not folder and not code:
+            raise ShopError("Enter the shop folder, the join code, or both.")
+        if not folder and not online_wanted:
             db.set_local("last_sync", "Sharing is off")
             self.app.status.set("Sharing is off")
             self.destroy()
             return
         self.go.config(state="disabled")
+        if (code or self.new_shop.get()) and not self.has_key:
+            self.msg.config(text="Connecting…")
+            name = (db.get_local("device_name") or "Shop PC")[:60]
+            compact = "".join(ch for ch in code if ch.isalnum())
+
+            def connect():
+                if self.new_shop.get() and not code:
+                    return ("key", online._rpc("device_first", {"p_name": name, "p_kind": "pc"}))
+                join_error = ""
+                if len(compact) == 10:
+                    out = online._rpc("device_join", {"p_join_code": code, "p_name": name, "p_kind": "pc"}) or {}
+                    if out.get("key"):
+                        return ("key", out["key"])
+                    join_error = out.get("error") or "That join code didn't work."
+                if len(code) < 8:
+                    raise ShopError(join_error or "Type the join code from the owner, like ABCDE-FGHJK.")
+                try:  # the old shared sync code still works until the owner switches it off
+                    return ("key", online._rpc("device_register_with_code",
+                                               {"p_code": code, "p_name": name, "p_kind": "pc"}))
+                except ShopError as e:
+                    raise ShopError(join_error or str(e))
+
+            def connected(result):
+                db.set_local("device_key", result[1])
+                db.set_local("sync_code", "")
+                db.set_local("online_cursor", "0")
+                self._sync()
+
+            def failed(e):
+                self.msg.config(text=str(e))
+                self.go.config(state="normal")
+
+            self.app.in_background(connect, connected, failed)
+            return
+        self._sync()
+
+    def _sync(self):
+        if not self.winfo_exists():
+            return
         self.msg.config(text="Syncing… this can take a minute the first time.")
         if not self.app.request_sync(on_done=self.done):
-            self.after(1000, self.save)  # a sync was already running; try again when it ends
+            self.after(1000, self._sync)  # a sync was already running; try again when it ends
 
     def done(self, ok, msg):
         if not self.winfo_exists():
@@ -1888,6 +2018,219 @@ class SyncDialog(tk.Toplevel):
         else:
             self.msg.config(text=msg)
             self.go.config(state="normal")
+
+
+def _ago(iso: str | None) -> str:
+    if not iso:
+        return "never"
+    try:
+        then = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return str(iso)
+    m = int((datetime.now(then.tzinfo) - then).total_seconds() // 60)
+    return "just now" if m < 2 else f"{m} min ago" if m < 60 else f"{m // 60} h ago" if m < 48 * 60 else f"{m // 1440} days ago"
+
+
+class DevicesDialog(tk.Toplevel):
+    """Owner only: the shop's PCs and phones, removing one, and switching off the old shared sync code."""
+
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master)
+        self.app = app
+        self.title("Devices")
+        self.transient(master)
+        self.geometry("720x460")
+        body = ttk.Frame(self, padding=14)
+        body.pack(fill="both", expand=True)
+        self.info = ttk.Label(body, wraplength=680, justify="left")
+        self.info.pack(anchor="w", pady=(0, 8))
+        self.table = ttk.Treeview(body, columns=("name", "kind", "seen", "how"), show="headings", height=10)
+        for c, t, w in (("name", "Name", 230), ("kind", "Type", 70), ("seen", "Last seen", 120), ("how", "Status", 200)):
+            self.table.heading(c, text=t, anchor="w")
+            self.table.column(c, width=w, anchor="w")
+        self.table.pack(fill="both", expand=True)
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Button(row, text="Remove selected device", command=self.remove).pack(side="left")
+        self.code_btn = ttk.Button(row, text="Switch off the old sync code", command=self.code_off)
+        ttk.Button(row, text="Close", style="Ghost.TButton", command=self.destroy).pack(side="right")
+        self.devices = {}
+        self.load()
+
+    def load(self):
+        self.info.config(text="Loading…")
+        self.app.owner_rpc("owner_devices", self.show, lambda e: self.info.config(text=str(e)))
+
+    def show(self, out):
+        if not self.winfo_exists():
+            return
+        self.table.delete(*self.table.get_children())
+        self.devices = {d["id"]: d for d in out.get("devices", [])}
+        for d in self.devices.values():
+            status = "removed" if d.get("removed") else "this PC" if d.get("this") else "active"
+            self.table.insert("", tk.END, iid=d["id"], values=(
+                d.get("name") or "Unnamed", {"pc": "PC", "phone": "Phone"}.get(d.get("kind"), "Device"),
+                _ago(d.get("last_seen")), status))
+        if out.get("sync_code_on"):
+            self.info.config(text="The old shared sync code still works. Switch it off once every shop PC shows "
+                                  "version 0.2.0 or newer and every staff phone has opened the app since the update. "
+                                  "Devices that already have their own key keep working.")
+            self.code_btn.pack(side="left", padx=8)
+        else:
+            self.info.config(text="The old shared sync code is switched off. New devices join with a join code.")
+            self.code_btn.pack_forget()
+
+    def remove(self):
+        sel = self.table.selection()
+        if not sel:
+            raise ShopError("Select a device in the list first.")
+        d = self.devices[sel[0]]
+        if d.get("this"):
+            raise ShopError("That's this PC. Remove it from another PC or phone.")
+        if d.get("removed"):
+            return
+        if messagebox.askyesno("Remove device", f"Remove {d.get('name') or 'this device'}? It stops syncing straight "
+                                                "away and has to join again with a new code.", parent=self):
+            self.app.owner_rpc("owner_device_remove", lambda _o: self.load(), p_id=d["id"])
+
+    def code_off(self):
+        if messagebox.askyesno("Switch off the old sync code",
+                               "Any PC or phone that hasn't updated yet will stop syncing until it joins with a join "
+                               "code. Switch it off?", parent=self):
+            self.app.owner_rpc("owner_sync_code_off", lambda _o: self.load())
+
+
+SETTING_NAMES = {"shop_name": "Shop name", "tax_rate": "Tax rate", "momo": "Website MoMo number",
+                 "delivery": "Website delivery"}
+
+
+def change_text(h: dict) -> str:
+    """One line describing a change from the online change history."""
+    o, n, kind = h.get("old") or {}, h.get("new") or {}, h.get("kind")
+    name = n.get("name") or o.get("name") or n.get("title") or o.get("title") or ""
+
+    def m(v):
+        try:
+            return money(Decimal(str(v)))
+        except Exception:
+            return str(v)
+
+    if h.get("op") == "DELETE":
+        return f"{kind} deleted {name}"
+    if kind == "sale":
+        if h.get("op") == "INSERT":
+            return f"New sale {m(n.get('total'))} ({n.get('payment', '')}) by {n.get('staff_name', '?')}"
+        if int(n.get("voided") or 0) and not int(o.get("voided") or 0):
+            return f"Sale {m(n.get('total'))} undone: {n.get('void_reason') or 'no reason'}"
+        return f"Sale {m(n.get('total'))} changed"
+    if kind == "web_order":
+        if h.get("op") == "INSERT":
+            return f"New website order {n.get('reference', '')} {m(n.get('total'))}"
+        bits = []
+        if n.get("status") != o.get("status"):
+            bits.append(f"{o.get('status') or 'new'} → {n.get('status')}")
+        if n.get("paid") and not o.get("paid"):
+            bits.append(f"marked paid ({n.get('payment', '')})")
+        who = n.get("handled_by") or n.get("confirmed_by") or ""
+        return f"Website order {n.get('reference') or o.get('reference') or ''}: {', '.join(bits) or 'updated'}" + \
+            (f" · {who}" if who else "")
+    if kind == "setting":
+        def v(x):
+            if isinstance(x, dict):
+                return f"{x.get('number') or 'off'} {x.get('name', '')}".strip() if "number" in x else str(x.get("mode", x))
+            return "" if x is None else str(x)
+        before = "" if h.get("op") == "INSERT" else f"{v(o.get('value'))} → "
+        return f"{SETTING_NAMES.get(h.get('uid'), h.get('uid'))}: {before}{v(n.get('value'))}"
+    if kind == "product":
+        if h.get("op") == "INSERT":
+            return f"Added product {name} at {m(n.get('price'))}"
+        bits = []
+        if n.get("price") != o.get("price"):
+            bits.append(f"price {m(o.get('price'))} → {m(n.get('price'))}")
+        if n.get("name") != o.get("name"):
+            bits.append(f"renamed from {o.get('name')}")
+        if bool(int(n.get("hidden") or 0)) != bool(int(o.get("hidden") or 0)):
+            bits.append("hidden" if int(n.get("hidden") or 0) else "shown again")
+        if n.get("sizes") != o.get("sizes"):
+            bits.append("sizes changed")
+        if n.get("image") != o.get("image"):
+            bits.append("photo changed")
+        return f"Product {name}: {', '.join(bits) or 'changed'}"
+    if kind == "staff":
+        if h.get("op") == "INSERT":
+            return f"Added {'owner' if n.get('role') == 'owner' else 'staff member'} {name}"
+        bits = []
+        if h.get("pin_changed"):
+            bits.append("PIN changed")
+        if n.get("role") != o.get("role"):
+            bits.append(f"role {o.get('role')} → {n.get('role')}")
+        if bool(int(n.get("active") or 0)) != bool(int(o.get("active") or 0)):
+            bits.append("allowed to sign in again" if int(n.get("active") or 0) else "can no longer sign in")
+        if n.get("name") != o.get("name"):
+            bits.append(f"renamed from {o.get('name')}")
+        return f"Staff {name}: {', '.join(bits) or 'changed'}"
+    if kind == "promo":
+        state = "added" if h.get("op") == "INSERT" else "removed" if n.get("deleted") else "showing" if n.get("active") else "hidden"
+        return f"Promotion {name or '(no title)'}: {state}"
+    return f"{kind} {'added' if h.get('op') == 'INSERT' else 'changed'}"
+
+
+class HistoryDialog(tk.Toplevel):
+    """Owner only: every change made to the shop online, with who made it. Nobody can edit this list."""
+
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master)
+        self.app = app
+        self.title("Change history")
+        self.transient(master)
+        self.geometry("980x560")
+        body = ttk.Frame(self, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Every change to prices, staff, settings, sales and website orders, with who made it "
+                             "and on which device. Nobody can edit or delete this list.", foreground=MUTED,
+                  wraplength=940).pack(anchor="w")
+        self.all = tk.BooleanVar()
+        ttk.Checkbutton(body, text="Show every new sale and order too", variable=self.all,
+                        command=self.draw).pack(anchor="w", pady=6)
+        self.table = ttk.Treeview(body, columns=("when", "what", "who"), show="headings")
+        for c, t, w in (("when", "When", 140), ("what", "What changed", 560), ("who", "Who", 230)):
+            self.table.heading(c, text=t, anchor="w")
+            self.table.column(c, width=w, anchor="w")
+        self.table.pack(fill="both", expand=True)
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(8, 0))
+        self.more = ttk.Button(row, text="Load older", command=self.load)
+        self.more.pack(side="left")
+        self.note = ttk.Label(row, foreground=MUTED)
+        self.note.pack(side="left", padx=10)
+        ttk.Button(row, text="Close", style="Ghost.TButton", command=self.destroy).pack(side="right")
+        self.items: list[dict] = []
+        self.load()
+
+    def load(self):
+        self.note.config(text="Loading…")
+        before = self.items[-1]["id"] if self.items else None
+        self.app.owner_rpc("owner_history", self.got, lambda e: self.note.config(text=str(e)),
+                           p_before=before, p_limit=200)
+
+    def got(self, more):
+        if not self.winfo_exists():
+            return
+        more = more or []
+        self.items += more
+        self.note.config(text="" if len(more) == 200 else "That's everything.")
+        self.draw()
+
+    def draw(self):
+        self.table.delete(*self.table.get_children())
+        for h in self.items:
+            if not self.all.get() and h.get("op") == "INSERT" and h.get("kind") in ("sale", "web_order"):
+                continue
+            try:
+                when = datetime.fromisoformat(str(h["at"]).replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
+            except ValueError:
+                when = str(h.get("at", ""))
+            self.table.insert("", tk.END, values=(when, change_text(h), h.get("actor", "")))
 
 
 def self_test(marker: str) -> int:

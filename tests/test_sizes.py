@@ -11,7 +11,7 @@ from shopsales.db import ShopDB, ShopError  # noqa: E402
 class Sizes(unittest.TestCase):
     def setUp(self):
         self.db = ShopDB(":memory:")
-        self.owner = self.db.add_staff("Owner", "1234", "owner")
+        self.owner = self.db.add_staff("Owner", "123456", "owner")
 
     def test_price_per_size_and_from_price(self):
         p = self.db.add_product("Kraft bag", "", "Bags", [("Small", "2"), ("Medium", "3"), ("Large", "4.5")])

@@ -22,12 +22,19 @@ shop name and tax rate are all shared. If the same thing is changed on two PCs, 
 
 On the owner's PC, open **Settings > Set up sharing…** and use one or both:
 - **Shop folder:** a folder every PC can open, such as a shared network folder (`\\SHOP-PC\ShopSales`)
-  or a OneDrive / Google Drive folder. Works on the shop network without internet.
-- **Online:** type a sync code of at least 8 characters. The first PC to sync sets the code;
-  every other PC must use the same one. Keep it private.
+  or a OneDrive / Google Drive folder. Works on the shop network without internet. Anyone who can write to that
+  folder can change what the PCs see, so keep it to the shop's own PCs.
+- **Online:** each PC has its own secret key. To add a PC or phone, the owner opens
+  **Settings > Devices and security > Add device…** and types the one-time join code on the new device
+  (it works once, for 30 minutes).
 
-On each new PC, choose **Join my existing shop…** on the first screen and enter the same folder and/or code.
-Your staff, products and past sales are copied over, then sign in as usual.
+On each new PC, choose **Join my existing shop…** on the first screen and enter the folder and/or join code.
+Your staff, products and past sales are copied over, then sign in as usual. On a PC that joined online,
+the owner signs in with internet on (the owner's PIN is only checked online there).
+
+Owner changes (prices, products, staff, settings, undoing a sale) are only accepted online while the owner is
+signed in online; new sales are always accepted. **Settings > Devices and security** also lists every device
+(remove a lost one) and shows the change history, which nobody can edit.
 
 ## First run
 Create the owner account (shop name, your name, PIN). Then add products in **Products**

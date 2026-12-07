@@ -1,5 +1,21 @@
 # Changes
 
+## 0.2.0 (security)
+- **Each PC has its own secret key.** The first time it syncs, a PC swaps the old shared sync code for its own key,
+  by itself. New PCs and phones join with a **one-time join code** the owner makes in Settings, Devices and security,
+  Add device (it works once, for 30 minutes).
+- **Owner changes are checked online.** Prices, products, staff, settings and undoing a sale are only accepted
+  online when the owner has signed in with internet on. If the owner signs in offline, those changes wait and are
+  sent at the owner's next online sign-in. New sales from any PC are always accepted.
+- **The owner's PIN never leaves the online shop** for PCs and phones that joined online; there the owner signs in
+  online, and 5 wrong PINs lock that person out for 15 minutes (on each PC too).
+- **New PINs are 6 to 8 digits.** Older 4-digit PINs still work, and sign-in reminds the person to change it.
+- **Devices…** lists every PC and phone and when it was last seen. Remove a lost phone and it stops syncing at once.
+  **Switch off the old sync code** once every PC is on 0.2.0 and every phone has updated.
+- **Change history…** shows every change to prices, staff, settings, sales and website orders, who made it and on
+  which device. Nobody can edit or delete it.
+- Product photos need the owner's online sign-in.
+
 ## 0.1.1
 - **My sales** (was My sales today): staff pick Today, Yesterday, This week or This month and see their total,
   number of sales, cash/MoMo/card split, what they sold most, and every sale (double-click for the receipt).

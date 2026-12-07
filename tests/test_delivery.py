@@ -11,7 +11,7 @@ from shopsales.db import ShopDB, ShopError, cart_totals, delivery_line  # noqa: 
 class Delivery(unittest.TestCase):
     def setUp(self):
         self.db = ShopDB(":memory:")
-        self.owner = self.db.add_staff("Owner", "1234", "owner")
+        self.owner = self.db.add_staff("Owner", "123456", "owner")
         self.box = self.db.add_product("Box", "100")
 
     def test_fee_is_not_taxed(self):

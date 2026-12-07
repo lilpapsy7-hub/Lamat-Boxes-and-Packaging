@@ -178,11 +178,23 @@ def _hash_pin(pin: str, salt: str) -> str:
     return hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 120_000).hex()
 
 
+NEW_PIN_MIN = 6  # new and changed PINs; older 4-digit PINs still sign in until they're changed
+PIN_TRIES, PIN_LOCK_MINUTES = 5, 15
+
+
 def _check_pin_format(pin: str) -> str:
     pin = str(pin).strip()
-    if not (pin.isdigit() and 4 <= len(pin) <= 8):
-        raise ShopError("PIN must be 4 to 8 digits.")
+    if not (pin.isdigit() and NEW_PIN_MIN <= len(pin) <= 8):
+        raise ShopError(f"PIN must be {NEW_PIN_MIN} to 8 digits.")
     return pin
+
+
+class NeedsOnlineSignIn(ShopError):
+    """This person's PIN is only checked by the online shop (the owner, on a PC that joined online)."""
+
+    def __init__(self, uid: str, name: str):
+        super().__init__(f"{name} signs in online. Connect this PC to the internet and try again.")
+        self.uid, self.name = uid, name
 
 
 @dataclass(frozen=True)
@@ -438,10 +450,32 @@ class ShopDB:
         row = self.conn.execute(
             "SELECT * FROM staff WHERE name = ? AND active = 1", (name.strip(),)).fetchone()
         pin = str(pin).strip()
+        key = row["uid"] if row is not None else name.strip().lower()
+        fails = json.loads(self.get_local("pin_fails", "{}") or "{}")
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=PIN_LOCK_MINUTES)).isoformat()
+        recent = [t for t in fails.get(key, []) if t > cutoff]
+        if len(recent) >= PIN_TRIES:
+            raise ShopError(f"Too many wrong PINs. Wait {PIN_LOCK_MINUTES} minutes, then try again.")
+        if row is not None and not row["pin_hash"]:
+            raise NeedsOnlineSignIn(row["uid"], row["name"])
         if row is None or not pin.isdigit() or not hmac.compare_digest(
                 _hash_pin(pin, row["pin_salt"]), row["pin_hash"]):
+            fails[key] = recent + [datetime.now(timezone.utc).isoformat()]
+            self.set_local("pin_fails", json.dumps(fails))
             raise ShopError("Name or PIN is wrong.")
+        if key in fails:
+            fails.pop(key)
+            self.set_local("pin_fails", json.dumps(fails))
         return Staff(row["id"], row["name"], row["role"], True)
+
+    def staff_by_uid(self, uid: str) -> Staff:
+        row = self.conn.execute("SELECT * FROM staff WHERE uid = ? AND active = 1", (uid,)).fetchone()
+        if row is None:
+            raise ShopError("That person can't sign in here.")
+        return Staff(row["id"], row["name"], row["role"], True)
+
+    def staff_uid(self, staff_id: int) -> str:
+        return self.conn.execute("SELECT uid FROM staff WHERE id = ?", (staff_id,)).fetchone()["uid"]
 
     # ---------- products ----------
     @staticmethod
@@ -650,8 +684,8 @@ class ShopDB:
                         continue
                 out.append(self._rec("setting", r["key"], r, {"value": value}))
         for r in q("SELECT * FROM staff WHERE lseq > ?", (after_lseq,)):
-            out.append(self._rec("staff", r["uid"], r, {k: r[k] for k in
-                                 ("name", "role", "pin_salt", "pin_hash", "active")}))
+            keys = ("name", "role", "pin_salt", "pin_hash", "active") if r["pin_hash"] else ("name", "role", "active")
+            out.append(self._rec("staff", r["uid"], r, {k: r[k] for k in keys}))
         for r in q("SELECT * FROM products WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("product", r["uid"], r, {k: r[k] for k in
                                  ("name", "price", "category", "hidden", "image")} |
@@ -725,12 +759,16 @@ class ShopDB:
         if not self._newer(rec, row):
             return False
         name = self._free_name("staff", d["name"], uid)
+        # The online shop never sends the owner's PIN check data: keep what this PC already has.
+        salt, pin_hash = d.get("pin_salt") or "", d.get("pin_hash") or ""
+        if not pin_hash and row is not None:
+            salt, pin_hash = row["pin_salt"], row["pin_hash"]
         if row is None:
             self.conn.execute("INSERT INTO staff(uid, name, role, pin_salt, pin_hash, active) VALUES (?,?,?,?,?,?)",
-                              (uid, name, d["role"], d["pin_salt"], d["pin_hash"], int(d["active"])))
+                              (uid, name, d["role"], salt, pin_hash, int(d["active"])))
         else:
             self.conn.execute("UPDATE staff SET name=?, role=?, pin_salt=?, pin_hash=?, active=? WHERE uid=?",
-                              (name, d["role"], d["pin_salt"], d["pin_hash"], int(d["active"]), uid))
+                              (name, d["role"], salt, pin_hash, int(d["active"]), uid))
         self._stamp("staff", "uid", uid, rec)
         return True
 

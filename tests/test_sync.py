@@ -34,14 +34,14 @@ class FolderSyncTests(unittest.TestCase):
         return db.record_sale(user, [CartLine(product.id, product.name, product.price, qty)], "Card")
 
     def test_new_pc_joins_and_both_see_all_sales(self):
-        owner = self.a.add_staff("Ama", "1234", "owner")
+        owner = self.a.add_staff("Ama", "123456", "owner")
         bread = self.a.add_product("Bread", "12.50")
         self.a.set_tax_rate("0")
         self.sell(self.a, owner, bread, 2)
         self.sync_all()
 
         # PC B now has the owner, products and tax rate, and can sign in and sell
-        kofi_b = self.b.sign_in("Ama", "1234")
+        kofi_b = self.b.sign_in("Ama", "123456")
         bread_b = self.b.list_products()[0]
         self.assertEqual(self.b.tax_rate, Decimal("0"))
         self.sell(self.b, kofi_b, bread_b, 1)
@@ -54,7 +54,7 @@ class FolderSyncTests(unittest.TestCase):
             self.assertEqual(rep["total"], Decimal("37.50"))
 
     def test_newest_change_wins_and_undo_spreads(self):
-        owner = self.a.add_staff("Ama", "1234", "owner")
+        owner = self.a.add_staff("Ama", "123456", "owner")
         bread = self.a.add_product("Bread", "12.50")
         sale = self.sell(self.a, owner, bread)
         self.sync_all()
@@ -63,7 +63,7 @@ class FolderSyncTests(unittest.TestCase):
         self.sync_all()
         self.assertEqual(self.a.list_products()[0].price, Decimal("15.00"))
         self.b.void_sale(self.b.list_sales(date.today(), date.today())[0]["id"],
-                         self.b.sign_in("Ama", "1234"), "mistake")
+                         self.b.sign_in("Ama", "123456"), "mistake")
         self.sync_all()
         self.assertEqual(self.a.get_sale(sale)["sale"]["voided"], 1)
         # old sale keeps its price
@@ -77,7 +77,7 @@ class FolderSyncTests(unittest.TestCase):
         self.assertEqual(len(self.b.list_products()), 2)
 
     def test_settles_after_sync(self):
-        self.a.add_staff("Ama", "1234", "owner")
+        self.a.add_staff("Ama", "123456", "owner")
         self.sync_all()
         lseq_a, lseq_b = self.a.last_lseq, self.b.last_lseq
         self.sync_all()
@@ -85,60 +85,162 @@ class FolderSyncTests(unittest.TestCase):
 
 
 class FakeServer:
-    """Behaves like the online database's push_records / pull_records."""
-    def __init__(self):
-        self.rows, self.seq, self.code = {}, 0, None
+    """Behaves like the online database: device keys, the old sync code, owner sessions and held changes."""
+    def __init__(self, code="code-1234"):
+        self.rows, self.seq, self.code, self.code_on = {}, 0, code, True
+        self.keys, self.sessions, self.n = set(), set(), 0
+
+    def owner_session(self):
+        self.n += 1
+        self.sessions.add(f"s{self.n}")
+        return f"s{self.n}"
 
     def __call__(self, name, body, timeout=20):
         from shopsales.db import ShopError
-        if self.code is None:
-            self.code = body["p_code"]
-        elif body["p_code"] != self.code:
-            raise ShopError("wrong code")
-        if name == "push_records":
+        if name == "device_register_with_code":
+            if not self.code_on:
+                raise ShopError("The sync code has been switched off.")
+            if body["p_code"] != self.code:
+                raise ShopError("The online sync code is wrong. Use the same code on every PC.")
+            self.n += 1
+            self.keys.add(f"k{self.n}")
+            return f"k{self.n}"
+        if body.get("p_key") not in self.keys:
+            from shopsales.sync import DeviceRemoved
+            raise DeviceRemoved("Unknown device. Join the shop again.")
+        if name == "sync_push":
+            owner, held, saved = body.get("p_session") in self.sessions, [], 0
             for r in body["p_records"]:
                 key = (r["kind"], r["uid"])
                 old = self.rows.get(key)
-                if old is None or (r["updated_at"], r["device"]) > (old["updated_at"], old["device"]):
-                    self.seq += 1
-                    self.rows[key] = dict(r, seq=self.seq)
-            return 0
-        rows = sorted((r for r in self.rows.values() if r["seq"] > body["p_after"]), key=lambda r: r["seq"])
-        return [dict(r) for r in rows[:body["p_limit"]]]
+                if old is not None and not (r["updated_at"], r["device"]) > (old["updated_at"], old["device"]):
+                    continue
+                if not (owner or (r["kind"] == "sale" and old is None) or (r["kind"] == "web_order" and old)):
+                    held.append({"kind": r["kind"], "uid": r["uid"], "updated_at": r["updated_at"]})
+                    continue
+                data = dict(r["data"])
+                if r["kind"] == "staff" and old and not data.get("pin_hash") and old["data"].get("pin_hash"):
+                    data.update(pin_hash=old["data"]["pin_hash"], pin_salt=old["data"]["pin_salt"])
+                self.seq += 1
+                self.rows[key] = dict(r, data=data, seq=self.seq)
+                saved += 1
+            return {"saved": saved, "held": held}
+        if name == "sync_pull":
+            rows = sorted((r for r in self.rows.values() if r["seq"] > body["p_after"]), key=lambda r: r["seq"])
+            out = []
+            for r in rows[:body["p_limit"]]:
+                r = dict(r, data=dict(r["data"]))
+                if r["kind"] == "staff" and r["data"].get("role") == "owner":
+                    r["data"].pop("pin_hash", None)
+                    r["data"].pop("pin_salt", None)
+                out.append(r)
+            return out
+        raise AssertionError(name)
 
 
 class OnlineSyncTests(unittest.TestCase):
-    def test_online_and_folder_together(self):
+    def setUp(self):
         from unittest import mock
         from shopsales import sync
-        server = FakeServer()
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(sync, "_rpc", server):
-            base = Path(d)
-            (base / "shared").mkdir()
-            a, b, c = ShopDB(base / "a.db"), ShopDB(base / "b.db"), ShopDB(base / "c.db")
-            owner = a.add_staff("Ama", "1234", "owner")
-            bread = a.add_product("Bread", "12.50")
-            a.record_sale(owner, [CartLine(bread.id, "Bread", bread.price, 1)], "Cash")
-            # A only uses the shop folder; B uses folder and online; C (another branch/home) only online
-            for _ in range(2):
-                folder_sync(a, str(base / "shared"))
-                folder_sync(b, str(base / "shared"))
-                sync.online_sync(b, "code-1234")
-                sync.online_sync(c, "code-1234")
-            self.assertEqual(c.report(date.today(), date.today())["count"], 1)
-            u = c.sign_in("Ama", "1234")
-            cb = c.list_products()[0]
-            c.record_sale(u, [CartLine(cb.id, "Bread", cb.price, 2)], "MoMo")
-            for _ in range(2):
-                sync.online_sync(c, "code-1234")
-                sync.online_sync(b, "code-1234")
-                folder_sync(b, str(base / "shared"))
-                folder_sync(a, str(base / "shared"))
-            self.assertEqual(a.report(date.today(), date.today())["total"], Decimal("41.25"))  # 3 bread + 10% tax
-            with self.assertRaises(Exception):
-                sync.online_sync(c, "wrong-code")
-            for db in (a, b, c):
-                db.close()
+        self.sync = sync
+        self.server = FakeServer()
+        self.patch = mock.patch.object(sync, "_rpc", self.server)
+        self.patch.start()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def pc(self, name, code="code-1234"):
+        db = ShopDB(self.base / f"{name}.db")
+        db.set_local("sync_code", code)
+        self.addCleanup(db.close)
+        return db
+
+    def run_sync(self, db):
+        """Like the app's background sync: swaps the old code for a key the first time."""
+        key = db.get_local("device_key") or self.sync.register_with_code(db, db.get_local("sync_code"))
+        return self.sync.online_sync(db, key, self.sync.owner_session(db))
+
+    def sign_in_owner_online(self, db):
+        self.sync.save_owner_session(db, self.server.owner_session())
+
+    def test_online_and_folder_together(self):
+        sync, base = self.sync, self.base
+        (base / "shared").mkdir()
+        a, b, c = self.pc("a", ""), self.pc("b"), self.pc("c")
+        owner = a.add_staff("Ama", "123456", "owner")
+        bread = a.add_product("Bread", "12.50")
+        a.record_sale(owner, [CartLine(bread.id, "Bread", bread.price, 1)], "Cash")
+        self.sign_in_owner_online(b)  # the owner's products and staff go online with an owner session
+        # A only uses the shop folder; B uses folder and online; C (another branch/home) only online
+        for _ in range(2):
+            folder_sync(a, str(base / "shared"))
+            folder_sync(b, str(base / "shared"))
+            self.run_sync(b)
+            self.run_sync(c)
+        self.assertEqual(c.report(date.today(), date.today())["count"], 1)
+        self.assertTrue(b.get_local("device_key") and not b.get_local("sync_code"))  # swapped for its own key
+        # C joined online: it never gets the owner's PIN check data, so the owner signs in online there
+        from shopsales.db import NeedsOnlineSignIn
+        with self.assertRaises(NeedsOnlineSignIn):
+            c.sign_in("Ama", "123456")
+        u = c.staff_by_uid(c.staff_uid(c.list_staff()[0].id))
+        cb = c.list_products()[0]
+        c.record_sale(u, [CartLine(cb.id, "Bread", cb.price, 2)], "MoMo")
+        for _ in range(2):
+            self.run_sync(c)
+            self.run_sync(b)
+            folder_sync(b, str(base / "shared"))
+            folder_sync(a, str(base / "shared"))
+        self.assertEqual(a.report(date.today(), date.today())["total"], Decimal("41.25"))  # 3 bread + 10% tax
+        self.assertEqual(a.sign_in("Ama", "123456").role, "owner")  # A still has the PIN after all that
+
+    def test_owner_changes_wait_for_owner_session(self):
+        a, b = self.pc("a"), self.pc("b")
+        a.add_staff("Ama", "123456", "owner")
+        self.sign_in_owner_online(a)
+        self.run_sync(a)
+        # the owner signs out; a price change made now is held back by the online shop
+        a.set_local("owner_session", "")
+        bread = a.add_product("Bread", "12.50")
+        self.run_sync(a)
+        self.run_sync(b)
+        self.assertEqual(b.list_products(), [])
+        self.assertIn("product", a.get_local("online_held"))
+        # a new sale from any PC is fine without the owner
+        staff = a.add_staff("Kofi", "567890")
+        a.record_sale(staff, [CartLine(bread.id, "Bread", bread.price, 1)], "Cash")
+        self.run_sync(a)
+        self.run_sync(b)
+        self.assertEqual(b.report(date.today(), date.today())["count"], 1)
+        # once the owner signs in online, the held changes go through
+        self.sign_in_owner_online(a)
+        self.run_sync(a)
+        self.run_sync(b)
+        self.assertEqual([p.name for p in b.list_products()], ["Bread"])
+        self.assertEqual(a.get_local("online_held"), "[]")
+        # B never had the owner's PIN data; a change B makes to the owner must not wipe it online
+        self.sign_in_owner_online(b)
+        oid = [s for s in b.list_staff() if s.role == "owner"][0].id
+        b.set_staff_active(b.add_staff("Esi", "246810").id, False)
+        b._touch("staff", oid)
+        b.conn.commit()
+        self.run_sync(b)
+        self.assertTrue(self.server.rows[("staff", b.staff_uid(oid))]["data"]["pin_hash"])
+
+    def test_wrong_code_and_removed_device(self):
+        from shopsales.db import ShopError
+        bad = self.pc("bad", "wrong-code")
+        with self.assertRaises(ShopError):
+            self.run_sync(bad)
+        a = self.pc("a")
+        self.run_sync(a)
+        self.server.keys.discard(a.get_local("device_key"))  # the owner removed this PC
+        with self.assertRaises(self.sync.DeviceRemoved):
+            self.run_sync(a)
 
 
 class WebOrderTests(unittest.TestCase):
@@ -146,7 +248,7 @@ class WebOrderTests(unittest.TestCase):
 
     def setUp(self):
         self.db = ShopDB(":memory:")
-        self.owner = self.db.add_staff("Ama", "1234", "owner")
+        self.owner = self.db.add_staff("Ama", "123456", "owner")
         self.db.set_tax_rate("0")
         self.a2 = self.db.add_product("A2 Paper Bags", "10")
         self.a3 = self.db.add_product("A3 Paper Bags", "15")

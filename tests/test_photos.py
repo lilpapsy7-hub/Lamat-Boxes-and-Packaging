@@ -68,9 +68,11 @@ class PreparePhoto(unittest.TestCase):
             with self.assertRaises(ShopError):
                 sync.prepare_photo(str(src))
 
-    def test_needs_online_code(self):
+    def test_needs_online_key_and_owner(self):
         with self.assertRaises(ShopError):
-            sync.upload_photo("", "abc12345", "x.jpg")
+            sync.upload_photo("", "tok", "abc12345", "x.jpg")
+        with self.assertRaises(ShopError):
+            sync.upload_photo("k" * 64, None, "abc12345", "x.jpg")
 
     def test_upload_sends_jpeg_and_returns_url(self):
         sent = {}
@@ -93,10 +95,11 @@ class PreparePhoto(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch("urllib.request.urlopen", fake_open):
             src = Path(d) / "p.jpg"
             Image.new("RGB", (300, 200), "blue").save(src)
-            url = sync.upload_photo("secret-code", "abc12345", str(src))
+            url = sync.upload_photo("devkey", "owner-session", "abc12345", str(src))
         self.assertTrue(url.endswith("1.jpg"))
-        self.assertEqual((sent["code"], sent["product_uid"], sent["content_type"]),
-                         ("secret-code", "abc12345", "image/jpeg"))
+        self.assertEqual((sent["device_key"], sent["session"], sent["product_uid"], sent["content_type"]),
+                         ("devkey", "owner-session", "abc12345", "image/jpeg"))
+        self.assertNotIn("code", sent)
         self.assertTrue(sent["url"].endswith("/functions/v1/product-image"))
 
 

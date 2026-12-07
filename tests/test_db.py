@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from datetime import date, datetime
 from decimal import Decimal
@@ -12,8 +13,8 @@ from shopsales.db import CartLine, ShopDB, ShopError, calculate_totals, money  #
 class ShopDBTests(unittest.TestCase):
     def setUp(self):
         self.db = ShopDB(":memory:")
-        self.owner = self.db.add_staff("Ama", "1234", "owner")
-        self.staff = self.db.add_staff("Kofi", "5678")
+        self.owner = self.db.add_staff("Ama", "123456", "owner")
+        self.staff = self.db.add_staff("Kofi", "567890")
         self.bread = self.db.add_product("Bread", "12.50", "Bakery")
         self.milk = self.db.add_product("Milk", "8", "Dairy")
 
@@ -28,14 +29,14 @@ class ShopDBTests(unittest.TestCase):
 
     def test_sign_in(self):
         self.assertTrue(self.db.has_owner())
-        self.assertEqual(self.db.sign_in("ama", "1234").role, "owner")
+        self.assertEqual(self.db.sign_in("ama", "123456").role, "owner")
         with self.assertRaises(ShopError):
             self.db.sign_in("Ama", "0000")
         with self.assertRaises(ShopError):
             self.db.add_staff("Bad", "12")
         self.db.set_staff_active(self.staff.id, False)
         with self.assertRaises(ShopError):
-            self.db.sign_in("Kofi", "5678")
+            self.db.sign_in("Kofi", "567890")
         with self.assertRaises(ShopError):
             self.db.set_staff_active(self.owner.id, False)
 
@@ -94,3 +95,46 @@ class ShopDBTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PinSecurityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = ShopDB(Path(self.tmp.name) / "shop.db")
+        self.owner = self.db.add_staff("Ama", "123456", "owner")
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def test_new_pins_need_six_digits(self):
+        with self.assertRaises(ShopError):
+            self.db.add_staff("Kofi", "1234")
+        with self.assertRaises(ShopError):
+            self.db.reset_pin(self.owner.id, "9999")
+        self.db.add_staff("Kofi", "123456")
+
+    def test_old_short_pins_still_sign_in(self):
+        import hashlib
+        salt = "ab" * 16
+        old = hashlib.pbkdf2_hmac("sha256", b"4321", bytes.fromhex(salt), 120_000).hex()
+        self.db.conn.execute("UPDATE staff SET pin_salt = ?, pin_hash = ? WHERE id = ?", (salt, old, self.owner.id))
+        self.assertEqual(self.db.sign_in("Ama", "4321").name, "Ama")
+
+    def test_locked_after_five_wrong_pins(self):
+        for _ in range(5):
+            with self.assertRaises(ShopError):
+                self.db.sign_in("Ama", "000000")
+        with self.assertRaises(ShopError) as e:
+            self.db.sign_in("Ama", "123456")  # right PIN, but locked for now
+        self.assertIn("Too many", str(e.exception))
+
+    def test_right_pin_clears_wrong_tries(self):
+        for _ in range(4):
+            with self.assertRaises(ShopError):
+                self.db.sign_in("Ama", "000000")
+        self.db.sign_in("Ama", "123456")
+        for _ in range(4):
+            with self.assertRaises(ShopError):
+                self.db.sign_in("Ama", "000000")
+        self.assertEqual(self.db.sign_in("Ama", "123456").name, "Ama")
