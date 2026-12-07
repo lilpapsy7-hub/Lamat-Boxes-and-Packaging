@@ -7,8 +7,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .db import (CURRENCY, DELIVERY_MODES, PAYMENT_METHODS, CartLine, Product, ShopDB, ShopError, Staff,
-                 cart_totals, delivery_line, money)
+from .db import (CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, PAYMENT_METHODS, CartLine, Product, ShopDB, ShopError, Staff,
+                 cart_totals, delivery_line, money, period_range)
 from .sync import fetch_photo, photo_cache_path, prepare_photo, sync_now, upload_photo
 from . import __version__, theme, updater
 from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
@@ -390,7 +390,7 @@ class MainScreen(ttk.Frame):
         self.sell = SellTab(tabs, app)
         self.mine = MySalesTab(tabs, app)
         tabs.add(self.sell, text="  Sell  ")
-        tabs.add(self.mine, text="  My sales today  ")
+        tabs.add(self.mine, text="  My sales  ")
         self.orders = OrdersTab(tabs, app, self)
         tabs.add(self.orders, text="  Website orders  ")
         if app.user.is_owner:
@@ -1273,25 +1273,61 @@ class SalesTable(ttk.Treeview):
 
 
 class MySalesTab(ttk.Frame):
+    """The signed-in person's own sales: today, yesterday, this week or this month."""
     def __init__(self, master, app: ShopApp):
         super().__init__(master, padding=8)
         self.app = app
-        self.summary = ttk.Label(self, font=BIG)
-        self.summary.pack(anchor="w")
-        self.split = ttk.Label(self)
-        self.split.pack(anchor="w", pady=(2, 8))
+        self.period = "Today"
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        self.buttons = {}
+        for name in MY_SALES_PERIODS:
+            b = ttk.Button(bar, text=name, command=lambda n=name: self.show(n))
+            b.pack(side="left", padx=(0, 6))
+            self.buttons[name] = b
+
+        line = ttk.Frame(self)
+        line.pack(fill="x", pady=(10, 4))
+        self.summary = ttk.Label(line, font=BIG, foreground=BLUE_DARK)
+        self.summary.pack(side="left")
+        boxes = ttk.Frame(self)
+        boxes.pack(fill="x")
+        boxes.columnconfigure(0, weight=1)
+        boxes.columnconfigure(1, weight=2)
+        pay = ttk.LabelFrame(boxes, text="By payment method", padding=8)
+        pay.grid(row=0, column=0, sticky="nsew", padx=(0, 3))
+        self.split = ttk.Label(pay, justify="left", font=("Consolas", 11))
+        self.split.pack(anchor="w")
+        bestf = ttk.LabelFrame(boxes, text="What I sold most", padding=8)
+        bestf.grid(row=0, column=1, sticky="nsew", padx=(3, 0))
+        self.best = ttk.Treeview(bestf, columns=("name", "qty", "value"), show="headings", height=5)
+        for c, t, w in (("name", "Product", 180), ("qty", "Qty", 50), ("value", "Sales", 110)):
+            self.best.heading(c, text=t)
+            self.best.column(c, width=w, anchor="w" if c == "name" else "e")
+        self.best.pack(fill="both", expand=True)
+
+        ttk.Label(self, text="My sales (double-click a sale to see its receipt)").pack(anchor="w", pady=(10, 2))
         self.table = SalesTable(self, show_staff=False)
         self.table.pack(fill="both", expand=True)
         self.table.bind("<Double-1>", self.open_receipt)
-        ttk.Label(self, text="Double-click a sale to see its receipt.").pack(anchor="w", pady=4)
+        self.refresh()
+
+    def show(self, period: str):
+        self.period = period
         self.refresh()
 
     def refresh(self):
-        today = date.today()
-        rep = self.app.db.report(today, today, self.app.user.id)
-        self.summary.config(text=f"Today: {rep['count']} sales, {money(rep['total'])}")
-        self.split.config(text="   ".join(f"{m}: {money(v)}" for m, v in rep["by_payment"].items()))
-        self.table.fill(self.app.db.list_sales(today, today, self.app.user.id))
+        for name, b in self.buttons.items():
+            b.configure(style="Pink.TButton" if name == self.period else "Ghost.TButton")
+        start, end = period_range(self.period, date.today())
+        rep = self.app.db.report(start, end, self.app.user.id)
+        n = rep["count"]
+        self.summary.config(text=f"{self.period}: {money(rep['total'])} from {n} sale{'' if n == 1 else 's'}")
+        self.split.config(text="\n".join(f"{m:<6}{money(v):>18}" for m, v in rep["by_payment"].items()))
+        self.best.delete(*self.best.get_children())
+        for name, qty, value in rep["best_sellers"][:10]:
+            self.best.insert("", tk.END, values=(name, qty, money(value)))
+        self.table.fill(self.app.db.list_sales(start, end, self.app.user.id))
 
     def open_receipt(self, _e=None):
         sel = self.table.selection()

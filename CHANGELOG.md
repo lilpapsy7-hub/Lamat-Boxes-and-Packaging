@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.1
+- **My sales** (was My sales today): staff pick Today, Yesterday, This week or This month and see their total,
+  number of sales, cash/MoMo/card split, what they sold most, and every sale (double-click for the receipt).
+
 ## 0.1.0
 - **New LAMAT Boxes and Decor logo** on the sign-in screen, and the gift-box mark in the top bar.
 - New .exe and window icon: the gift box and balloons with no background.

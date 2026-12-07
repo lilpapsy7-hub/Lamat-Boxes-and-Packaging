@@ -844,3 +844,18 @@ class ShopDB:
             lines.append(CartLine(prod["id"] if prod else None, i["name"], Decimal(i["price"]), int(i["quantity"]),
                                   i.get("product_uid")))
         return lines
+
+
+MY_SALES_PERIODS = ("Today", "Yesterday", "This week", "This month")
+
+
+def period_range(period: str, today: date) -> tuple[date, date]:
+    """First and last day of a named period. Weeks start on Monday."""
+    if period == "Yesterday":
+        d = today - timedelta(days=1)
+        return d, d
+    if period == "This week":
+        return today - timedelta(days=today.weekday()), today
+    if period == "This month":
+        return today.replace(day=1), today
+    return today, today
