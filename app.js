@@ -168,6 +168,9 @@ async function loadCatalog() {
   try {
     catalog = DEMO ? DEMO_CATALOG : await call("rest/v1/rpc/shop_catalog");
     catalog.products = (catalog.products || []).filter(p => toCents(p.price) !== null);
+    const catName = {}; // "boxes" and "Boxes" are one category: use the capitalised spelling
+    for (const p of catalog.products) { const k = String(p.category || "").trim().toLowerCase(); if (k && (!catName[k] || /^[A-Z]/.test(p.category.trim()))) catName[k] = p.category.trim().replace(/^./, c => c.toUpperCase()); }
+    for (const p of catalog.products) p.category = catName[String(p.category || "").trim().toLowerCase()] || "";
   } catch (e) {
     $("#products").innerHTML = `<div class="empty"><h3>We couldn't load the products</h3><p class="muted">${esc(e.message)}</p>
       <button class="btn" style="max-width:220px" onclick="location.reload()">Try again</button></div>`;
@@ -253,7 +256,7 @@ function card(p) {
   const tone = [...new Set(catalog.products.map(x => x.category || ""))].indexOf(p.category || "") % 2 ? "p" : "b";
   const img = photoUrl(p.image), inBasket = sizes.length ? sizedQty : qty;
   const plus = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
-  return `<div class="card${inBasket ? " picked" : ""}"><div class="thumb ${tone}${img ? " has-photo" : ""}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
+  return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}"><div class="thumb ${tone}${img ? " has-photo" : ""}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
       ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in basket</span>` : ""}</div>
     <div class="cbody"><div class="name">${esc(p.name)}</div>
     ${sizes.length ? `<div class="price">${sizes.length > 1 ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
@@ -266,7 +269,7 @@ function card(p) {
 }
 function renderProducts() {
   const q = filter.search.toLowerCase();
-  const list = catalog.products.filter(p => (!filter.category || p.category === filter.category) && p.name.toLowerCase().includes(q));
+  const list = catalog.products.filter(p => (!filter.category || p.category === filter.category) && productMatches(p, filter.search));
   if (!catalog.products.length) {
     $("#products").innerHTML = `<div class="empty"><h3>No products yet</h3><p class="muted">Please check back soon.</p></div>`; return;
   }
@@ -688,12 +691,99 @@ function renderHero() {
   $("#ticker").style.animationDuration = `${Math.max(24, list.length * 4)}s`;
 }
 
+/* ------------------------------------------------------------ smart search with suggestions */
+// Matches whole words, word starts and small typos ("hamper" finds "Hampers", "papr bag" finds "Paper bag").
+const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+function edits(a, b, max) { // Levenshtein distance, giving up past max
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let best = i;
+    for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); best = Math.min(best, cur[j]); }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function matchScore(text, query) {
+  const q = norm(query); if (!q) return 1;
+  const hay = norm(text), words = hay.split(" ");
+  let score = hay.startsWith(q) ? 5 : hay.includes(q) ? 3 : 0;
+  for (const w of q.split(" ")) {
+    if (words.some(h => h === w)) score += 4;
+    else if (words.some(h => h.startsWith(w))) score += 3;
+    else if (hay.includes(w)) score += 2;
+    else if (w.length >= 3 && words.some(h => edits(w, h.slice(0, w.length), w.length >= 6 ? 2 : 1) <= (w.length >= 6 ? 2 : 1) || edits(w, h, w.length >= 6 ? 2 : 1) <= (w.length >= 6 ? 2 : 1))) score += 1;
+    else return 0;
+  }
+  return score;
+}
+const productText = p => `${p.name} ${p.category || ""} ${sizesOf(p).map(z => z.name).join(" ")}`;
+const productMatches = (p, q) => matchScore(productText(p), q) > 0;
+function minPrice(p) { const sz = sizesOf(p); return sz.length ? sz.reduce((m, z) => toCents(z.price) < m ? toCents(z.price) : m, toCents(sz[0].price)) : toCents(p.price); }
+function hl(name, q) { // bold the typed words inside the name
+  let out = esc(name);
+  for (const w of norm(q).split(" ").filter(x => x.length > 1)) out = out.replace(new RegExp(`(${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "ig"), "<mark>$1</mark>");
+  return out;
+}
+let sgItems = [], sgIndex = -1;
+function renderSuggest() {
+  const box = $("#suggest"), q = $("#search").value;
+  if (norm(q).length < 1) { box.hidden = true; return; }
+  const prods = catalog.products.map(p => ({ p, s: matchScore(productText(p), q) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 6);
+  const setups = bookTypes().map((t, i) => ({ t, i, s: matchScore(`${t.name} ${t.group || ""} ${t.desc || ""}`, q) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 2);
+  const total = catalog.products.filter(p => productMatches(p, q)).length;
+  sgItems = [...prods.map(x => ({ kind: "p", p: x.p })), ...setups.map(x => ({ kind: "b", t: x.t, i: x.i }))];
+  sgIndex = -1;
+  box.innerHTML = sgItems.length ? sgItems.map((x, n) => x.kind === "p"
+      ? `<button type="button" class="sg" data-n="${n}"><span class="sg-ph">${photoUrl(x.p.image) ? `<img src="${esc(photoUrl(x.p.image))}" alt="">` : iconFor(x.p.name, x.p.category)}</span>
+          <span class="sg-tx"><b>${hl(x.p.name, q)}</b><small>${esc(x.p.category || "Product")}${sizesOf(x.p).length > 1 ? ` · ${sizesOf(x.p).length} sizes` : ""}</small></span><span class="sg-pr">${sizesOf(x.p).length > 1 ? "<small>from</small> " : ""}${money(minPrice(x.p))}</span></button>`
+      : `<button type="button" class="sg" data-n="${n}"><span class="sg-ph sg-bk">✦</span><span class="sg-tx"><b>${hl(x.t.name, q)}</b><small>Book a ${esc((x.t.group || "decor").toLowerCase())} setup</small></span><span class="sg-pr">${x.t.from ? "<small>from</small> " : ""}${money(toCents(x.t.price))}</span></button>`).join("")
+      + (total > prods.length ? `<button type="button" class="sg-all" data-all>See all ${total} results</button>` : "")
+    : `<div class="sg-none">No products match “${esc(q)}”. Try <button type="button" data-try="bag">bag</button>, <button type="button" data-try="box">box</button> or <button type="button" data-try="hamper">hamper</button>.</div>`;
+  box.hidden = false;
+  box.querySelectorAll("[data-n]").forEach(b => (b.onmousedown = e => { e.preventDefault(); pickSuggest(Number(b.dataset.n)); }));
+  box.querySelectorAll("[data-all]").forEach(b => (b.onmousedown = e => { e.preventDefault(); box.hidden = true; $("#products").scrollIntoView({ behavior: "smooth" }); }));
+  box.querySelectorAll("[data-try]").forEach(b => (b.onmousedown = e => { e.preventDefault(); $("#search").value = b.dataset.try; $("#search").dispatchEvent(new Event("input")); }));
+}
+function pickSuggest(n) {
+  const x = sgItems[n]; if (!x) return;
+  $("#suggest").hidden = true; $("#search").blur();
+  if (x.kind === "b") return openBooking(x.i);
+  filter.category = ""; renderChips();
+  $("#search").value = x.p.name; filter.search = x.p.name; renderProducts();
+  const card = document.querySelector(`.card[data-uid="${CSS.escape(x.p.uid)}"]`);
+  if (card) { card.scrollIntoView({ behavior: "smooth", block: "center" }); card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
+}
+function wireSearch() {
+  const inp = $("#search");
+  inp.setAttribute("autocomplete", "off"); inp.setAttribute("role", "combobox"); inp.setAttribute("aria-controls", "suggest");
+  inp.insertAdjacentHTML("afterend", `<div id="suggest" class="suggest" role="listbox" hidden></div>`);
+  inp.oninput = () => { filter.search = inp.value; renderProducts(); renderSuggest(); };
+  inp.onfocus = () => {
+    if (innerWidth < 760) window.scrollTo({ top: inp.getBoundingClientRect().top + scrollY - 80, behavior: "smooth" });
+    if (inp.value.trim()) renderSuggest();
+  };
+  inp.onblur = () => setTimeout(() => ($("#suggest").hidden = true), 150);
+  inp.onkeydown = e => {
+    const btns = [...$("#suggest").querySelectorAll("[data-n]")];
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!btns.length) return; e.preventDefault();
+      sgIndex = (sgIndex + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length;
+      btns.forEach((b, i) => b.classList.toggle("on", i === sgIndex));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (sgIndex >= 0) pickSuggest(sgIndex); else { $("#suggest").hidden = true; inp.blur(); $("#products").scrollIntoView({ behavior: "smooth" }); }
+    } else if (e.key === "Escape") $("#suggest").hidden = true;
+  };
+}
+
 /* ------------------------------------------------------------ start */
 $("#logo").innerHTML = LOGO;
 $("#year").textContent = new Date().getFullYear();
 $("#logo-foot").innerHTML = LOGO;
 $("#open-basket").onclick = () => openPanel("basket");
-$("#search").oninput = e => { filter.search = e.target.value; renderProducts(); };
+wireSearch();
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
 wirePanel();
 const checkOnline = DEMO ? Promise.resolve(params.has("pay"))

@@ -487,3 +487,23 @@ main.wrap { position: relative; padding-bottom: 12px; }
   .ha-badge { left: 100px; top: 0; padding: 8px 11px; } .ha-badge b { font-size: 13px; } .ha-badge span { font-size: 11px; }
   .hero-b h1 { font-size: 40px !important; }
 }
+
+/* ---------- search suggestions ---------- */
+.hero-search { position: relative; z-index: 5; }
+.suggest { position: absolute; left: 0; right: 0; top: calc(100% + 8px); background: #fff; color: var(--ink); border-radius: 16px; padding: 6px;
+  box-shadow: 0 24px 50px -18px rgba(20, 0, 30, .55), 0 0 0 1px rgba(74, 10, 110, .08); max-height: 420px; overflow-y: auto; text-align: left; }
+.sg { display: grid; grid-template-columns: 46px 1fr auto; gap: 12px; align-items: center; width: 100%; background: #fff; padding: 8px; border-radius: 12px; text-align: left; color: var(--ink); }
+.sg:hover, .sg.on { background: var(--pink-soft); }
+.sg-ph { width: 46px; height: 46px; border-radius: 10px; overflow: hidden; background: var(--blue-soft); color: var(--navy); display: grid; place-items: center; }
+.sg-ph img { width: 100%; height: 100%; object-fit: cover; } .sg-ph svg { width: 26px; height: 26px; }
+.sg-bk { background: var(--navy); color: var(--orange); font-size: 20px; }
+.sg-tx b { display: block; font-weight: 600; font-size: 15px; line-height: 1.25; } .sg-tx small { color: var(--muted); font-size: 12.5px; }
+.sg-tx mark { background: none; color: var(--pink); font-weight: 800; }
+.sg-pr { font: 800 14px var(--display); color: var(--pink); white-space: nowrap; } .sg-pr small { font: 500 11px var(--text); color: var(--muted); }
+.sg-all { width: 100%; background: none; color: var(--navy); font-weight: 700; padding: 10px; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }
+.sg-all:hover { color: var(--pink); }
+.sg-none { padding: 14px; font-size: 14px; color: var(--muted); }
+.sg-none button { background: none; color: var(--pink); font-weight: 700; padding: 0; text-decoration: underline; }
+.card.flash { animation: flash 1.6s ease; }
+@keyframes flash { 0%, 60% { box-shadow: 0 0 0 4px var(--pink), 0 18px 34px -18px rgba(214, 8, 94, .6); } 100% { box-shadow: 0 1px 2px rgba(74, 10, 110, .05), 0 10px 24px -16px rgba(74, 10, 110, .28); } }
+.hero-b { overflow: visible !important; overflow-x: clip !important; z-index: 3; }
