@@ -173,6 +173,10 @@ class ShopApp(tk.Tk):
                                "Update now? The app closes for a few seconds and opens again. "
                                "Your sales are kept.", parent=self):
             return
+        blocker = updater.update_blocker()
+        if blocker:
+            messagebox.showwarning("Update", blocker, parent=self)
+            return
         self.status.set("Downloading the new version…")
         box = {}
 
@@ -2257,14 +2261,15 @@ def self_test(marker: str) -> int:
 def main():
     import os
     import sys
+    theme.load_fonts()  # before the first window, so the Mac sees them too
     marker = os.environ.pop("SHOPSALES_SELF_TEST", "")
     if marker:
         sys.exit(self_test(marker))
     if "--test-update" in sys.argv:
         # build machine only: swap this .exe for new.exe beside it, like a real update does
-        from pathlib import Path
-        os.environ["SHOPSALES_SELF_TEST"] = str(Path(sys.executable).with_name("after-update.txt"))
-        updater.install_and_restart(Path(sys.executable).with_name("new.exe"))
+        new, marker = updater.test_update_paths()
+        os.environ["SHOPSALES_SELF_TEST"] = str(marker)
+        updater.install_and_restart(new)
     db = ShopDB()
     try:
         ShopApp(db).mainloop()

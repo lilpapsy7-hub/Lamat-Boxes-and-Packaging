@@ -36,14 +36,32 @@ HEAD = "Outfit"         # headings, buttons, totals
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 
+_fonts_loaded = False
+
+
 def load_fonts():
     """Make the bundled Outfit and Figtree fonts available to this app only (nothing is installed)."""
-    if sys.platform != "win32":
+    global _fonts_loaded
+    if _fonts_loaded:
         return
+    _fonts_loaded = True
     try:
         import ctypes
-        for f in (ASSETS / "fonts").glob("*.ttf"):
-            ctypes.windll.gdi32.AddFontResourceExW(str(f), 0x10, 0)  # FR_PRIVATE
+        if sys.platform == "win32":
+            for f in (ASSETS / "fonts").glob("*.ttf"):
+                ctypes.windll.gdi32.AddFontResourceExW(str(f), 0x10, 0)  # FR_PRIVATE
+        elif sys.platform == "darwin":
+            import ctypes.util
+            cf = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
+            ct = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreText"))
+            cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+            cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long,
+                                                                   ctypes.c_bool]
+            ct.CTFontManagerRegisterFontsForURL.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+            for f in (ASSETS / "fonts").glob("*.ttf"):
+                path = str(f).encode()
+                url = cf.CFURLCreateFromFileSystemRepresentation(None, path, len(path), False)
+                ct.CTFontManagerRegisterFontsForURL(url, 1, None)  # kCTFontManagerScopeProcess
     except Exception:
         pass  # the app still works with the system font
 

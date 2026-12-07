@@ -1,7 +1,8 @@
-# Builds ShopSales.exe on a Windows machine and publishes it as a release.
+# Builds ShopSales.exe on a Windows machine and ShopSales.app on Macs (Apple chip and Intel),
+# tests each one (including a real self-update), then publishes them together as a release.
 # To ship a new version: change __version__ in shopsales/__init__.py (and CHANGELOG.md) and push to
 # the windows-app branch. Shop PCs then offer the update by themselves.
-name: Build Windows app
+name: Build Windows and Mac apps
 
 on:
   push:
@@ -14,6 +15,9 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
     steps:
       # This repository uses SHA-256 git, which actions/checkout can't fetch yet, so clone directly.
       - name: Get the code
@@ -70,13 +74,86 @@ jobs:
         with:
           name: ShopSales-${{ steps.v.outputs.version }}
           path: dist/ShopSales.exe
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            asset: ShopSales-mac-apple-chip.zip
+            optional: false
+          - runner: macos-15-intel
+            asset: ShopSales-mac-intel.zip
+            optional: true
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional }}
+    steps:
+      - name: Get the code
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Pillow and PyInstaller
+        run: python -m pip install --upgrade pillow pyinstaller
+      - name: Test
+        run: python -m unittest discover -s tests -v
+      - name: Build ShopSales.app
+        run: |
+          v=$(python -c "import shopsales; print(shopsales.__version__)")
+          python -m PyInstaller --noconfirm --windowed --name ShopSales --icon shopsales/assets/ShopSales.icns --osx-bundle-identifier com.lamat.shopsales --add-data "shopsales/assets:shopsales/assets" --hidden-import PIL.ImageTk main.py
+          plutil -replace CFBundleShortVersionString -string "$v" dist/ShopSales.app/Contents/Info.plist
+          plutil -replace CFBundleVersion -string "$v" dist/ShopSales.app/Contents/Info.plist
+          plutil -replace NSHighResolutionCapable -bool true dist/ShopSales.app/Contents/Info.plist
+          codesign --force --deep -s - dist/ShopSales.app
+          ditto -c -k --keepParent dist/ShopSales.app "${{ matrix.asset }}"
+          ls -la "${{ matrix.asset }}"
+      - name: Check the app starts (fonts, logo, photos, update check)
+        run: |
+          SHOPSALES_SELF_TEST="$PWD/selftest.txt" dist/ShopSales.app/Contents/MacOS/ShopSales || true
+          echo "Self-test: $(cat selftest.txt)"
+          grep -q '^ok' selftest.txt
+      - name: Check a real update swaps the app and opens the new one
+        run: |
+          mkdir upd
+          ditto dist/ShopSales.app upd/ShopSales.app
+          cp "${{ matrix.asset }}" upd/new.zip
+          upd/ShopSales.app/Contents/MacOS/ShopSales --test-update &
+          for i in $(seq 1 90); do [ -f upd/after-update.txt ] && break; sleep 1; done
+          sleep 5
+          ls -la upd
+          [ -f upd/after-update.txt ] || { echo "The new version never opened"; exit 1; }
+          echo "After update: $(cat upd/after-update.txt)"
+          grep -q '^ok' upd/after-update.txt
+          [ ! -e upd/new.zip ] || { echo "new.zip was not used"; exit 1; }
+          [ ! -e upd/ShopSales.app.old ] || echo "old copy left behind"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  publish:
+    needs: [build, mac]
+    if: needs.build.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: ls -la out
       - name: Publish release
-        if: steps.v.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.v.outputs.version }}
+          tag_name: v${{ needs.build.outputs.version }}
           target_commitish: ${{ github.ref_name }}
-          name: Shop Sales ${{ steps.v.outputs.version }}
-          files: dist/ShopSales.exe
+          name: Shop Sales ${{ needs.build.outputs.version }}
+          files: |
+            out/ShopSales.exe
+            out/ShopSales-mac-apple-chip.zip
+            out/ShopSales-mac-intel.zip
+          fail_on_unmatched_files: false
           body_path: CHANGELOG.md
           make_latest: true

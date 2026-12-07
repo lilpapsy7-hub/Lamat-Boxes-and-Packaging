@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import socket
+import sys
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -168,7 +169,10 @@ def calculate_totals(lines, tax_rate: Decimal):
 
 
 def default_db_path() -> Path:
-    base = os.environ.get("APPDATA") or str(Path.home())
+    if sys.platform == "darwin":
+        base = str(Path.home() / "Library" / "Application Support")
+    else:
+        base = os.environ.get("APPDATA") or str(Path.home())
     folder = Path(base) / "ShopSales"
     folder.mkdir(parents=True, exist_ok=True)
     return folder / "shop.db"

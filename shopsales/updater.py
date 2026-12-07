@@ -1,4 +1,4 @@
-"""Checks GitHub for a newer ShopSales.exe and swaps it in.
+"""Checks GitHub for a newer ShopSales.exe (Windows) or ShopSales.app (Mac) and swaps it in.
 
 New versions are built by GitHub Actions and published as releases of the shop's repository.
 The app asks once at start-up (in the background); if there's a newer one, the owner can update
@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import platform
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,14 @@ from . import __version__
 REPO = "lilpapsy7-hub/Lamat-Boxes-and-Packaging-"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 ASSET = "ShopSales.exe"
+MAC_ASSETS = {"arm64": "ShopSales-mac-apple-chip.zip", "x86_64": "ShopSales-mac-intel.zip"}
+
+
+def asset_name() -> str:
+    """The release file for this computer."""
+    if sys.platform == "darwin":
+        return MAC_ASSETS.get(platform.machine(), MAC_ASSETS["arm64"])
+    return ASSET
 
 
 def _ver(text: str) -> tuple:
@@ -34,11 +44,29 @@ def is_newer(remote: str, local: str = __version__) -> bool:
 
 
 def running_as_exe() -> bool:
-    return getattr(sys, "frozen", False) and sys.platform == "win32"
+    """True for the built app (Windows .exe or Mac .app), False when run from the source code."""
+    return getattr(sys, "frozen", False) and sys.platform in ("win32", "darwin")
+
+
+def app_bundle() -> Path:
+    """Mac: the ShopSales.app folder this copy runs from (…/ShopSales.app/Contents/MacOS/ShopSales)."""
+    return Path(sys.executable).resolve().parents[2]
+
+
+def update_blocker() -> str:
+    """Why this copy can't update itself, or ''."""
+    if sys.platform == "darwin" and running_as_exe():
+        where = str(app_bundle())
+        if "/AppTranslocation/" in where or where.startswith("/Volumes/"):
+            return ("Move Shop Sales into your Applications folder first (drag it there in Finder), "
+                    "then open it from there and update.")
+        if not os.access(app_bundle().parent, os.W_OK):
+            return f"Shop Sales can't replace itself in {app_bundle().parent}. Move it to Applications and try again."
+    return ""
 
 
 LATEST_PAGE = f"https://github.com/{REPO}/releases/latest"
-LATEST_EXE = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
+LATEST_EXE = f"https://github.com/{REPO}/releases/latest/download/{asset_name()}"
 
 
 class CheckFailed(Exception):
@@ -84,7 +112,7 @@ def check(raise_errors: bool = False) -> dict | None:
     try:  # nice to have: the release notes and exact size
         rel = _latest_from_api()
         if rel.get("tag_name") == tag:
-            asset = next((a for a in rel.get("assets", []) if a.get("name") == ASSET), None)
+            asset = next((a for a in rel.get("assets", []) if a.get("name") == asset_name()), None)
             upd["notes"] = (rel.get("body") or "").strip()
             if asset:
                 upd["url"] = asset["browser_download_url"]
@@ -95,7 +123,8 @@ def check(raise_errors: bool = False) -> dict | None:
 
 
 def download(url: str, expected_size: int = 0) -> Path:
-    target = Path(tempfile.gettempdir()) / f"ShopSales-update-{os.getpid()}.exe"
+    suffix = ".zip" if sys.platform == "darwin" else ".exe"
+    target = Path(tempfile.gettempdir()) / f"ShopSales-update-{os.getpid()}{suffix}"
     req = urllib.request.Request(url, headers={"User-Agent": "ShopSales-updater"})
     try:
         with urllib.request.urlopen(req, timeout=120) as resp, open(target, "wb") as f:
@@ -109,6 +138,13 @@ def download(url: str, expected_size: int = 0) -> Path:
         target.unlink(missing_ok=True)
         raise OSError("The download looks incomplete. Try again later.")
     return target
+
+
+def test_update_paths() -> tuple[Path, Path]:
+    """Build machine only: (the new version to swap in, the file the new version writes when it starts)."""
+    if sys.platform == "darwin":
+        return app_bundle().with_name("new.zip"), app_bundle().with_name("after-update.txt")
+    return Path(sys.executable).with_name("new.exe"), Path(sys.executable).with_name("after-update.txt")
 
 
 def clean_environment() -> dict:
@@ -152,9 +188,38 @@ def update_script(new_exe: Path, current: Path) -> str:
         'del "%~f0"\r\n')
 
 
+def mac_update_script(new_zip: Path, app: Path, pid: int) -> str:
+    """Wait for this app to quit, put the new ShopSales.app in place of the old one and open it.
+    If anything goes wrong the old app stays and is opened again."""
+    q = shlex.quote
+    old = app.with_name(app.name + ".old")
+    return f"""#!/bin/sh
+while kill -0 {pid} 2>/dev/null; do sleep 0.5; done
+start() {{
+  if [ -n "$SHOPSALES_SELF_TEST" ]; then {q(str(app))}/Contents/MacOS/ShopSales & else open {q(str(app))}; fi
+}}
+tmp=$(mktemp -d)
+rm -rf {q(str(old))}
+if ditto -x -k {q(str(new_zip))} "$tmp" && [ -d "$tmp/ShopSales.app" ] && mv {q(str(app))} {q(str(old))}; then
+  if ditto "$tmp/ShopSales.app" {q(str(app))}; then
+    xattr -dr com.apple.quarantine {q(str(app))} 2>/dev/null
+    rm -rf {q(str(old))}
+  else
+    rm -rf {q(str(app))}; mv {q(str(old))} {q(str(app))}
+  fi
+fi
+rm -rf "$tmp" {q(str(new_zip))}
+start
+rm -f "$0"
+"""
+
+
 def cleanup_old():
     """Remove the previous version left behind by an update, if it is still there."""
-    if running_as_exe():
+    if running_as_exe() and sys.platform == "darwin":
+        import shutil
+        shutil.rmtree(app_bundle().with_name("ShopSales.app.old"), ignore_errors=True)
+    elif running_as_exe():
         try:
             current = Path(sys.executable)
             current.with_name(current.stem + "-old.exe").unlink(missing_ok=True)
@@ -163,6 +228,12 @@ def cleanup_old():
 
 
 def install_and_restart(new_exe: Path):
+    if sys.platform == "darwin":
+        script = Path(tempfile.gettempdir()) / f"ShopSales-update-{os.getpid()}.sh"
+        script.write_text(mac_update_script(new_exe, app_bundle(), os.getpid()), encoding="utf-8")
+        subprocess.Popen(["/bin/sh", str(script)], env=clean_environment(), start_new_session=True, close_fds=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os._exit(0)
     current = Path(sys.executable)
     script = Path(tempfile.gettempdir()) / f"ShopSales-update-{os.getpid()}.bat"
     # cmd reads .bat files in the PC's own code page, which matters for folders with accents
