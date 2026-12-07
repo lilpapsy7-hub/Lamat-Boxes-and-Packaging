@@ -248,8 +248,8 @@ function renderCheckout() {
   $("#panel-body").innerHTML = `<form id="co" novalidate>
       ${deliveryOn() ? `<div class="choice">
         <label><input type="radio" name="ff" value="pickup" ${fulfil === "pickup" ? "checked" : ""}><span><b>Pick up</b><small>Collect at the shop</small></span></label>
-        <label><input type="radio" name="ff" value="delivery" ${fulfil === "delivery" ? "checked" : ""}><span><b>Delivery</b><small>${dset().mode === "free" ? "Free" : dset().mode === "rider" ? "Pay the rider" : dset().mode === "flat" ? money(deliveryFee()) : "Fee by area"}</small></span></label></div>` : ""}
-      <p class="muted" style="margin-top:0">${delivering() ? "We'll call you, then bring your order to you." : "We'll prepare your order for collection at the shop and call you when it's ready."}${PAY_ONLINE_NOW() ? "" : delivering() ? " You pay on delivery, by cash, MoMo or card." : " You pay when you collect, by cash, MoMo or card."}${delivering() && dset().mode === "rider" ? " The delivery fee is paid to the rider." : ""}</p>
+        <label><input type="radio" name="ff" value="delivery" ${fulfil === "delivery" ? "checked" : ""}><span><b>Delivery</b><small>${dset().mode === "free" ? "Free" : dset().mode === "rider" ? "Fee confirmed by phone" : dset().mode === "flat" ? money(deliveryFee()) : "Fee by area"}</small></span></label></div>` : ""}
+      <p class="muted" style="margin-top:0">${delivering() ? "We'll call you, then bring your order to you." : "We'll prepare your order for collection at the shop and call you when it's ready."}${PAY_ONLINE_NOW() ? "" : delivering() ? " You pay on delivery, by cash, MoMo or card." : " You pay when you collect, by cash, MoMo or card."}${delivering() && dset().mode === "rider" ? " The delivery fee depends on where you are: we'll tell you when we call, and you pay it on delivery." : ""}</p>
       ${onlineAvailable ? `<div class="choice">
         <label><input type="radio" name="pc" value="now" ${payChoice === "now" ? "checked" : ""}><span><b>Pay now</b><small>MoMo or card</small></span></label>
         <label><input type="radio" name="pc" value="shop" ${payChoice === "shop" ? "checked" : ""}><span><b>${delivering() ? "Pay on delivery" : "Pay when I collect"}</b><small>Cash, MoMo or card</small></span></label></div>` : ""}
@@ -315,7 +315,7 @@ function placed(o, name, delivery) {
   view = "order"; $("#panel-title").textContent = "Order sent";
   $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Thank you, ${esc(name)}!</h3>
     <p>Your order has been sent to the shop.</p><div class="ref">${esc(o.reference)}</div>
-    <p class="muted">${delivery ? `We'll call you, then deliver to: <b>${esc(delivery.address)}</b>. Pay <b>${CURRENCY} ${esc(o.total)}</b> on delivery by cash, MoMo or card${dset().mode === "rider" ? ", plus the rider's delivery fee" : ""}.`
+    <p class="muted">${delivery ? `We'll call you, then deliver to: <b>${esc(delivery.address)}</b>. Pay <b>${CURRENCY} ${esc(o.total)}</b> on delivery by cash, MoMo or card${dset().mode === "rider" ? ", plus the delivery fee we confirm when we call" : ""}.`
       : `We'll call you when it's ready. Show this order number when you collect, and pay <b>${CURRENCY} ${esc(o.total)}</b> by cash, MoMo or card.`}</p></div>${items}
     <button class="btn" data-close style="margin-top:16px">Done</button>`;
   wirePanel();

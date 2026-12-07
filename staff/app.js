@@ -285,10 +285,11 @@ function renderSell() {
     p.data.name.toLowerCase().includes(view.search.toLowerCase()));
   const inCart = {};
   for (const l of cart) inCart[l.uid] = (inCart[l.uid] || 0) + l.qty;
-  main.innerHTML = `<div class="filters"><input id="search" type="search" placeholder="Search products" value="${esc(view.search)}"></div>
+  main.innerHTML = `<div class="filters"><input id="search" type="search" placeholder="Search products" value="${esc(view.search)}"><button class="btn ghost delfee" id="delfee" title="Add a delivery fee to this sale">+ Delivery</button></div>
     ${cats.length ? `<div class="chips"><button data-c="" class="${!view.category ? "on" : ""}">All</button>${cats.map(c => `<button data-c="${esc(c)}" class="${view.category === c ? "on" : ""}">${esc(c)}</button>`).join("")}</div>` : ""}
     ${list.length ? `<div class="grid">${list.map(p => `<button class="prod${photoUrl(p.data.image) ? " has-photo" : ""}" data-u="${p.uid}">${photoUrl(p.data.image) ? `<img src="${esc(photoUrl(p.data.image))}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : `<span class="ic ${cats.indexOf(p.data.category) % 2 ? "p" : "b"}">${iconFor(p.data.name, p.data.category)}</span>`}<span class="pn">${esc(p.data.name)}</span><small>${sizesOf(p).length ? "from " : ""}${moneyNice(toCents(p.data.price))}</small>${inCart[p.uid] ? `<span class="badge">${inCart[p.uid]}</span>` : ""}</button>`).join("")}</div>`
       : `<div class="empty">${products().length ? "No products match." : "No products yet. Add them on the shop PC in Products."}</div>`}`;
+  document.getElementById("delfee").onclick = deliveryFeeSheet;
   const s = document.getElementById("search");
   s.oninput = () => { view.search = s.value; const pos = s.selectionStart; renderSell(); const n = document.getElementById("search"); n.focus(); n.setSelectionRange(pos, pos); };
   main.querySelectorAll(".chips button").forEach(b => (b.onclick = () => { view.category = b.dataset.c; renderSell(); }));
@@ -338,6 +339,26 @@ function addToCart(uid, name, price) {
   const line = cart.find(l => l.uid === uid && l.name === name);
   if (line) line.qty++; else cart.push({ uid, name, price, qty: 1 });
   renderSell();
+}
+// Delivery fees vary, so staff add the agreed fee to the sale as a "Delivery" line (not taxed).
+function deliveryFeeSheet() {
+  const dl = ringing && ringing.data.delivery;
+  const bg = sheet(`<h2>Delivery fee</h2>${dl ? `<p class="muted" style="margin:0 0 8px">${esc(dl.area ? dl.area + ": " : "")}${esc(dl.address)}</p>` : ""}
+    <label>Fee agreed with the customer (${CURRENCY})</label><input id="fee" inputmode="decimal" placeholder="e.g. 25">
+    <p class="error" id="ferr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Add to sale</button></div>`);
+  const inp = bg.querySelector("#fee"); inp.focus();
+  bg.querySelector("#cancel").onclick = () => bg.remove();
+  bg.querySelector("#ok").onclick = () => {
+    const c = toCents(inp.value);
+    if (c === null || c <= 0n) return (bg.querySelector("#ferr").textContent = "Type the fee as a number, like 25.");
+    bg.remove();
+    const name = dl && dl.area ? `Delivery (${dl.area})` : "Delivery";
+    cart = cart.filter(l => l.uid !== "delivery");
+    cart.push({ uid: "delivery", name, price: c, qty: 1 });
+    view.cartOpen = true;
+    renderSell();
+  };
 }
 function sizeSheet(p, sizes) {
   const bg = sheet(`<h2>${esc(p.data.name)}</h2><p class="muted" style="margin:0 0 10px">Tap a size</p>
@@ -460,7 +481,7 @@ function renderOrders() {
     const d = o.data, c = d.customer || {};
     return `<div class="panel order"><div class="ohead"><i class="av">${initial(c.name)}</i><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
       <div class="muted">${esc(String(d.created_at).slice(0, 10) === todayStr() ? "Today " + String(d.created_at).slice(11, 16) : String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
-      ${d.delivery ? `<div class="odel"><span class="chip del">Delivery${d.delivery.area ? " · " + esc(d.delivery.area) : ""}</span><div>${esc(d.delivery.address)}</div>${d.delivery.mode === "rider" ? `<small class="muted">Rider collects the delivery fee</small>` : ""}</div>` : ""}
+      ${d.delivery ? `<div class="odel"><span class="chip del">Delivery${d.delivery.area ? " · " + esc(d.delivery.area) : ""}</span><div>${esc(d.delivery.address)}</div>${d.delivery.mode === "rider" ? `<small class="muted">Delivery fee not included. Agree it by phone, then tap + Delivery when taking payment.</small>` : ""}</div>` : ""}
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
       <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">Paid online${d.payment ? " · " + esc(d.payment) : ""}</span>` : `<span class="chip due">${d.delivery ? "Pay on delivery" : "Pay at the shop"}</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
@@ -540,7 +561,7 @@ function renderToday() {
 /* ------------------------------------------------------------ website delivery (owner only) */
 // Stored as the "delivery" setting: {mode: off|areas|flat|free|rider, flat_fee, areas:[{name, fee}]}.
 // The website reads it; the shop PC ignores it.
-const DEL_MODES = { off: "No delivery, pickup only", areas: "A fee for each area", flat: "One flat fee", free: "Free delivery", rider: "Rider charges the customer" };
+const DEL_MODES = { off: "No delivery, pickup only", areas: "A fee for each area", flat: "One flat fee", free: "Free delivery", rider: "Fee varies: agree it by phone" };
 function deliverySetting() {
   const v = setting("delivery", null);
   return v && typeof v === "object" ? v : { mode: "off", flat_fee: "0", areas: [] };

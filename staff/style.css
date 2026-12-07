@@ -269,3 +269,4 @@ nav.tabs button.on { border-bottom-color: #F6A814; }
 .modes label { display: flex; gap: 8px; align-items: center; font-weight: 600; margin: 0; padding: 10px; border: 1.5px solid var(--line); border-radius: 10px; }
 .modes input { width: auto; }
 .sheet textarea { font: inherit; border: 1.5px solid #BFD0F5; border-radius: 10px; padding: 11px 12px; width: 100%; }
+.filters .delfee { flex: none; padding: 8px 12px; font-size: 14px; white-space: nowrap; }
