@@ -1,0 +1,6 @@
+// Cloudflare Workers: serve this folder as a plain static site (no build step).
+{
+  "name": "lamat-boxes-and-packaging",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "." }
+}

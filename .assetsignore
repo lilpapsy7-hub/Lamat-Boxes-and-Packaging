@@ -1,0 +1,7 @@
+.git
+.assetsignore
+wrangler.jsonc
+netlify.toml
+README.md
+LICENSE
+node_modules
