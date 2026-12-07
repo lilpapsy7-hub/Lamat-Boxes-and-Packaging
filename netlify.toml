@@ -1,3 +1,10 @@
 # Plain static site: no build step. Netlify publishes this folder as it is.
 [build]
   publish = "."
+
+# Lamat Market is on hold: don't serve it.
+[[redirects]]
+  from = "/market/*"
+  to = "/404"
+  status = 404
+  force = true
