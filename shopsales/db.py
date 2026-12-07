@@ -536,7 +536,8 @@ class ShopDB:
             ids = [s["id"] for s in sales]
             marks = ",".join("?" * len(ids))
             totals: dict[str, list] = {}
-            for r in self.conn.execute(f"SELECT name, quantity, line_total FROM sale_items WHERE sale_id IN ({marks})", ids):
+            for r in self.conn.execute(f"SELECT name, quantity, line_total FROM sale_items WHERE sale_id IN ({marks})"
+                                         " AND COALESCE(product_uid, '') != 'delivery'", ids):
                 entry = totals.setdefault(r["name"], [0, Decimal("0.00")])
                 entry[0] += r["quantity"]
                 entry[1] += Decimal(r["line_total"])
