@@ -807,7 +807,7 @@ class ShopDB:
     def list_web_orders(self) -> list[dict]:
         """Newest first. Each is the order's data plus its uid."""
         orders = [dict(json.loads(r["data"]), uid=r["uid"]) for r in self.conn.execute("SELECT * FROM web_orders")]
-        return sorted(orders, key=lambda o: o.get("created_at", ""), reverse=True)
+        return sorted(orders, key=lambda o: (str(o.get("created_at", "")), str(o.get("reference", ""))), reverse=True)
 
     def new_web_orders(self) -> int:
         return sum(1 for o in self.list_web_orders() if o.get("status") == "new")

@@ -397,6 +397,7 @@ class MainScreen(ttk.Frame):
             tabs.add(self.reports, text="  Reports  ")
             tabs.add(SettingsTab(tabs, app), text="  Settings  ")
         tabs.bind("<<NotebookTabChanged>>", lambda _e: self._refresh(tabs))
+        align_headings(self)
         self.tabs = tabs
         self.seen_new = app.db.new_web_orders()
         self.update_orders_title()
@@ -458,6 +459,15 @@ class MainScreen(ttk.Frame):
         widget = self.nametowidget(tabs.select())
         if hasattr(widget, "refresh"):
             widget.refresh()
+
+
+def align_headings(widget):
+    """Line every table heading up with its column (names on the left, money on the right)."""
+    for child in widget.winfo_children():
+        if isinstance(child, ttk.Treeview):
+            for c in child["columns"]:
+                child.heading(c, anchor=child.column(c, "anchor"))
+        align_headings(child)
 
 
 # ---------------------------------------------------------------- new order popup
@@ -1131,18 +1141,18 @@ class OrdersTab(ttk.Frame):
         body.rowconfigure(0, weight=1)
         self.table = ttk.Treeview(body, columns=("time", "ref", "customer", "phone", "total", "pay", "status"),
                                   show="headings")
-        for c, t, w, a in (("time", "Placed", 95, "w"), ("ref", "Order", 140, "w"), ("customer", "Customer", 100, "w"),
-                           ("phone", "Phone", 100, "w"), ("total", "Total", 90, "e"), ("pay", "Payment", 105, "w"),
-                           ("status", "Status", 110, "w")):
-            self.table.heading(c, text=t)
-            self.table.column(c, width=w, minwidth=60, anchor=a, stretch=c in ("customer", "status"))
+        for c, t, w, a in (("time", "Placed", 92, "w"), ("ref", "Order", 132, "w"), ("customer", "Customer", 120, "w"),
+                           ("phone", "Phone", 100, "w"), ("total", "Total", 92, "e"), ("pay", "Payment", 108, "w"),
+                           ("status", "Status", 84, "w")):
+            self.table.heading(c, text=t, anchor=a)
+            self.table.column(c, width=w, minwidth=w if c != "customer" else 90, anchor=a, stretch=c == "customer")
         self.table.grid(row=0, column=0, sticky="nsew")
         self.table.tag_configure("new", background=theme.PINK_LIGHT)
         self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_detail())
 
         side = ttk.LabelFrame(body, text="Order details", padding=10)
         side.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-        self.detail = tk.Text(side, width=34, height=14, font=("Consolas", 10), relief="flat", wrap="word",
+        self.detail = tk.Text(side, width=32, height=14, font=("Consolas", 10), relief="flat", wrap="word",
                               bg=theme.BACKDROP)
         self.detail.pack(fill="both", expand=True)
         self.detail.config(state="disabled")
@@ -1161,9 +1171,8 @@ class OrdersTab(ttk.Frame):
         for o in shown[:300]:
             c = o.get("customer", {})
             status = o.get("status", "")
-            label = {"new": "New", "collected": "Collected", "cancelled": "Cancelled"}.get(status, status)
-            if status != "new" and o.get("handled_by"):
-                label += f" by {o['handled_by']}"
+            label = {"new": "New", "collected": "Delivered" if o.get("delivery") else "Collected",
+                     "cancelled": "Cancelled"}.get(status, status)  # who handled it is in the details
             self.table.insert("", tk.END, iid=o["uid"], tags=("new",) if status == "new" else (), values=(
                 _short_time(o.get("created_at", "")), o.get("reference", ""), c.get("name", ""),
                 c.get("phone", ""), money(Decimal(o.get("total", "0"))),

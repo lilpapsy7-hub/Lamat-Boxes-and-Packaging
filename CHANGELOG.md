@@ -1,5 +1,10 @@
 # Changes
 
+## 0.0.9
+- **Tidy tables.** Every table heading now lines up with its column (names on the left, money on the right),
+  and the Website orders columns all fit, with the newest order at the top. Status shows New, Collected,
+  Delivered or Cancelled; who handled it is in the order details.
+
 ## 0.0.8
 - **New order popup.** When a website order arrives, a Lamat Luxe card pops up in the bottom-right corner,
   above other programs, with the customer, items, total, pickup or delivery (with the address) and whether it's
