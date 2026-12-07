@@ -259,3 +259,29 @@ select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; p
 .tk-help .row { display: flex; gap: 8px; }
 .tk-help .btn { margin: 0; flex: 1; font-size: 15px; padding: 12px; text-decoration: none; text-align: center; border-radius: 10px; }
 .tk-help .btn.wa { background: #1F8A4C; }
+
+/* ---------- about the CEO and social links ---------- */
+.about { background: var(--blush, #FBE4DC); padding: 44px 0; margin-top: 30px; }
+.about-inner { display: grid; gap: 26px; justify-items: center; text-align: center; }
+.ceo { display: grid; gap: 18px; justify-items: center; max-width: 640px; }
+.ceo-photo { width: 168px; height: 168px; border-radius: 50%; object-fit: cover; border: 5px solid #fff; box-shadow: 0 10px 30px rgba(74, 10, 110, .18); }
+.ceo .eyebrow { display: block; font: 600 12px var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--pink); margin-bottom: 4px; }
+.ceo h2 { margin: 0; font-size: 30px; color: var(--navy); }
+.ceo-title { color: var(--muted); font-weight: 600; margin-top: 2px; }
+.ceo-line { margin: 14px auto 0; font: 500 20px/1.45 var(--display); color: var(--navy); max-width: 30ch; }
+.follow { display: grid; gap: 10px; justify-items: center; }
+.follow > span { font: 600 13px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.socials { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.soc { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--navy); color: #fff; transition: transform .15s; }
+.soc:hover { transform: translateY(-2px); }
+.soc svg { width: 22px; height: 22px; fill: currentColor; }
+.soc-whatsapp { background: #25D366; } .soc-tiktok { background: #111; } .soc-instagram { background: #D62976; }
+.soc-facebook { background: #1877F2; } .soc-snapchat { background: #FFFC00; color: #111; } .soc-x { background: #111; }
+.foot .socials { justify-content: flex-start; }
+.foot .soc { width: 38px; height: 38px; }
+.foot .soc svg { width: 18px; height: 18px; }
+@media (min-width: 760px) {
+  .ceo { grid-template-columns: auto 1fr; text-align: left; gap: 34px; align-items: center; justify-items: start; }
+  .ceo-line { margin-left: 0; }
+  .ceo-photo { width: 200px; height: 200px; }
+}

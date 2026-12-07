@@ -677,6 +677,8 @@ function renderToday() {
       <button class="btn ghost wide" id="momoset">${momoSetting().number ? "Change MoMo number" : "Set up MoMo payments"}</button></div>
     <div class="panel"><h3>Message after an order</h3><div class="muted" style="margin-bottom:10px">${esc(contactSummary())}</div>
       <button class="btn ghost wide" id="contactset">Edit the message and contact details</button></div>
+    <div class="panel"><h3>About the CEO and social media</h3><div class="muted" style="margin-bottom:10px">${esc(aboutSummary())}</div>
+      <button class="btn ghost wide" id="aboutset">Edit About the CEO and social links</button></div>
     <div class="panel"><h3>WhatsApp order alerts</h3><div id="walist" class="muted">Loading…</div>
       <button class="btn ghost wide" id="waadd">Add a staff member</button></div>
     <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
@@ -686,7 +688,7 @@ function renderToday() {
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
   if (owner) {
-    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos(); waPanel();
+    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos(); waPanel(); document.getElementById("aboutset").onclick = aboutSheet;
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
   }
   document.querySelector(".cartbar")?.remove();
@@ -818,6 +820,70 @@ function contactSheet() {
     for (const n of [v.phone, v.whatsapp]) if (n && n.replace(/\D/g, "").length < 9) return (bg.querySelector("#cerr").textContent = `"${n}" looks too short for a phone number.`);
     const rec = { kind: "setting", uid: "contact", updated_at: nowUtc(), device: S.device, data: { value: v } };
     S.records["setting:contact"] = rec;
+    S.outbox.push(rec);
+    save();
+    bg.remove();
+    renderMain(); backgroundSync();
+    toast("Saved. The website shows it within a minute.");
+  };
+}
+
+/* ------------------------------------------------------------ about the CEO and social links (owner only) */
+// Stored as the "about" setting: {ceo_name, ceo_title, ceo_line, photo_url, photo_path,
+// social: {whatsapp, tiktok, instagram, facebook, snapchat, x}}. The website shows it above the footer.
+const SOCIALS = [["whatsapp", "WhatsApp number", "024 123 4567"], ["tiktok", "TikTok", "@lamatboxes"], ["instagram", "Instagram", "@lamatboxes"],
+  ["facebook", "Facebook page", "lamatboxes or a full link"], ["snapchat", "Snapchat", "@lamatboxes"], ["x", "X (Twitter)", "@lamatboxes"]];
+function aboutSetting() {
+  const v = setting("about", null);
+  return v && typeof v === "object" ? { social: {}, ...v } : { ceo_name: "", ceo_title: "", ceo_line: "", photo_url: "", photo_path: "", social: {} };
+}
+function aboutSummary() {
+  const a = aboutSetting(), n = SOCIALS.filter(([k]) => (a.social || {})[k]).length;
+  return a.ceo_name || n ? `${a.ceo_name || "No CEO details yet"}${a.photo_url ? " · photo added" : ""} · ${n} social link${n === 1 ? "" : "s"}`
+    : "Not set up yet. Add the CEO's photo, name and a short line, and your social media pages.";
+}
+function aboutSheet() {
+  const a = aboutSetting(), soc = a.social || {};
+  const wa = soc.whatsapp || contactSetting().whatsapp || "";
+  const bg = sheet(`<h2>About the CEO</h2>
+    ${a.photo_url ? `<img class="ceoprev" src="${esc(a.photo_url)}" alt="">` : ""}
+    <label>${a.photo_url ? "Change photo" : "Photo"} (JPG or PNG)</label><input id="aphoto" type="file" accept="image/jpeg,image/png,image/webp">
+    <label>Full name</label><input id="aname" maxlength="80" value="${esc(a.ceo_name)}" placeholder="e.g. Ama Mensah">
+    <label>Title</label><input id="atitle" maxlength="60" value="${esc(a.ceo_title || "Founder & CEO")}">
+    <label>A catchy line about her</label><textarea id="aline" rows="3" maxlength="200" placeholder="e.g. Every box we make carries a little care for your business.">${esc(a.ceo_line)}</textarea>
+    <h3 style="margin:18px 0 4px">Social media</h3><p class="muted" style="margin:0 0 6px">Type the handle (like @lamatboxes) or paste the page link. Leave empty to hide an icon.</p>
+    ${SOCIALS.map(([k, t, ph]) => `<label>${t}</label><input id="s-${k}" ${k === "whatsapp" ? 'type="tel" inputmode="tel"' : 'autocapitalize="off"'} value="${esc(k === "whatsapp" ? wa : soc[k] || "")}" placeholder="${esc(ph)}">`).join("")}
+    <p class="error" id="aerr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
+  const $b = q => bg.querySelector(q);
+  $b("#cancel").onclick = () => bg.remove();
+  $b("#ok").onclick = async () => {
+    const err = t => ($b("#aerr").textContent = t);
+    const social = {};
+    for (const [k] of SOCIALS) {
+      const v = $b("#s-" + k).value.trim().slice(0, 200);
+      if (v && /^http/i.test(v) && !/^https:\/\/\S+$/i.test(v)) return err("Links must start with https://");
+      if (k === "whatsapp" && v && !/^https/i.test(v) && v.replace(/\D/g, "").length < 9) return err("The WhatsApp number looks too short.");
+      social[k] = v;
+    }
+    const value = { ...a, ceo_name: $b("#aname").value.trim(), ceo_title: $b("#atitle").value.trim(), ceo_line: $b("#aline").value.trim(), social };
+    const f = $b("#aphoto").files[0];
+    if (f) {
+      if (f.size > 10 * 1024 * 1024) return err("That photo is over 10 MB. Please choose a smaller one.");
+      const btn = $b("#ok"); btn.disabled = true; btn.textContent = "Uploading…";
+      try {
+        const sg = await media("sign", { type: f.type });
+        let put;
+        try { put = await fetch(sg.upload_url, { method: "PUT", headers: { "Content-Type": f.type, apikey: ONLINE_KEY }, body: f }); }
+        catch (e) { throw new Error("The upload stopped. Check your internet and try again."); }
+        if (!put.ok) throw new Error(`The upload failed (${put.status}). Try a smaller photo.`);
+        const old = a.photo_path;
+        value.photo_url = sg.public_url; value.photo_path = sg.path;
+        if (old) media("delete", { path: old }).catch(() => {});
+      } catch (e) { btn.disabled = false; btn.textContent = "Save"; return err(e.message); }
+    }
+    const rec = { kind: "setting", uid: "about", updated_at: nowUtc(), device: S.device, data: { value } };
+    S.records["setting:about"] = rec;
     S.outbox.push(rec);
     save();
     bg.remove();

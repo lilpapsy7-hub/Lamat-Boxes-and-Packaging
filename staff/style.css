@@ -297,3 +297,4 @@ nav.tabs button.on { border-bottom-color: #F6A814; }
 .waitem .werr { color: #B0044C; }
 .waitem .btn { padding: 6px 10px; margin: 0; }
 .wasteps { padding-left: 20px; margin: 4px 0 10px; line-height: 1.5; }
+.ceoprev { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; display: block; margin: 0 auto 6px; }
