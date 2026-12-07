@@ -260,28 +260,41 @@ select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; p
 .tk-help .btn { margin: 0; flex: 1; font-size: 15px; padding: 12px; text-decoration: none; text-align: center; border-radius: 10px; }
 .tk-help .btn.wa { background: #1F8A4C; }
 
-/* ---------- about the CEO and social links ---------- */
-.about { background: var(--blush, #FBE4DC); padding: 44px 0; margin-top: 30px; }
-.about-inner { display: grid; gap: 26px; justify-items: center; text-align: center; }
-.ceo { display: grid; gap: 18px; justify-items: center; max-width: 640px; }
-.ceo-photo { width: 168px; height: 168px; border-radius: 50%; object-fit: cover; object-position: center 25%; border: 5px solid #fff; box-shadow: 0 10px 30px rgba(74, 10, 110, .18); }
-.ceo .eyebrow { display: block; font: 600 12px var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--pink); margin-bottom: 4px; }
-.ceo h2 { margin: 0; font-size: 30px; color: var(--navy); }
-.ceo-title { color: var(--muted); font-weight: 600; margin-top: 2px; }
-.ceo-line { margin: 14px auto 0; font: 500 20px/1.45 var(--display); color: var(--navy); max-width: 30ch; }
-.follow { display: grid; gap: 10px; justify-items: center; }
-.follow > span { font: 600 13px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+/* ---------- about the CEO and social links (type: Libre Bodoni via Adobe Fonts) ---------- */
+.about { background: linear-gradient(180deg, #FFF8F4 0%, #FBEDE6 100%); padding: 72px 0 64px; margin-top: 40px; border-top: 1px solid rgba(74, 10, 110, .08); }
+.about-inner { display: grid; gap: 40px; justify-items: center; }
+.ceo { display: grid; gap: 32px; justify-items: center; text-align: center; max-width: 980px; width: 100%; }
+.ceo-frame { position: relative; width: 240px; }
+.ceo-frame::before { content: ""; position: absolute; inset: 18px -18px -18px 18px; border-radius: 140px 140px 16px 16px; background: var(--pink); opacity: .14; }
+.ceo-photo, .ceo-mono { position: relative; display: block; width: 240px; height: 300px; border-radius: 140px 140px 16px 16px; object-fit: cover; object-position: center 22%;
+  box-shadow: 0 24px 50px -18px rgba(74, 10, 110, .35); background: #EFE3EA; }
+.ceo-mono { display: grid; place-items: center; font: 400 84px "libre-bodoni", Georgia, serif; color: var(--navy); }
+.ceo-text { max-width: 560px; }
+.ceo .eyebrow { display: inline-flex; align-items: center; gap: 10px; font: 600 12px var(--display); letter-spacing: .22em; text-transform: uppercase; color: var(--pink); }
+.ceo .eyebrow::before { content: ""; width: 28px; height: 1.5px; background: currentColor; }
+.ceo h2 { margin: 12px 0 0; font: 400 44px/1.08 "libre-bodoni", Georgia, "Times New Roman", serif; letter-spacing: -.01em; color: var(--navy); }
+.ceo-title { margin-top: 10px; font: 600 13px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.ceo-line { position: relative; margin: 28px 0 0; padding-top: 40px; font: italic 400 25px/1.45 "libre-bodoni", Georgia, serif; color: #3B0A57; }
+.ceo-line::before { content: "\201C"; position: absolute; top: 0; left: 50%; transform: translateX(-50%); font: 400 64px/.8 "libre-bodoni", Georgia, serif; color: var(--pink); }
+.follow { display: grid; gap: 14px; justify-items: center; }
+.follow > span { font: 600 12px var(--display); letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
 .socials { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
-.soc { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--navy); color: #fff; transition: transform .15s; }
-.soc:hover { transform: translateY(-2px); }
-.soc svg { width: 22px; height: 22px; fill: currentColor; }
-.soc-whatsapp { background: #25D366; } .soc-tiktok { background: #111; } .soc-instagram { background: #D62976; }
-.soc-facebook { background: #1877F2; } .soc-snapchat { background: #FFFC00; color: #111; } .soc-x { background: #111; }
+.soc { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: var(--navy);
+  border: 1px solid rgba(74, 10, 110, .14); box-shadow: 0 4px 14px -6px rgba(74, 10, 110, .25); transition: transform .15s, background .15s, color .15s; }
+.soc:hover, .soc:focus-visible { transform: translateY(-2px); color: #fff; }
+.soc svg { width: 20px; height: 20px; fill: currentColor; }
+.soc-whatsapp:hover { background: #25D366; border-color: #25D366; } .soc-tiktok:hover { background: #111; border-color: #111; }
+.soc-instagram:hover { background: #D62976; border-color: #D62976; } .soc-facebook:hover { background: #1877F2; border-color: #1877F2; }
+.soc-snapchat:hover { background: #FFFC00; border-color: #FFFC00; color: #111; } .soc-x:hover { background: #111; border-color: #111; }
 .foot .socials { justify-content: flex-start; }
-.foot .soc { width: 38px; height: 38px; }
-.foot .soc svg { width: 18px; height: 18px; }
-@media (min-width: 760px) {
-  .ceo { grid-template-columns: auto 1fr; text-align: left; gap: 34px; align-items: center; justify-items: start; }
-  .ceo-line { margin-left: 0; }
-  .ceo-photo { width: 200px; height: 200px; }
+.foot .soc { width: 38px; height: 38px; background: rgba(255, 255, 255, .08); color: #fff; border-color: rgba(255, 255, 255, .18); box-shadow: none; }
+.foot .soc svg { width: 17px; height: 17px; }
+@media (min-width: 820px) {
+  .ceo { grid-template-columns: 300px 1fr; gap: 72px; text-align: left; justify-items: start; align-items: center; }
+  .ceo-frame, .ceo-photo, .ceo-mono { width: 280px; }
+  .ceo-photo, .ceo-mono { height: 350px; }
+  .ceo h2 { font-size: 56px; }
+  .ceo-line { font-size: 28px; }
+  .ceo-line::before { left: 0; transform: none; }
+  .about-inner { justify-items: center; }
 }

@@ -221,11 +221,12 @@ function renderAbout() {
   if (!a.ceo_name && !a.ceo_line && !social) { el.hidden = true; return; }
   el.hidden = false;
   const photo = typeof a.photo_url === "string" && (a.photo_url.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) || /^\/img\/[\w-]+\.(jpg|png|webp)$/.test(a.photo_url)) ? a.photo_url : "";
+  const initials = String(a.ceo_name || "").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
   el.innerHTML = `<div class="wrap about-inner">
-    ${a.ceo_name || a.ceo_line ? `<div class="ceo">${photo ? `<img class="ceo-photo" src="${esc(photo)}" alt="${esc(a.ceo_name)}" loading="lazy">` : ""}
-      <div class="ceo-text"><span class="eyebrow">Meet our CEO</span>${a.ceo_name ? `<h2>${esc(a.ceo_name)}</h2>` : ""}${a.ceo_title ? `<div class="ceo-title">${esc(a.ceo_title)}</div>` : ""}
-      ${a.ceo_line ? `<p class="ceo-line">“${esc(a.ceo_line)}”</p>` : ""}</div></div>` : ""}
-    ${social ? `<div class="follow"><span>Follow us</span><div class="socials">${social}</div></div>` : ""}</div>`;
+    ${a.ceo_name || a.ceo_line ? `<div class="ceo"><div class="ceo-frame">${photo ? `<img class="ceo-photo" src="${esc(photo)}" alt="${esc(a.ceo_name)}, ${esc(a.ceo_title || "CEO")}" loading="lazy">` : `<div class="ceo-mono" aria-hidden="true">${esc(initials)}</div>`}</div>
+      <div class="ceo-text"><span class="eyebrow">Meet our founder</span>${a.ceo_name ? `<h2>${esc(a.ceo_name)}</h2>` : ""}${a.ceo_title ? `<div class="ceo-title">${esc(a.ceo_title)}, ${esc(catalog.shop_name || "")}</div>` : ""}
+      ${a.ceo_line ? `<p class="ceo-line">${esc(a.ceo_line)}</p>` : ""}</div></div>` : ""}
+    ${social ? `<div class="follow"><span>Follow ${esc(catalog.shop_name || "us")}</span><div class="socials">${social}</div></div>` : ""}</div>`;
 }
 function renderPromos() {
   const list = (catalog.promos || []).map(p => ({ p, media: promoMedia(p) })).filter(x => x.media);
