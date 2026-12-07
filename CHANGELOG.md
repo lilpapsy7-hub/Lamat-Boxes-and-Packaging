@@ -1,5 +1,11 @@
 # Changes
 
+## 0.2.3
+- **New order details card** in Website orders: the order number and time on a purple band, then the customer
+  and phone, pickup or delivery with the address, whether it's paid, the items and the total.
+- **Mac dark mode:** text boxes no longer turn white text on a white background (order details, receipts).
+- The Website orders columns share out the space evenly on big screens.
+
 ## 0.2.2
 - **Mac: joining the shop and syncing now work.** The Mac app couldn't check the online shop's security
   certificate, so every connection failed and it wrongly said "No internet connection". It now uses its own

@@ -535,6 +535,59 @@ def align_headings(widget):
         align_headings(child)
 
 
+def _chip(parent, text, bg, fg):
+    tk.Label(parent, text=text, bg=bg, fg=fg, font=(theme.FONT, 9, "bold"), padx=8, pady=2).pack(side="left", padx=(0, 6))
+
+
+def order_card(parent, order: dict, wrap: int, max_items: int = 0) -> tk.Frame:
+    """A website order as a Lamat card: customer, pickup or delivery, payment, items and total.
+    Every colour is set by hand, so a Mac in dark mode can't turn the text white on white."""
+    c, dl = order.get("customer", {}), order.get("delivery") or None
+    body = tk.Frame(parent, bg=WHITE, padx=16, pady=12)
+    tk.Label(body, text=c.get("name", "A customer"), bg=WHITE, fg=theme.INK, font=(theme.HEAD, 14, "bold"),
+             wraplength=wrap, justify="left").pack(anchor="w")
+    if c.get("phone"):
+        tk.Label(body, text=c["phone"], bg=WHITE, fg=MUTED, font=(theme.FONT, 10)).pack(anchor="w")
+    chips = tk.Frame(body, bg=WHITE)
+    chips.pack(anchor="w", pady=(8, 6))
+    if dl:
+        _chip(chips, "Delivery" + (f" · {dl['area']}" if dl.get("area") else ""), theme.PINK_LIGHT, PINK_DARK)
+    else:
+        _chip(chips, "Pickup at the shop", theme.BLUE_LIGHT, theme.HEADER)
+    if order.get("paid"):
+        _chip(chips, f"Paid online · {order.get('payment') or ''}".rstrip(" ·"), "#E3F4E8", "#1E7A3C")
+    else:
+        _chip(chips, "Pay on delivery" if dl else "Pay at the shop", "#FFF1D6", "#8A5A00")
+    if dl and dl.get("address"):
+        tk.Label(body, text=dl["address"], bg=WHITE, fg=theme.INK, font=(theme.FONT, 10), wraplength=wrap,
+                 justify="left").pack(anchor="w", pady=(0, 4))
+    if dl and dl.get("mode") == "rider":
+        tk.Label(body, text="Delivery fee not included: agree it by phone, then click + Delivery on Sell.",
+                 bg=WHITE, fg=MUTED, font=(theme.FONT, 9), wraplength=wrap, justify="left").pack(anchor="w", pady=(0, 4))
+    items = order.get("items", [])
+    shown = items[:max_items] if max_items else items
+    box = tk.Frame(body, bg=theme.BACKDROP, padx=10, pady=8)
+    box.pack(fill="x", pady=(4, 0))
+    box.columnconfigure(0, weight=1)
+    for r, i in enumerate(shown):
+        tk.Label(box, text=f"{i.get('quantity', 1)} × {i.get('name', '')}", bg=theme.BACKDROP, fg=theme.INK,
+                 font=(theme.FONT, 10), wraplength=wrap - 110, justify="left").grid(row=r, column=0, sticky="w", pady=1)
+        tk.Label(box, text=money(Decimal(str(i.get("line_total", "0")))), bg=theme.BACKDROP, fg=theme.INK,
+                 font=(theme.FONT, 10)).grid(row=r, column=1, sticky="ne", padx=(8, 0), pady=1)
+    if len(items) > len(shown):
+        tk.Label(box, text=f"and {len(items) - len(shown)} more…", bg=theme.BACKDROP, fg=MUTED,
+                 font=(theme.FONT, 9)).grid(row=len(shown), column=0, sticky="w")
+    tot = tk.Frame(body, bg=WHITE)
+    tot.pack(fill="x", pady=(8, 0))
+    tk.Label(tot, text="Total", bg=WHITE, fg=PINK_DARK, font=(theme.HEAD, 13, "bold")).pack(side="left")
+    tk.Label(tot, text=money(Decimal(str(order.get("total", "0")))), bg=WHITE, fg=PINK_DARK,
+             font=(theme.HEAD, 15, "bold")).pack(side="right")
+    if c.get("note"):
+        tk.Label(body, text=f"“{c['note']}”", bg=WHITE, fg=MUTED, font=(theme.FONT, 9, "italic"),
+                 wraplength=wrap, justify="left").pack(anchor="w", pady=(6, 0))
+    return body
+
+
 # ---------------------------------------------------------------- new order popup
 class OrderPopup(tk.Toplevel):
     """A Lamat Luxe card in the corner of the screen when a website order arrives. It stays on top
@@ -580,46 +633,7 @@ class OrderPopup(tk.Toplevel):
         tk.Label(words, text=f"{order.get('reference', '')} · {_short_time(order.get('created_at', ''))}",
                  bg=theme.HEADER, fg=theme.HEADER_TEXT, font=(theme.FONT, 9)).pack(anchor="w")
 
-        body = tk.Frame(self, bg=WHITE, padx=16, pady=12)
-        body.pack(fill="both")
-        tk.Label(body, text=c.get("name", "A customer"), bg=WHITE, fg=theme.INK, font=(theme.HEAD, 14, "bold")).pack(anchor="w")
-        if c.get("phone"):
-            tk.Label(body, text=c["phone"], bg=WHITE, fg=MUTED, font=(theme.FONT, 10)).pack(anchor="w")
-
-        chips = tk.Frame(body, bg=WHITE)
-        chips.pack(anchor="w", pady=(8, 6))
-        if dl:
-            self._chip(chips, "Delivery" + (f" · {dl['area']}" if dl.get("area") else ""), theme.PINK_LIGHT, PINK_DARK)
-        else:
-            self._chip(chips, "Pickup at the shop", theme.BLUE_LIGHT, theme.HEADER)
-        if order.get("paid"):
-            self._chip(chips, f"Paid online · {order.get('payment', '')}".rstrip(" ·"), "#E3F4E8", "#1E7A3C")
-        else:
-            self._chip(chips, "Pay on delivery" if dl else "Pay at the shop", "#FFF1D6", "#8A5A00")
-        if dl and dl.get("address"):
-            tk.Label(body, text=dl["address"], bg=WHITE, fg=theme.INK, font=(theme.FONT, 10), wraplength=self.WIDTH - 40,
-                     justify="left").pack(anchor="w", pady=(0, 6))
-
-        items = order.get("items", [])
-        box = tk.Frame(body, bg=theme.BACKDROP, padx=10, pady=8)
-        box.pack(fill="x")
-        for i in items[:5]:
-            row = tk.Frame(box, bg=theme.BACKDROP)
-            row.pack(fill="x")
-            tk.Label(row, text=f"{i.get('quantity', 1)} × {i.get('name', '')}", bg=theme.BACKDROP, fg=theme.INK,
-                     font=(theme.FONT, 10)).pack(side="left")
-            tk.Label(row, text=money(Decimal(str(i.get("line_total", "0")))), bg=theme.BACKDROP, fg=theme.INK,
-                     font=(theme.FONT, 10)).pack(side="right")
-        if len(items) > 5:
-            tk.Label(box, text=f"and {len(items) - 5} more…", bg=theme.BACKDROP, fg=MUTED, font=(theme.FONT, 9)).pack(anchor="w")
-        tot = tk.Frame(body, bg=WHITE)
-        tot.pack(fill="x", pady=(8, 0))
-        tk.Label(tot, text="Total", bg=WHITE, fg=PINK_DARK, font=(theme.HEAD, 13, "bold")).pack(side="left")
-        tk.Label(tot, text=money(Decimal(str(order.get("total", "0")))), bg=WHITE, fg=PINK_DARK,
-                 font=(theme.HEAD, 15, "bold")).pack(side="right")
-        if c.get("note"):
-            tk.Label(body, text=f"“{c['note']}”", bg=WHITE, fg=MUTED, font=(theme.FONT, 9, "italic"),
-                     wraplength=self.WIDTH - 40, justify="left").pack(anchor="w", pady=(6, 0))
+        order_card(self, order, self.WIDTH - 40, max_items=5).pack(fill="both")
 
         btns = tk.Frame(self, bg=WHITE, padx=16, pady=12)
         btns.pack(fill="x")
@@ -637,10 +651,6 @@ class OrderPopup(tk.Toplevel):
         self.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
         self.lift()
         self.after(50, self.alert)
-
-    @staticmethod
-    def _chip(parent, text, bg, fg):
-        tk.Label(parent, text=text, bg=bg, fg=fg, font=(theme.FONT, 9, "bold"), padx=8, pady=2).pack(side="left", padx=(0, 6))
 
     def alert(self):
         """Sound and taskbar flash on Windows; a plain bell elsewhere."""
@@ -1162,7 +1172,7 @@ class ReceiptDialog(tk.Toplevel):
                       f"{'Change':<18}{money(Decimal(sale['change_given'])):>20}"]
         if sale["reference"]:
             lines.append(f"Reference: {sale['reference']}")
-        text = tk.Text(self, width=40, height=min(28, len(lines) + 1), font=("Consolas", 11))
+        text = tk.Text(self, width=40, height=min(28, len(lines) + 1), font=(theme.MONO, 11))
         text.insert("1.0", "\n".join(lines))
         text.config(state="disabled")
         text.pack(padx=12, pady=12)
@@ -1206,23 +1216,22 @@ class OrdersTab(ttk.Frame):
         body.rowconfigure(0, weight=1)
         self.table = ttk.Treeview(body, columns=("time", "ref", "customer", "phone", "total", "pay", "status"),
                                   show="headings")
-        for c, t, w, a in (("time", "Placed", 92, "w"), ("ref", "Order", 132, "w"), ("customer", "Customer", 120, "w"),
-                           ("phone", "Phone", 100, "w"), ("total", "Total", 92, "e"), ("pay", "Payment", 108, "w"),
-                           ("status", "Status", 84, "w")):
+        for c, t, w, a in (("time", "Placed", 94, "w"), ("ref", "Order", 128, "w"), ("customer", "Customer", 90, "w"),
+                           ("phone", "Phone", 102, "w"), ("total", "Total", 90, "e"), ("pay", "Payment", 106, "w"),
+                           ("status", "Status", 66, "w")):
             self.table.heading(c, text=t, anchor=a)
-            self.table.column(c, width=w, minwidth=w if c != "customer" else 90, anchor=a, stretch=c == "customer")
+            self.table.column(c, width=w, minwidth=w if c != "customer" else 90, anchor=a, stretch=True)
         self.table.grid(row=0, column=0, sticky="nsew")
         self.table.tag_configure("new", background=theme.PINK_LIGHT)
         self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_detail())
 
         side = ttk.LabelFrame(body, text="Order details", padding=10)
         side.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-        self.detail = tk.Text(side, width=32, height=14, font=("Consolas", 10), relief="flat", wrap="word",
-                              bg=theme.BACKDROP)
-        self.detail.pack(fill="both", expand=True)
-        self.detail.config(state="disabled")
+        self.DETAIL_W = 280
         self.btns = ttk.Frame(side)
-        self.btns.pack(fill="x", pady=(8, 0))
+        self.btns.pack(side="bottom", fill="x", pady=(8, 0))
+        self.detail = tk.Frame(side, bg=WHITE, width=self.DETAIL_W)
+        self.detail.pack(fill="both", expand=True)
         self.refresh()
 
     def refresh(self):
@@ -1253,38 +1262,26 @@ class OrdersTab(ttk.Frame):
         for b in self.btns.winfo_children():
             b.destroy()
         sel = self.table.selection()
-        self.detail.config(state="normal")
-        self.detail.delete("1.0", tk.END)
+        for w in self.detail.winfo_children():
+            w.destroy()
         if not sel:
-            self.detail.insert("1.0", "Click an order to see what the customer wants.")
-            self.detail.config(state="disabled")
+            tk.Label(self.detail, text="Click an order to see what the customer wants.", bg=WHITE, fg=MUTED,
+                     font=(theme.FONT, 10), wraplength=self.DETAIL_W - 20, justify="left").pack(anchor="w", padx=16, pady=16)
             return
         o = self.app.db.get_web_order(sel[0])
-        c = o.get("customer", {})
-        lines = [f"Order {o.get('reference', '')}", str(o.get("created_at", "")).replace("T", " "), "",
-                 f"Customer: {c.get('name', '')}", f"Phone:    {c.get('phone', '')}"]
-        if c.get("note"):
-            lines.append(f"Note:     {c['note']}")
         dl = o.get("delivery")
-        if dl:
-            lines += ["", "DELIVERY" + (f" to {dl['area']}" if dl.get("area") else ""), dl.get("address", "")]
-            if dl.get("mode") == "rider":
-                lines.append("Fee not included: agree it by phone, then click + Delivery on Sell.")
-        else:
-            lines += ["", "Pickup at the shop"]
-        lines.append("")
-        for i in o.get("items", []):
-            left, right = f"{i['quantity']} x {i['name']}", money(Decimal(i["line_total"]))
-            lines.append(f"{left:<{max(len(left) + 1, 32 - len(right))}}{right}")
-        tot = money(Decimal(o.get("total", "0")))
-        lines += ["", f"{'TOTAL':<{32 - len(tot)}}{tot}",
-                  f"Paid online by {o.get('payment', '')}" if o.get("paid") else
-                  ("Not paid yet: customer pays on delivery" if dl else "Not paid yet: customer pays at the shop")]
+        head = tk.Frame(self.detail, bg=theme.HEADER, padx=16, pady=10)
+        head.pack(fill="x")
+        tk.Label(head, text=f"Order {o.get('reference', '')}", bg=theme.HEADER, fg=WHITE,
+                 font=(theme.HEAD, 12, "bold")).pack(anchor="w")
+        tk.Label(head, text=f"Placed {_short_time(o.get('created_at', ''))}", bg=theme.HEADER, fg=theme.HEADER_TEXT,
+                 font=(theme.FONT, 9)).pack(anchor="w")
+        order_card(self.detail, o, self.DETAIL_W - 40).pack(fill="x")
         if o.get("status") != "new":
-            lines += ["", f"{o.get('status', '').capitalize()} by {o.get('handled_by', '')} "
-                          f"at {str(o.get('handled_at', '')).replace('T', ' ')[:16]}"]
-        self.detail.insert("1.0", "\n".join(lines))
-        self.detail.config(state="disabled")
+            done = {"collected": "Delivered" if dl else "Collected", "cancelled": "Cancelled"}.get(o.get("status"), "")
+            tk.Label(self.detail, text=f"{done} by {o.get('handled_by', '')} · "
+                                       f"{str(o.get('handled_at', '')).replace('T', ' ')[:16]}",
+                     bg=WHITE, fg=MUTED, font=(theme.FONT, 9)).pack(anchor="w", padx=16)
         if o.get("status") != "new":
             return
         if o.get("paid"):
@@ -1358,7 +1355,7 @@ class MySalesTab(ttk.Frame):
         boxes.columnconfigure(1, weight=2)
         pay = ttk.LabelFrame(boxes, text="By payment method", padding=8)
         pay.grid(row=0, column=0, sticky="nsew", padx=(0, 3))
-        self.split = ttk.Label(pay, justify="left", font=("Consolas", 11))
+        self.split = ttk.Label(pay, justify="left", font=(theme.MONO, 11))
         self.split.pack(anchor="w")
         bestf = ttk.LabelFrame(boxes, text="What I sold most", padding=8)
         bestf.grid(row=0, column=1, sticky="nsew", padx=(3, 0))
@@ -1678,7 +1675,7 @@ class ReportsTab(ttk.Frame):
         return f
 
     def _box(self, parent, title, col):
-        lbl = ttk.Label(self._frame(parent, title, col), justify="left", font=("Consolas", 11))
+        lbl = ttk.Label(self._frame(parent, title, col), justify="left", font=(theme.MONO, 11))
         lbl.pack(anchor="w")
         return lbl
 

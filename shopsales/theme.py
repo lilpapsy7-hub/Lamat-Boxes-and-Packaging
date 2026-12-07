@@ -31,6 +31,7 @@ HEADER_TEXT = "#EBD8F2"
 BAG_COLOURS = ("#EBDDF4", "#F9D9E5", "#F3E8F8", "#FBE3DA")
 EDGE_COLOURS = ("#CFB2E0", "#EDAFC6")
 
+MONO = "Menlo" if sys.platform == "darwin" else "Consolas"  # receipts and daily close
 FONT = "Figtree"        # body text
 HEAD = "Outfit"         # headings, buttons, totals
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -81,6 +82,18 @@ def apply_style(root: tk.Tk):
     style = ttk.Style(root)
     style.theme_use("clam")  # the only built-in theme that takes custom colours on Windows
     root.configure(bg=BACKDROP)
+    # Plain Tk boxes (text areas, lists) follow the Mac's dark mode unless told otherwise,
+    # which gave white text on a white box. Give them the Lamat colours everywhere.
+    for cls in ("Text", "Listbox", "Entry", "Label", "Frame", "Canvas"):
+        root.option_add(f"*{cls}.background", WHITE)
+    for cls in ("Text", "Listbox", "Entry", "Label"):
+        root.option_add(f"*{cls}.foreground", INK)
+    root.option_add("*Text.insertBackground", INK)
+    root.option_add("*Entry.insertBackground", INK)
+    root.option_add("*Text.selectBackground", PINK_LIGHT)
+    root.option_add("*Text.selectForeground", INK)
+    root.option_add("*Listbox.selectBackground", PINK)
+    root.option_add("*Listbox.selectForeground", WHITE)
     root.option_add("*TCombobox*Listbox.background", WHITE)
     root.option_add("*TCombobox*Listbox.selectBackground", PINK)
     style.configure(".", background=WHITE, foreground=INK, font=(FONT, 10), bordercolor=LINE,
