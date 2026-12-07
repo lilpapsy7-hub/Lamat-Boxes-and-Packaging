@@ -342,7 +342,8 @@ function renderCheckout() {
       <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
       <label for="em">Email <small>${PAY_ONLINE_NOW() ? "(for your receipt)" : "(optional)"}</small></label><input id="em" type="email" autocomplete="email" value="${esc(d.email)}">
       ${delivering() ? `${dset().mode === "areas" ? `<label for="ar">Delivery area</label><select id="ar" class="area"><option value="">Choose your area</option>${(dset().areas || []).map(a => `<option value="${esc(a.name)}" ${a.name === deliveryArea ? "selected" : ""}>${esc(a.name)} · ${money(toCents(a.fee))}</option>`).join("")}</select>` : ""}
-      <label for="ad">Delivery address</label><textarea id="ad" maxlength="300" placeholder="House number, street, and a landmark">${esc(d.address)}</textarea>` : ""}
+      <label for="ad">Delivery address</label><textarea id="ad" maxlength="220" placeholder="Start typing your area or street">${esc(d.address)}</textarea>
+      <label for="lm">Nearest landmark</label><input id="lm" maxlength="80" placeholder="e.g. Opposite the Shell filling station" value="${esc(d.landmark)}">` : ""}
       <label for="nt">Note for the shop <small>(optional)</small></label><textarea id="nt" maxlength="300" placeholder="${delivering() ? "e.g. Call when you're outside" : "e.g. I'll pick up after 5pm"}"></textarea>
       ${totalsHtml(true)}
       <div class="err" id="err"></div>
@@ -353,7 +354,7 @@ function renderCheckout() {
   addressAssist($("#ad"));
   const rerender = change => {
     const keep = {}, pin = $("#ad") ? { pin: $("#ad").dataset.pin, pinFor: $("#ad").dataset.pinFor } : null;
-    for (const k of ["nm", "ph", "em", "nt", "ad", "tx", "sn"]) if ($("#" + k)) keep[k] = $("#" + k).value;
+    for (const k of ["nm", "ph", "em", "nt", "ad", "lm", "tx", "sn"]) if ($("#" + k)) keep[k] = $("#" + k).value;
     change(); renderCheckout();
     for (const [k, v] of Object.entries(keep)) if ($("#" + k)) $("#" + k).value = v;
     if (pin && pin.pin && $("#ad") && $("#ad").value === pin.pinFor) { Object.assign($("#ad").dataset, pin); $("#ad").dispatchEvent(new Event("pinrefresh")); }
@@ -380,12 +381,14 @@ function renderCheckout() {
     let delivery = null;
     if (delivering()) {
       if (dset().mode === "areas" && deliveryFee() === null) return (err.textContent = "Please choose your delivery area.");
-      const address = withPin($("#ad"));
+      const landmark = $("#lm").value.trim();
+      if ($("#ad").value.trim().length >= 5 && landmark.length < 3) return (err.textContent = "Please add a landmark near you, so the rider can find you.");
+      const address = withPin($("#ad"), 300, landmark);
       if ($("#ad").value.trim().length < 5) return (err.textContent = "Please type the delivery address, with a landmark.");
       delivery = { area: dset().mode === "areas" ? deliveryArea : "", address };
     }
     const saved = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
-    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: delivery ? $("#ad").value.trim() : saved.address || "" }));
+    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: delivery ? $("#ad").value.trim() : saved.address || "", landmark: delivery ? $("#lm").value.trim() : saved.landmark || "" }));
     if (DEMO) return (err.textContent = "This is the demo shop, so no order is sent.");
     const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
     try {
@@ -529,6 +532,7 @@ function renderBooking() {
     <div class="bk-sum" id="bsum"></div>
     <div class="bk-row"><div><label for="bd">Date</label><input id="bd" type="date" min="${tomorrow}"></div><div><label for="btm">Time</label><input id="btm" type="time" step="900"></div></div>
     <label for="bl">Location</label><input id="bl" maxlength="160" placeholder="e.g. Home in East Legon, a park or a venue">
+    <label for="blm">Nearest landmark</label><input id="blm" maxlength="80" placeholder="e.g. Next to the Total filling station">
     <label for="bgs">Number of guests <small>(optional)</small></label><input id="bgs" type="number" min="1" max="999" inputmode="numeric">
     <label for="nm">Your name</label><input id="nm" autocomplete="name" value="${esc(d.name)}">
     <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
@@ -547,13 +551,14 @@ function renderBooking() {
     if (!v("bd") || v("bd") < tomorrow) return (err.textContent = "Please choose a date from tomorrow onwards.");
     if (!v("btm")) return (err.textContent = "Please choose a time.");
     if (v("bl").length < 3) return (err.textContent = "Please tell us where the setup will be.");
+    if (v("blm").length < 3) return (err.textContent = "Please add a landmark near the location.");
     if (!v("nm")) return (err.textContent = "Please type your name.");
     if (v("ph").replace(/\D/g, "").length < 9) return (err.textContent = "Please type a phone number we can reach you on.");
     if (!waNumber()) return (err.textContent = "Online booking isn't available right now. Please call the shop to book.");
     localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name: v("nm"), phone: v("ph") }));
     const day = new Date(v("bd") + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     const link = waLink([`Hello ${catalog.shop_name || ""}, I would like to book a setup.`, "",
-      `Setup: ${t.name} (${t.from ? "from " : ""}${money(toCents(t.price))})`, `Date: ${day}`, `Time: ${v("btm")}`, `Location: ${v("bl")}${pinOf($("#bl")) ? `\nMap: ${pinOf($("#bl"))}` : ""}`,
+      `Setup: ${t.name} (${t.from ? "from " : ""}${money(toCents(t.price))})`, `Date: ${day}`, `Time: ${v("btm")}`, `Location: ${v("bl")}`, `Landmark: ${v("blm")}${pinOf($("#bl")) ? `\nMap: ${pinOf($("#bl"))}` : ""}`,
       ...(v("bgs") ? [`Guests: ${v("bgs")}`] : []), ...(v("bn") ? [`Details: ${v("bn")}`] : []), "", `Name: ${v("nm")}`, `Phone: ${v("ph")}`, "",
       "Please confirm if this date is available. Thank you."].join("\n"));
     if (DEMO) return (err.textContent = "This is the demo shop, so no booking is sent.");
@@ -573,8 +578,8 @@ function renderBooking() {
 const GH_BOX = "-3.26,4.74,1.2,11.17";
 const pinOf = el => el.dataset.pin || "";
 const pinLink = (lat, lon) => `https://maps.google.com/?q=${Number(lat).toFixed(6)},${Number(lon).toFixed(6)}`;
-function withPin(el, max = 300) { // the address text plus its map pin, if any, within max characters
-  const pin = pinOf(el), text = el.value.trim();
+function withPin(el, max = 300, landmark = "") { // the address text, landmark and map pin, within max characters
+  const pin = pinOf(el), text = el.value.trim() + (landmark ? ` · Landmark: ${landmark}` : "");
   return pin ? `${text.slice(0, max - pin.length - 8)} · Map: ${pin}` : text.slice(0, max);
 }
 function placeLabel(p) {
