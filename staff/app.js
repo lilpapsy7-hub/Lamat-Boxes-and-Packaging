@@ -1,6 +1,9 @@
 /* Shop Sales phone app.
  * Shares the same online records as the Windows app: settings, staff, products and sales.
- * Works offline: sales wait in an outbox on the phone and are sent when there is internet. */
+ * Works offline: sales wait in an outbox on the phone and are sent when there is internet.
+ * Security: each phone has its own secret device key (from a one-time join code the owner makes, or swapped
+ * once for the old shared sync code). The owner's PIN is checked on the server, which gives a 12-hour owner
+ * session; without it the server only accepts new sales and website-order updates from this phone. */
 "use strict";
 
 const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co";
@@ -19,7 +22,7 @@ function load() {
     if (s && s.device) return s;
   } catch (e) { /* start fresh */ }
   const hex = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
-  return { device: hex, code: "", cursor: 0, records: {}, outbox: [], lastSync: "" };
+  return { device: hex, key: "", code: "", cursor: 0, records: {}, outbox: [], lastSync: "" };
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(S)); }
 
@@ -67,7 +70,7 @@ function mergeAll(list) {
 }
 const all = kind => Object.values(S.records).filter(r => r.kind === kind);
 const setting = (key, dflt) => (S.records["setting:" + key] || { data: { value: dflt } }).data.value;
-const staffList = () => all("staff").filter(r => r.data.active && r.data.pin_hash).sort((a, b) => a.data.name.localeCompare(b.data.name));
+const staffList = () => all("staff").filter(r => r.data.active && (r.data.pin_hash || r.data.role === "owner")).sort((a, b) => a.data.name.localeCompare(b.data.name));
 const products = () => all("product").filter(r => !r.data.hidden)
   .sort((a, b) => (a.data.category || "").localeCompare(b.data.category || "") || a.data.name.localeCompare(b.data.name));
 const sales = () => all("sale").sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
@@ -86,22 +89,65 @@ async function rpc(name, body) {
   } catch (e) { throw new Error("No internet. Sales are kept on this phone and sent later."); }
   const text = await res.text();
   if (!res.ok) {
+    let msg = "";
+    try { msg = JSON.parse(text).message || ""; } catch (e) { /* not JSON */ }
+    if (msg.includes("removed from the shop")) forgetShop(msg, true);
+    else if (msg.includes("Unknown device")) forgetShop(msg, false);
     if (text.includes("Wrong sync code")) throw new Error("Wrong sync code. Use the same code as on the shop PC.");
     if (text.includes("at least 8")) throw new Error("The sync code must be at least 8 characters.");
+    if (msg && !/[{}]|violates|syntax|function/i.test(msg)) throw new Error(msg);
     throw new Error(`Sync failed (${res.status}). Try again later.`);
   }
   return text ? JSON.parse(text) : null;
 }
+const phoneName = () => S.name || `Phone ${S.device.slice(0, 4)}`;
+const ownerToken = () => (S.session && S.session.expires_at > new Date().toISOString() ? S.session.token : null);
+// This phone was removed by the owner (or the shop doesn't know it): forget the shop. A removed phone also
+// forgets its copy of the shop's records.
+function forgetShop(msg, wipe) {
+  S.key = ""; S.code = ""; S.session = null; S.cursor = 0; S.joinError = msg;
+  if (wipe) { S.records = {}; S.outbox = []; }
+  save();
+  user = null;
+}
+// Phones from before device keys still have the shared sync code: swap it for this phone's own key, once.
+async function ensureKey() {
+  if (S.key || !S.code) return;
+  try {
+    S.key = await rpc("device_register_with_code", { p_code: S.code, p_name: phoneName(), p_kind: "phone" });
+  } catch (e) {
+    if (/switched off|Wrong sync code/.test(e.message)) { S.code = ""; S.joinError = e.message; save(); }
+    throw e;
+  }
+  S.code = ""; S.cursor = 0; save();
+}
+async function serverSignIn(staffUid, pin) {
+  let res;
+  try {
+    res = await fetch(`${ONLINE_URL}/functions/v1/shop-auth/signin`, {
+      method: "POST",
+      headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ device_key: S.key, staff_uid: staffUid, pin }),
+    });
+  } catch (e) { throw new Error("The owner's sign-in needs internet. Connect and try again."); }
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (/removed from the shop/.test(out.error || "")) forgetShop(out.error, true);
+    throw new Error(out.error || `Sign-in failed (${res.status}). Try again.`);
+  }
+  return out;
+}
 
 let syncing = null;
 function syncNow() {
-  if (!S.code) return Promise.resolve();
+  if (!S.key && !S.code) return Promise.resolve();
   if (syncing) return syncing;
   syncing = (async () => {
     try {
+      await ensureKey();
       let after = Math.max(0, S.cursor - 100), cursor = S.cursor, got = 0;
       for (;;) {
-        const rows = await rpc("pull_records", { p_code: S.code, p_after: after, p_limit: 500 }) || [];
+        const rows = await rpc("sync_pull", { p_key: S.key, p_after: after, p_limit: 500 }) || [];
         if (!rows.length) break;
         got += mergeAll(rows);
         after = Math.max(...rows.map(r => r.seq));
@@ -109,12 +155,15 @@ function syncNow() {
         if (rows.length < 500) break;
       }
       S.cursor = cursor;
-      const sending = S.outbox.slice();
+      const sending = S.outbox.slice(), held = new Set();
+      const keyOf = r => r.kind + ":" + r.uid + ":" + r.updated_at;
       for (let i = 0; i < sending.length; i += 200) {
-        await rpc("push_records", { p_code: S.code, p_records: sending.slice(i, i + 200) });
+        const out = await rpc("sync_push", { p_key: S.key, p_session: ownerToken(), p_records: sending.slice(i, i + 200) }) || {};
+        for (const h of out.held || []) held.add(keyOf(h)); // owner changes wait for the owner to sign in
       }
-      const sent = new Set(sending.map(r => r.kind + ":" + r.uid + ":" + r.updated_at));
-      S.outbox = S.outbox.filter(r => !sent.has(r.kind + ":" + r.uid + ":" + r.updated_at));
+      const sent = new Set(sending.map(keyOf));
+      S.outbox = S.outbox.filter(r => !sent.has(keyOf(r)) || held.has(keyOf(r)));
+      S.held = held.size;
       prune();
       S.lastSync = `Synced at ${localStamp().slice(11, 16)}`;
       S.syncError = "";
@@ -196,24 +245,41 @@ let cart = [];            // [{uid, name, price (cents), qty}]; a sized product'
 let ringing = null;       // the website order being rung up, if any
 
 function render() {
-  if (!S.code || !staffList().length) return renderJoin();
+  if ((!S.key && !S.code) || !staffList().length) return renderJoin();
   if (!user) return renderSignIn();
   return renderMain();
 }
 
 /* ------------------------------------------------------------ join */
 function renderJoin(err = "") {
+  err = err || S.joinError || "";
+  const connected = (S.key || S.code) && !staffList().length;
   app.innerHTML = `<div class="card">${LOGO}<h1>Shop Sales</h1>
-    <p class="muted">Connect this phone to your shop. On the shop PC, open Settings, then Set up sharing, and use the same online sync code here.</p>
-    <label for="code">Sync code</label><input id="code" type="password" autocomplete="off" value="${esc(S.code)}" placeholder="At least 8 characters">
-    <p class="error">${esc(err || (S.code && !staffList().length ? "Connected, but no shop was found yet. Make sure the PC has synced online." : ""))}</p>
+    <p class="muted">Connect this phone to your shop. The owner makes a join code on the shop PC (Settings, then Devices) or in this app (Today, then Devices and security). A code works once, for 30 minutes.</p>
+    <label for="code">Join code</label><input id="code" autocomplete="off" autocapitalize="characters" placeholder="ABCDE-FGHJK">
+    <label for="pname">Name for this phone</label><input id="pname" autocomplete="off" maxlength="40" value="${esc(S.name || "")}" placeholder="e.g. Ama's phone">
+    <p class="error">${esc(err || (connected ? "Connected, but no shop was found yet. Make sure the PC has synced online." : ""))}</p>
     <button class="btn pink wide" id="join">Connect</button></div>`;
   const go = async () => {
-    const code = document.getElementById("code").value.trim();
-    if (code.length < 8) return renderJoin("The sync code must be at least 8 characters.");
+    const raw = document.getElementById("code").value.trim();
+    const compact = raw.replace(/[^A-Za-z0-9]/g, "");
+    S.name = document.getElementById("pname").value.trim().slice(0, 40);
+    S.joinError = "";
+    if (compact.length < 8) return renderJoin("Type the join code from the owner, like ABCDE-FGHJK.");
     const b = document.getElementById("join"); b.disabled = true; b.textContent = "Connecting…";
-    S.code = code; S.cursor = 0; save();
-    try { await syncNow(); render(); } catch (e) { renderJoin(e.message); }
+    try {
+      let joined = false, joinErr = "";
+      if (compact.length === 10) {
+        const out = await rpc("device_join", { p_join_code: raw, p_name: phoneName(), p_kind: "phone" });
+        if (out && out.key) { S.key = out.key; joined = true; } else joinErr = (out && out.error) || "That code didn't work.";
+      }
+      if (!joined) { // the old shared sync code still works until the owner switches it off
+        S.code = raw; save();
+        try { await ensureKey(); } catch (e) { S.code = ""; save(); return renderJoin(joinErr || e.message); }
+      }
+      S.cursor = 0; save();
+      await syncNow(); render();
+    } catch (e) { renderJoin(e.message); }
   };
   document.getElementById("join").onclick = go;
   document.getElementById("code").onkeydown = e => { if (e.key === "Enter") go(); };
@@ -239,10 +305,23 @@ function renderSignIn(err = "") {
       if (!view.signName) return renderSignIn("Tap your name first.");
       const rec = people.find(p => p.data.name === view.signName);
       b.disabled = true;
-      const ok = rec && view.pin.length >= 4 && await pinMatches(view.pin, rec.data.pin_salt, rec.data.pin_hash);
+      const pin = view.pin;
       view.pin = "";
-      if (!ok) return renderSignIn("Name or PIN is wrong.");
+      if (!rec || pin.length < 4) return renderSignIn("Name or PIN is wrong.");
+      if (rec.data.role === "owner") { // checked on the server, which locks the owner out after wrong PINs
+        try {
+          const out = await serverSignIn(rec.uid, pin);
+          S.session = { token: out.token, expires_at: out.expires_at, uid: rec.uid }; save();
+          if (out.short_pin) setTimeout(() => toast("Tip: change your PIN to 6 digits on the shop PC (Settings, Staff)."), 900);
+        } catch (e) { return S.key ? renderSignIn(e.message) : render(); }
+      } else {
+        const fails = (S.pinFails = S.pinFails || {})[rec.uid] = (S.pinFails[rec.uid] || []).filter(t => t > Date.now() - 15 * 60000);
+        if (fails.length >= 5) { save(); return renderSignIn("Too many wrong PINs. Wait 15 minutes, then try again."); }
+        if (!(await pinMatches(pin, rec.data.pin_salt, rec.data.pin_hash))) { fails.push(Date.now()); save(); return renderSignIn("Name or PIN is wrong."); }
+        delete S.pinFails[rec.uid]; save();
+      }
       user = rec; view.tab = "sell"; cart = [];
+      if (S.outbox.length) backgroundSync(); // send owner changes that were waiting
       return render();
     }
     renderSignIn();
@@ -256,13 +335,19 @@ function renderMain() {
   if (!fresh || !fresh.data.active || fresh.data.pin_hash !== user.data.pin_hash) { user = null; return render(); }
   user = fresh;
   const owner = user.data.role === "owner";
+  if (owner && !ownerToken()) { user = null; return renderSignIn("Your owner sign-in ran out after 12 hours. Please sign in again."); }
   app.innerHTML = `<header class="top"><span class="mark">${LOGO}</span><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
       <div class="who"><i>${initial(user.data.name)}</i>${esc(user.data.name)}</div><button id="out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">Sell</button>
       <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">Orders${openOrders().length ? ` <b class="count">${openOrders().length}</b>` : ""}</button>
       <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${owner ? "Today" : "My sales"}</button></nav></header>
     <div class="sync" id="syncline"></div><main id="main"></main>`;
-  document.getElementById("out").onclick = () => { user = null; cart = []; ringing = null; render(); };
+  document.getElementById("out").onclick = () => {
+    const tok = ownerToken();
+    if (tok) rpc("sign_out", { p_key: S.key, p_session: tok }).catch(() => {});
+    S.session = null; save();
+    user = null; cart = []; ringing = null; render();
+  };
   app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
   renderSyncLine();
   if (view.tab === "sell") renderSell(); else if (view.tab === "orders") renderOrders(); else renderToday();
@@ -270,7 +355,7 @@ function renderMain() {
 function renderSyncLine() {
   const el = document.getElementById("syncline");
   if (!el) return;
-  const waiting = S.outbox.length ? ` · ${S.outbox.length} sale${S.outbox.length > 1 ? "s" : ""} waiting to send` : "";
+  const waiting = S.outbox.length ? ` · ${S.outbox.length} change${S.outbox.length > 1 ? "s" : ""} waiting to send${S.held ? " (the owner must sign in to send some)" : ""}` : "";
   el.textContent = (S.syncError ? "Not synced: " + S.syncError : (S.lastSync || "Not synced yet")) + waiting;
   el.className = "sync" + (S.syncError ? " bad" : S.outbox.length ? " wait" : "");
 }
@@ -591,10 +676,15 @@ function renderToday() {
     <div class="panel"><h3>Website MoMo payments</h3><div class="muted" style="margin-bottom:10px">${esc(momoSummary())}</div>
       <button class="btn ghost wide" id="momoset">${momoSetting().number ? "Change MoMo number" : "Set up MoMo payments"}</button></div>
     <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
-      <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>` : ""}
+      <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>
+    <div class="panel"><h3>Devices and security</h3><div class="muted" style="margin-bottom:10px">Add a phone or PC with a one-time join code, remove a lost phone, and see every change made to the shop.</div>
+      <div class="row2"><button class="btn ghost" id="devbtn">Devices</button><button class="btn ghost" id="histbtn">Change history</button></div></div>` : ""}
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
-  if (owner) { document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; wirePromos(); }
+  if (owner) {
+    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; wirePromos();
+    document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
+  }
   document.querySelector(".cartbar")?.remove();
   document.querySelectorAll("#periods button").forEach(b => (b.onclick = () => { view.period = b.dataset.p; renderToday(); }));
   document.querySelectorAll("#main .sale[data-u]").forEach(el => (el.onclick = () => {
@@ -700,7 +790,7 @@ function momoSheet() {
 
 /* ------------------------------------------------------------ website promotions (owner only) */
 // Records of kind "promo": {title, text, type: image|video|youtube, url, path, link, active, deleted, created_at}.
-// Files go to the shop's public "promos" storage through the shop-media function (it checks the sync code).
+// Files go to the shop's public "promos" storage through the shop-media function (it checks the owner's session).
 const MAX_UPLOAD = 50 * 1024 * 1024;
 const promos = () => all("promo").filter(r => !r.data.deleted).sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
 function savePromo(uid, data) {
@@ -738,7 +828,7 @@ async function media(action, body) {
     res = await fetch(`${ONLINE_URL}/functions/v1/shop-media/${action}`, {
       method: "POST",
       headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, code: S.code }),
+      body: JSON.stringify({ ...body, device_key: S.key, session: ownerToken() }),
     });
   } catch (e) { throw new Error("No internet. Try again when you're online."); }
   const out = await res.json().catch(() => ({}));
@@ -791,9 +881,124 @@ function promoSheet() {
   };
 }
 
+/* ------------------------------------------------------------ devices and security (owner only) */
+const ownerCall = (name, extra = {}) => rpc(name, { p_key: S.key, p_session: ownerToken(), ...extra });
+const ago = iso => {
+  if (!iso) return "never";
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  return m < 2 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+async function devicesSheet() {
+  const bg = sheet(`<h2>Devices and security</h2><div id="devbody" class="muted">Loading…</div>
+    <div class="row2"><button class="btn ghost" id="close">Close</button><button class="btn pink" id="addev">Add a phone or PC</button></div>`);
+  bg.querySelector("#close").onclick = () => bg.remove();
+  bg.querySelector("#addev").onclick = async () => {
+    try {
+      const j = await ownerCall("owner_join_code");
+      bg.querySelector("#devbody").innerHTML = `<p>On the new phone or PC, choose <b>Join</b> and type this code:</p>
+        <div class="kpi" style="text-align:center;letter-spacing:3px">${esc(j.code)}</div>
+        <p class="muted">It works once, for the next ${j.minutes} minutes. Don't send it to anyone else.</p>`;
+    } catch (e) { toast(e.message); }
+  };
+  const draw = async () => {
+    let info;
+    try { info = await ownerCall("owner_devices"); } catch (e) { bg.querySelector("#devbody").textContent = e.message; return; }
+    const list = info.devices || [];
+    bg.querySelector("#devbody").innerHTML = `
+      ${info.sync_code_on ? `<div class="panel" style="margin:0 0 12px"><b>The old shared sync code still works.</b>
+        <div class="muted" style="margin:6px 0 10px">Switch it off once every shop PC shows version 0.2.0 or newer and every staff phone has opened the app since today. Devices that already have their own key keep working.</div>
+        <button class="btn ghost wide" id="codeoff">Switch off the old sync code</button></div>`
+        : `<p class="muted">The old shared sync code is switched off. New devices join with a code.</p>`}
+      ${list.length ? list.map(d => `<div class="sale"><span>${esc(d.name || "Unnamed")}${d.this ? " (this phone)" : ""}
+          <small class="muted" style="display:block">${esc(d.kind === "pc" ? "PC" : d.kind === "phone" ? "Phone" : "Device")} · last seen ${esc(ago(d.last_seen))}${d.removed ? " · removed" : ""}</small></span>
+          ${d.removed || d.this ? "" : `<button class="btn ghost" data-rm="${esc(d.id)}" data-n="${esc(d.name || "this device")}">Remove</button>`}</div>`).join("")
+        : `<p class="muted">No devices have their own key yet. Each one gets it the next time it syncs.</p>`}`;
+    bg.querySelector("#codeoff")?.addEventListener("click", async () => {
+      if (!confirm("Switch off the old sync code? Any PC or phone that hasn't updated will stop syncing until it joins with a join code.")) return;
+      try { await ownerCall("owner_sync_code_off"); toast("The old sync code is switched off."); draw(); } catch (e) { toast(e.message); }
+    });
+    bg.querySelectorAll("[data-rm]").forEach(b => (b.onclick = async () => {
+      if (!confirm(`Remove ${b.dataset.n}? It stops syncing straight away, and forgets the shop the next time it connects.`)) return;
+      try { await ownerCall("owner_device_remove", { p_id: b.dataset.rm }); toast("Removed."); draw(); } catch (e) { toast(e.message); }
+    }));
+  };
+  draw();
+}
+const KIND_NAMES = { setting: "Setting", staff: "Staff", product: "Product", sale: "Sale", web_order: "Website order", promo: "Promotion" };
+const SETTING_NAMES = { shop_name: "Shop name", tax_rate: "Tax rate", momo: "Website MoMo number", delivery: "Website delivery" };
+function changeText(h) {
+  const o = h.old || {}, n = h.new || {}, name = n.name || o.name || n.title || o.title || "";
+  const money = v => (v == null ? "?" : moneyNice(toCents(String(v)) ?? 0n));
+  if (h.op === "DELETE") return `${KIND_NAMES[h.kind] || h.kind} deleted ${name}`;
+  if (h.kind === "sale") {
+    if (h.op === "INSERT") return `New sale ${money(n.total)} (${n.payment || ""}) by ${n.staff_name || "?"}`;
+    if (Number(n.voided) && !Number(o.voided)) return `Sale ${money(n.total)} undone: ${n.void_reason || "no reason"}`;
+    return `Sale ${money(n.total)} changed`;
+  }
+  if (h.kind === "web_order") {
+    if (h.op === "INSERT") return `New website order ${n.reference || ""} ${money(n.total)}`;
+    const bits = [];
+    if (n.status !== o.status) bits.push(`${o.status || "new"} → ${n.status}`);
+    if (n.paid && !o.paid) bits.push(`marked paid (${n.payment || ""})${n.confirmed_by ? " by " + n.confirmed_by : ""}`);
+    return `Website order ${n.reference || o.reference || ""}: ${bits.join(", ") || "updated"}${n.handled_by ? " · " + n.handled_by : ""}`;
+  }
+  if (h.kind === "setting") {
+    const v = x => (x && typeof x === "object" ? (x.number !== undefined ? `${x.number || "off"} ${x.name || ""}`.trim() : x.mode || JSON.stringify(x)) : String(x ?? ""));
+    return `${SETTING_NAMES[h.uid] || h.uid}: ${h.op === "INSERT" ? "" : v(o.value) + " → "}${v(n.value)}`;
+  }
+  if (h.kind === "product") {
+    if (h.op === "INSERT") return `Added product ${name} at ${money(n.price)}`;
+    const bits = [];
+    if (n.price !== o.price) bits.push(`price ${money(o.price)} → ${money(n.price)}`);
+    if (n.name !== o.name) bits.push(`renamed from ${o.name}`);
+    if (Boolean(Number(n.hidden)) !== Boolean(Number(o.hidden))) bits.push(Number(n.hidden) ? "hidden" : "shown again");
+    if (JSON.stringify(n.sizes || []) !== JSON.stringify(o.sizes || [])) bits.push("sizes changed");
+    if (n.image !== o.image) bits.push("photo changed");
+    return `Product ${name}: ${bits.join(", ") || "changed"}`;
+  }
+  if (h.kind === "staff") {
+    if (h.op === "INSERT") return `Added ${n.role === "owner" ? "owner" : "staff member"} ${name}`;
+    const bits = [];
+    if (h.pin_changed) bits.push("PIN changed");
+    if (n.role !== o.role) bits.push(`role ${o.role} → ${n.role}`);
+    if (Boolean(Number(n.active)) !== Boolean(Number(o.active))) bits.push(Number(n.active) ? "allowed to sign in again" : "can no longer sign in");
+    if (n.name !== o.name) bits.push(`renamed from ${o.name}`);
+    return `Staff ${name}: ${bits.join(", ") || "changed"}`;
+  }
+  if (h.kind === "promo") return `Promotion ${name || "(no title)"}: ${h.op === "INSERT" ? "added" : n.deleted ? "removed" : n.active ? "showing" : "hidden"}`;
+  return `${KIND_NAMES[h.kind] || h.kind} ${h.op === "INSERT" ? "added" : "changed"}`;
+}
+async function historySheet() {
+  let items = [], showSales = false;
+  const bg = sheet(`<h2>Change history</h2>
+    <p class="muted">Every change to prices, staff, settings, sales and website orders, with who made it. Nobody can edit or delete this list.</p>
+    <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="showsales"> Show every new sale and order too</label>
+    <div id="hist" class="muted">Loading…</div>
+    <div class="row2"><button class="btn ghost" id="more">Load older</button><button class="btn pink" id="close">Close</button></div>`);
+  const draw = () => {
+    const list = items.filter(h => showSales || h.op !== "INSERT" || !["sale", "web_order"].includes(h.kind));
+    bg.querySelector("#hist").innerHTML = list.length ? list.map(h => `<div class="sale" style="display:block"><div>${esc(changeText(h))}</div>
+      <small class="muted">${esc(localStamp(new Date(h.at)).replace("T", " ").slice(0, 16))} · ${esc(h.actor)}</small></div>`).join("")
+      : `<p class="muted">Nothing yet.</p>`;
+  };
+  const load = async () => {
+    try {
+      const more = await ownerCall("owner_history", { p_before: items.length ? items[items.length - 1].id : null, p_limit: 200 }) || [];
+      items = items.concat(more);
+      bg.querySelector("#more").hidden = more.length < 200;
+      draw();
+    } catch (e) { bg.querySelector("#hist").textContent = e.message; }
+  };
+  bg.querySelector("#showsales").onchange = e => { showSales = e.target.checked; draw(); };
+  bg.querySelector("#more").onclick = load;
+  bg.querySelector("#close").onclick = () => bg.remove();
+  load();
+}
+
 /* ------------------------------------------------------------ start */
+if (S.session) { S.session = null; save(); } // the owner signs in again each time the app opens
 render();
-if (S.code) backgroundSync();
-setInterval(() => { if (S.code && !document.querySelector(".sheet-bg")) backgroundSync(); }, SYNC_EVERY_MS);
+if (S.key || S.code) backgroundSync();
+setInterval(() => { if ((S.key || S.code) && !document.querySelector(".sheet-bg")) backgroundSync(); }, SYNC_EVERY_MS);
 window.addEventListener("online", () => backgroundSync());
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
