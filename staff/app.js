@@ -223,7 +223,7 @@ function renderJoin(err = "") {
 function renderSignIn(err = "") {
   const people = staffList();
   if (!people.some(p => p.data.name === view.signName)) view.signName = people.length === 1 ? people[0].data.name : "";
-  app.innerHTML = `<div class="signin"><div class="brandband"><img class="banner" src="img/lamat-luxe.webp" alt="Lamat Luxe" width="1106" height="453"><h1>${esc(setting("shop_name", "My Shop"))}</h1><p>Staff sign in</p></div>
+  app.innerHTML = `<div class="signin"><div class="brandband"><div class="logoband"><img src="img/lamat-logo.webp" alt="LAMAT Boxes and Decor" width="800" height="628"></div><h1>${esc(setting("shop_name", "My Shop"))}</h1><p>Staff sign in</p></div>
     <div class="card"><h2 class="who-q">Who's selling?</h2>
     <div class="names">${people.map(p => `<button data-n="${esc(p.data.name)}" class="${p.data.name === view.signName ? "on" : ""}"><i>${initial(p.data.name)}</i>${esc(p.data.name)}</button>`).join("")}</div>
     <div class="pin-dots" aria-label="PIN">${Array.from({ length: Math.max(4, view.pin.length) }, (_, i) => `<span class="${i < view.pin.length ? "on" : ""}"></span>`).join("")}</div><p class="error">${esc(err)}</p>

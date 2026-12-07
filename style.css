@@ -183,8 +183,9 @@ label small { font-weight: 400; color: var(--muted); }
 
 /* ---------- Lamat Luxe brand (from the gift-box logo) ---------- */
 .brand .mark, .foot-brand .mark { width: 40px; height: 40px; border-radius: 10px; flex: none; display: block; }
-.banner { position: relative; background: var(--blush) url(img/lamat-luxe-blur.webp) center / cover no-repeat; overflow: hidden; display: flex; justify-content: center; }
-.banner img { display: block; width: 100%; max-width: 1106px; height: auto; -webkit-mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent); mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent); }
+.banner { position: relative; background: radial-gradient(ellipse at 50% 55%, #FFFFFF 0, #FFF6F2 40%, var(--blush) 100%); overflow: hidden; display: flex; justify-content: center; }
+.banner { padding: 28px 16px 24px; }
+.banner img { display: block; width: auto; height: clamp(170px, 24vw, 320px); filter: drop-shadow(0 6px 18px rgba(74,10,110,.12)); }
 .look-luxe .hero-b { background: var(--navy); }
 .look-luxe .hero-b .disc { background: var(--pink); }
 .look-luxe .hero-b .sticker { background: var(--orange); color: var(--navy); }
@@ -196,7 +197,6 @@ label small { font-weight: 400; color: var(--muted); }
 .look-luxe .hero-b .hero-grid { padding-top: 40px; padding-bottom: 44px; }
 .look-luxe .hero-b .hero-art { height: 420px; }
 @media (max-width: 760px) {
-  .banner img { -webkit-mask-image: none; mask-image: none; }
   .look-luxe .hero-b .hero-art { display: none; }
   .look-luxe .hero-b .hero-grid { padding-top: 26px; padding-bottom: 30px; }
 }
