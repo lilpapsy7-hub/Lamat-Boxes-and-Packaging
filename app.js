@@ -17,11 +17,7 @@ const DETAILS_KEY = "shopweb.details.v1";
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
 
-const LOGO = `<svg viewBox="0 0 48 48" aria-hidden="true">
-  <rect width="48" height="48" rx="12" fill="#2457D6"/>
-  <path d="M10 18l14-7 14 7-14 7z" fill="#fff"/><path d="M10 18v14l14 7V25z" fill="#DCE6FC"/><path d="M38 18v14l-14 7V25z" fill="#B9CCF7"/>
-  <path d="M19.5 15.2l14 7v4" fill="none" stroke="#E8508F" stroke-width="3"/>
-  <rect x="29" y="27" width="12" height="13" rx="2" fill="#E8508F"/><path d="M32 28.5v-2a3 3 0 0 1 6 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+const LOGO = `<img class="mark" src="img/lamat-mark.webp" alt="" width="40" height="40">`;
 
 
 const ICONS = {

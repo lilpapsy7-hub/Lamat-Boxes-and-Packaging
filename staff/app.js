@@ -163,11 +163,7 @@ function toast(msg) {
   t.textContent = msg; t.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600);
 }
-const LOGO = `<svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
-  <rect width="48" height="48" rx="12" fill="#2457D6"/>
-  <path d="M10 18l14-7 14 7-14 7z" fill="#fff"/><path d="M10 18v14l14 7V25z" fill="#DCE6FC"/><path d="M38 18v14l-14 7V25z" fill="#B9CCF7"/>
-  <path d="M19.5 15.2l14 7v4" fill="none" stroke="#E8508F" stroke-width="3"/>
-  <rect x="29" y="27" width="12" height="13" rx="2" fill="#E8508F"/><path d="M32 28.5v-2a3 3 0 0 1 6 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+const LOGO = `<img class="logo" src="img/lamat-mark.webp" alt="" width="48" height="48">`;
 const ICONS = {
   box: `<path d="M8 20l24-12 24 12-24 12z"/><path d="M8 20v24l24 12V32"/><path d="M56 20v24L32 56"/><path d="M20 14l24 12v8"/>`,
   bag: `<path d="M14 22h36l-3 34H17z"/><path d="M24 26v-6a8 8 0 0 1 16 0v6"/><path d="M14 22l4-6h28l4 6"/>`,
@@ -227,7 +223,7 @@ function renderJoin(err = "") {
 function renderSignIn(err = "") {
   const people = staffList();
   if (!people.some(p => p.data.name === view.signName)) view.signName = people.length === 1 ? people[0].data.name : "";
-  app.innerHTML = `<div class="signin"><div class="brandband">${LOGO}<h1>${esc(setting("shop_name", "My Shop"))}</h1><p>Staff sign in</p></div>
+  app.innerHTML = `<div class="signin"><div class="brandband"><img class="banner" src="img/lamat-luxe.webp" alt="Lamat Luxe" width="1106" height="453"><h1>${esc(setting("shop_name", "My Shop"))}</h1><p>Staff sign in</p></div>
     <div class="card"><h2 class="who-q">Who's selling?</h2>
     <div class="names">${people.map(p => `<button data-n="${esc(p.data.name)}" class="${p.data.name === view.signName ? "on" : ""}"><i>${initial(p.data.name)}</i>${esc(p.data.name)}</button>`).join("")}</div>
     <div class="pin-dots" aria-label="PIN">${Array.from({ length: Math.max(4, view.pin.length) }, (_, i) => `<span class="${i < view.pin.length ? "on" : ""}"></span>`).join("")}</div><p class="error">${esc(err)}</p>
