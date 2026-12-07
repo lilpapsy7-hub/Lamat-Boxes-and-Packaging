@@ -192,7 +192,7 @@ const ICON_PAY = {
 
 let view = { screen: null, tab: "sell", search: "", category: "", cartOpen: false, signName: "", pin: "" };
 let user = null;          // signed-in staff record
-let cart = [];            // [{uid, name, price (cents), qty}]
+let cart = [];            // [{uid, name, price (cents), qty}]; a sized product's name is "Product (Size)"
 let ringing = null;       // the website order being rung up, if any
 
 function render() {
@@ -283,19 +283,20 @@ function renderSell() {
   const cats = [...new Set(products().map(p => p.data.category).filter(Boolean))].sort();
   const list = products().filter(p => (!view.category || p.data.category === view.category) &&
     p.data.name.toLowerCase().includes(view.search.toLowerCase()));
-  const inCart = Object.fromEntries(cart.map(l => [l.uid, l.qty]));
+  const inCart = {};
+  for (const l of cart) inCart[l.uid] = (inCart[l.uid] || 0) + l.qty;
   main.innerHTML = `<div class="filters"><input id="search" type="search" placeholder="Search products" value="${esc(view.search)}"></div>
     ${cats.length ? `<div class="chips"><button data-c="" class="${!view.category ? "on" : ""}">All</button>${cats.map(c => `<button data-c="${esc(c)}" class="${view.category === c ? "on" : ""}">${esc(c)}</button>`).join("")}</div>` : ""}
-    ${list.length ? `<div class="grid">${list.map(p => `<button class="prod${photoUrl(p.data.image) ? " has-photo" : ""}" data-u="${p.uid}">${photoUrl(p.data.image) ? `<img src="${esc(photoUrl(p.data.image))}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : `<span class="ic ${cats.indexOf(p.data.category) % 2 ? "p" : "b"}">${iconFor(p.data.name, p.data.category)}</span>`}<span class="pn">${esc(p.data.name)}</span><small>${moneyNice(toCents(p.data.price))}</small>${inCart[p.uid] ? `<span class="badge">${inCart[p.uid]}</span>` : ""}</button>`).join("")}</div>`
+    ${list.length ? `<div class="grid">${list.map(p => `<button class="prod${photoUrl(p.data.image) ? " has-photo" : ""}" data-u="${p.uid}">${photoUrl(p.data.image) ? `<img src="${esc(photoUrl(p.data.image))}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : `<span class="ic ${cats.indexOf(p.data.category) % 2 ? "p" : "b"}">${iconFor(p.data.name, p.data.category)}</span>`}<span class="pn">${esc(p.data.name)}</span><small>${sizesOf(p).length ? "from " : ""}${moneyNice(toCents(p.data.price))}</small>${inCart[p.uid] ? `<span class="badge">${inCart[p.uid]}</span>` : ""}</button>`).join("")}</div>`
       : `<div class="empty">${products().length ? "No products match." : "No products yet. Add them on the shop PC in Products."}</div>`}`;
   const s = document.getElementById("search");
   s.oninput = () => { view.search = s.value; const pos = s.selectionStart; renderSell(); const n = document.getElementById("search"); n.focus(); n.setSelectionRange(pos, pos); };
   main.querySelectorAll(".chips button").forEach(b => (b.onclick = () => { view.category = b.dataset.c; renderSell(); }));
   main.querySelectorAll(".prod").forEach(b => (b.onclick = () => {
     const p = S.records["product:" + b.dataset.u];
-    const line = cart.find(l => l.uid === p.uid);
-    if (line) line.qty++; else cart.push({ uid: p.uid, name: p.data.name, price: toCents(p.data.price), qty: 1 });
-    renderSell();
+    const sizes = sizesOf(p);
+    if (sizes.length) return sizeSheet(p, sizes);
+    addToCart(p.uid, p.data.name, toCents(p.data.price));
   }));
   renderCart();
 }
@@ -330,6 +331,24 @@ function renderCart() {
   bar.querySelectorAll("[data-pay]").forEach(b => (b.onclick = () => paySheet(b.dataset.pay)));
 }
 
+// Sizes from the shop PC: [{name, price}], or [] when the product has one price.
+const sizesOf = p => (Array.isArray(p.data.sizes) ? p.data.sizes : []).filter(s => s && s.name && toCents(s.price) !== null);
+function addToCart(uid, name, price) {
+  const line = cart.find(l => l.uid === uid && l.name === name);
+  if (line) line.qty++; else cart.push({ uid, name, price, qty: 1 });
+  renderSell();
+}
+function sizeSheet(p, sizes) {
+  const bg = sheet(`<h2>${esc(p.data.name)}</h2><p class="muted" style="margin:0 0 10px">Tap a size</p>
+    <div class="sizes">${sizes.map((s, i) => `<button data-i="${i}"><b>${esc(s.name)}</b><span>${moneyNice(toCents(s.price))}</span></button>`).join("")}</div>
+    <button class="btn ghost wide" id="cancel" style="margin-top:12px">Cancel</button>`);
+  bg.querySelector("#cancel").onclick = () => bg.remove();
+  bg.querySelectorAll(".sizes button").forEach(b => (b.onclick = () => {
+    const s = sizes[+b.dataset.i];
+    bg.remove();
+    addToCart(p.uid, `${p.data.name} (${s.name})`, toCents(s.price));
+  }));
+}
 function sheet(html) {
   const bg = document.createElement("div");
   bg.className = "sheet-bg";

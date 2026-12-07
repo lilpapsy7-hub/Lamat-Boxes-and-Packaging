@@ -254,3 +254,9 @@ main { padding: 8px 12px calc(200px + var(--safe-bottom)); }
 header.top .mark img { width: 34px; height: 34px; border-radius: 9px; display: block; }
 .card img.logo { width: 72px; height: 72px; border-radius: 16px; }
 nav.tabs button.on { border-bottom-color: #F6A814; }
+
+/* product sizes */
+.sizes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.sizes button { background: var(--blue-light); color: var(--navy, var(--blue-dark)); padding: 14px 10px; display: flex; flex-direction: column; gap: 4px; align-items: center; font-size: 17px; }
+.sizes button span { color: var(--pink-dark); font-weight: 700; font-size: 15px; }
+.sizes button:active { background: var(--pink-light); }

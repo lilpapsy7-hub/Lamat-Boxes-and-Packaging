@@ -46,7 +46,10 @@ const DEMO_CATALOG = {
     ["Paper bag, pink (50 pcs)", "95.00", "Paper bags"], ["Paper bag, blue (50 pcs)", "95.00", "Paper bags"], ["Gift bag with ribbon (12 pcs)", "48.00", "Paper bags"],
     ["Takeaway food pack (100 pcs)", "110.00", "Food packaging"], ["Paper cup with lid (50 pcs)", "55.00", "Food packaging"],
     ["Packing tape", "12.00", "Supplies"], ["Custom labels (100 pcs)", "40.00", "Supplies"], ["Wrapping paper roll", "18.00", "Supplies"],
-  ].map(([name, price, category], i) => ({ uid: "demo" + i, name, price, category })),
+  ].map(([name, price, category], i) => ({ uid: "demo" + i, name, price, category, image: "", sizes: [] })).concat([
+    { uid: "demosz", name: "Kraft gift box", price: "5.00", category: "Boxes", image: "",
+      sizes: [{ name: "Small", price: "5.00" }, { name: "Medium", price: "6.50" }, { name: "Large", price: "8.00" }] },
+  ]),
 };
 
 /* ------------------------------------------------------------ helpers */
@@ -92,15 +95,30 @@ async function call(path, body) {
 
 /* ------------------------------------------------------------ state */
 let catalog = { shop_name: "", tax_rate: "0", products: [] };
-let basket = JSON.parse(localStorage.getItem(BASKET_KEY) || "{}"); // uid -> qty
+let basket = JSON.parse(localStorage.getItem(BASKET_KEY) || "{}"); // "uid" or "uid::size" -> qty
 let filter = { search: "", category: "" };
+const chosenSize = {}; // uid -> last size picked on the card
 const saveBasket = () => localStorage.setItem(BASKET_KEY, JSON.stringify(basket));
 const product = uid => catalog.products.find(p => p.uid === uid);
+const sizesOf = p => (Array.isArray(p.sizes) ? p.sizes : []).filter(s => s && s.name && toCents(s.price) !== null);
+const keyOf = (uid, size) => size ? `${uid}::${size}` : uid;
+// One basket line: the product, the chosen size (if it has sizes), the name to show and the price.
+function lineFor(key, qty) {
+  const i = key.indexOf("::"), uid = i < 0 ? key : key.slice(0, i), size = i < 0 ? "" : key.slice(i + 2);
+  const p = product(uid);
+  if (!p || !(qty > 0)) return null;
+  const sizes = sizesOf(p);
+  if (sizes.length) {
+    const s = sizes.find(x => x.name === size);
+    return s ? { key, p, size, label: `${p.name} (${s.name})`, price: toCents(s.price), qty } : null;
+  }
+  return size ? null : { key, p, size: "", label: p.name, price: toCents(p.price), qty };
+}
 function lines() {
-  return Object.entries(basket).map(([uid, qty]) => ({ p: product(uid), qty })).filter(l => l.p && l.qty > 0);
+  return Object.entries(basket).map(([k, qty]) => lineFor(k, qty)).filter(Boolean);
 }
 function totals() {
-  const sub = lines().reduce((a, l) => a + toCents(l.p.price) * BigInt(l.qty), 0n);
+  const sub = lines().reduce((a, l) => a + l.price * BigInt(l.qty), 0n);
   const tax = taxCents(sub, catalog.tax_rate || "0");
   return { sub, tax, total: sub + tax };
 }
@@ -123,7 +141,7 @@ async function loadCatalog() {
   document.title = `${catalog.shop_name} · Shop online`;
   $("#shop-name").textContent = catalog.shop_name;
   $("#foot-name").textContent = catalog.shop_name;
-  for (const uid of Object.keys(basket)) if (!product(uid)) delete basket[uid]; // sold out or removed
+  for (const k of Object.keys(basket)) if (!lineFor(k, 1)) delete basket[k]; // sold out, removed or size gone
   saveBasket();
   renderChips(); renderProducts(); renderCount();
 }
@@ -139,12 +157,18 @@ function photoUrl(u) {
 }
 function card(p) {
   const qty = basket[p.uid] || 0;
+  const sizes = sizesOf(p);
+  const sizedQty = sizes.reduce((a, s) => a + (basket[keyOf(p.uid, s.name)] || 0), 0);
   const tone = [...new Set(catalog.products.map(x => x.category || ""))].indexOf(p.category || "") % 2 ? "p" : "b";
   const img = photoUrl(p.image);
   return `<div class="card"><div class="thumb ${tone}${img ? " has-photo" : ""}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}</div>
-    <div class="name">${esc(p.name)}</div><div class="price">${money(toCents(p.price))}</div>
+    <div class="name">${esc(p.name)}</div>
+    ${sizes.length ? `<div class="price"><small>from</small> ${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
+      <select class="size" data-size="${esc(p.uid)}" aria-label="Size for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>
+      <button class="add" data-add="${esc(p.uid)}">Add to basket</button>${sizedQty ? `<div class="in-basket">${sizedQty} in your basket</div>` : ""}`
+    : `<div class="price">${money(toCents(p.price))}</div>
     ${qty ? `<div class="stepper"><button data-m="${esc(p.uid)}" aria-label="One less">−</button><span>${qty}</span><button data-p="${esc(p.uid)}" aria-label="One more">+</button></div>`
-          : `<button class="add" data-p="${esc(p.uid)}">Add to basket</button>`}</div>`;
+          : `<button class="add" data-p="${esc(p.uid)}">Add to basket</button>`}`}</div>`;
 }
 function renderProducts() {
   const q = filter.search.toLowerCase();
@@ -163,6 +187,14 @@ function renderProducts() {
     if (first) { toast("Added to your basket"); bump(); }
   }));
   $("#products").querySelectorAll("[data-m]").forEach(b => (b.onclick = () => setQty(b.dataset.m, (basket[b.dataset.m] || 0) - 1)));
+  $("#products").querySelectorAll("[data-size]").forEach(sel => { if (chosenSize[sel.dataset.size]) sel.value = chosenSize[sel.dataset.size]; sel.onchange = () => (chosenSize[sel.dataset.size] = sel.value); });
+  $("#products").querySelectorAll("[data-add]").forEach(b => (b.onclick = () => {
+    const uid = b.dataset.add, size = b.parentNode.querySelector("[data-size]").value;
+    chosenSize[uid] = size;
+    const k = keyOf(uid, size);
+    setQty(k, (basket[k] || 0) + 1);
+    toast(`Added ${size} to your basket`); bump();
+  }));
 }
 function renderCount() { $("#count").textContent = lines().reduce((a, l) => a + l.qty, 0); }
 function bump() { const b = $("#open-basket"); b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump"); }
@@ -185,8 +217,8 @@ function renderBasket() {
   if (!ls.length) {
     $("#panel-body").innerHTML = `<div class="empty"><p class="muted">Your basket is empty.</p><button class="btn" data-close>Start shopping</button></div>`;
   } else {
-    $("#panel-body").innerHTML = ls.map(l => `<div class="line"><div class="nm">${esc(l.p.name)}<small>${money(toCents(l.p.price))} each</small></div>
-      <div class="stepper"><button data-m="${esc(l.p.uid)}">−</button><span>${l.qty}</span><button data-p="${esc(l.p.uid)}">+</button></div></div>`).join("")
+    $("#panel-body").innerHTML = ls.map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${money(l.price)} each</small></div>
+      <div class="stepper"><button data-m="${esc(l.key)}">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}">+</button></div></div>`).join("")
       + totalsHtml() + `<button class="btn" id="to-checkout">Checkout</button><button class="btn ghost" data-close>Keep shopping</button>`;
     $("#to-checkout").onclick = () => openPanel("checkout");
   }
@@ -231,7 +263,7 @@ function renderCheckout() {
     const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
     try {
       const out = await call("functions/v1/shop-orders/start", {
-        items: lines().map(l => ({ uid: l.p.uid, qty: l.qty })), customer,
+        items: lines().map(l => ({ uid: l.p.uid, size: l.size, qty: l.qty })), customer,
         pay: PAY_ONLINE_NOW() ? "online" : "shop", return_url: location.href,
       });
       localStorage.setItem("shopweb.lastOrder", out.reference);
@@ -244,7 +276,7 @@ function renderCheckout() {
 }
 function payLabel() { return PAY_ONLINE_NOW() ? `Pay ${money(totals().total)}` : `Place order · ${money(totals().total)}`; }
 function placed(o, name) {
-  const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.p.name)}<small>${l.qty} × ${money(toCents(l.p.price))}</small></div><b>${money(toCents(l.p.price) * BigInt(l.qty))}</b></div>`).join("");
+  const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("");
   basket = {}; saveBasket(); renderProducts(); renderCount();
   view = "order"; $("#panel-title").textContent = "Order sent";
   $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Thank you, ${esc(name)}!</h3>
