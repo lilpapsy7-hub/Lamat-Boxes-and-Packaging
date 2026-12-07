@@ -225,11 +225,12 @@ function renderAbout() {
   el.hidden = false;
   const photo = typeof a.photo_url === "string" && (a.photo_url.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) || /^\/img\/[\w-]+\.(jpg|png|webp)$/.test(a.photo_url)) ? a.photo_url : "";
   const initials = String(a.ceo_name || "").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
-  el.innerHTML = `<div class="wrap about-inner">
-    ${a.ceo_name || a.ceo_line ? `<div class="ceo"><div class="ceo-frame">${photo ? `<img class="ceo-photo" src="${esc(photo)}" alt="${esc(a.ceo_name)}, ${esc(a.ceo_title || "CEO")}" loading="lazy">` : `<div class="ceo-mono" aria-hidden="true">${esc(initials)}</div>`}</div>
-      <div class="ceo-text"><span class="eyebrow">Meet our founder</span>${a.ceo_name ? `<h2>${esc(a.ceo_name)}</h2>` : ""}${a.ceo_title ? `<div class="ceo-title">${esc(a.ceo_title)}, ${esc(catalog.shop_name || "")}</div>` : ""}
-      ${a.ceo_line ? `<p class="ceo-line">${esc(a.ceo_line)}</p>` : ""}</div></div>` : ""}
-    ${social ? `<div class="follow"><span>Follow ${esc(catalog.shop_name || "us")}</span><div class="socials">${social}</div></div>` : ""}</div>`;
+  const follow = social ? `<div class="follow"><span>Follow us</span><div class="socials">${social}</div></div>` : "";
+  el.innerHTML = `<div class="wrap">${a.ceo_name || a.ceo_line ? `<div class="ceo-card">
+      <div class="ceo-frame">${photo ? `<img class="ceo-photo" src="${esc(photo)}" alt="${esc(a.ceo_name)}, ${esc(a.ceo_title || "CEO")}" loading="lazy">` : `<div class="ceo-mono" aria-hidden="true">${esc(initials)}</div>`}</div>
+      <div class="ceo-text"><span class="eyebrow">Meet our founder</span>
+        ${a.ceo_name ? `<h2>${esc(a.ceo_name)}</h2>` : ""}${a.ceo_title ? `<div class="ceo-title">${esc(a.ceo_title)}, ${esc(catalog.shop_name || "")}</div>` : ""}
+        ${a.ceo_line ? `<p class="ceo-line">${esc(a.ceo_line)}</p>` : ""}${follow}</div></div>` : follow}</div>`;
 }
 function renderPromos() {
   const list = (catalog.promos || []).map(p => ({ p, media: promoMedia(p) })).filter(x => x.media);
@@ -250,15 +251,18 @@ function card(p) {
   const sizes = sizesOf(p);
   const sizedQty = sizes.reduce((a, s) => a + (basket[keyOf(p.uid, s.name)] || 0), 0);
   const tone = [...new Set(catalog.products.map(x => x.category || ""))].indexOf(p.category || "") % 2 ? "p" : "b";
-  const img = photoUrl(p.image);
-  return `<div class="card"><div class="thumb ${tone}${img ? " has-photo" : ""}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}</div>
-    <div class="name">${esc(p.name)}</div>
-    ${sizes.length ? `<div class="price"><small>from</small> ${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
-      <select class="size" data-size="${esc(p.uid)}" aria-label="Size for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>
-      <button class="add" data-add="${esc(p.uid)}">Add to basket</button>${sizedQty ? `<div class="in-basket">${sizedQty} in your basket</div>` : ""}`
+  const img = photoUrl(p.image), inBasket = sizes.length ? sizedQty : qty;
+  const plus = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+  return `<div class="card${inBasket ? " picked" : ""}"><div class="thumb ${tone}${img ? " has-photo" : ""}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
+      ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in basket</span>` : ""}</div>
+    <div class="cbody"><div class="name">${esc(p.name)}</div>
+    ${sizes.length ? `<div class="price">${sizes.length > 1 ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
+      ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="Size for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>`
+        : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select><div class="one-size">${esc(sizes[0].name)}</div>`}
+      <button class="add" data-add="${esc(p.uid)}">${plus}Add to basket</button>`
     : `<div class="price">${money(toCents(p.price))}</div>
     ${qty ? `<div class="stepper"><button data-m="${esc(p.uid)}" aria-label="One less">−</button><span>${qty}</span><button data-p="${esc(p.uid)}" aria-label="One more">+</button></div>`
-          : `<button class="add" data-p="${esc(p.uid)}">Add to basket</button>`}`}</div>`;
+          : `<button class="add" data-p="${esc(p.uid)}">${plus}Add to basket</button>`}`}</div></div>`;
 }
 function renderProducts() {
   const q = filter.search.toLowerCase();

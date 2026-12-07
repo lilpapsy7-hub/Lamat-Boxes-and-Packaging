@@ -260,43 +260,36 @@ select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; p
 .tk-help .btn { margin: 0; flex: 1; font-size: 15px; padding: 12px; text-decoration: none; text-align: center; border-radius: 10px; }
 .tk-help .btn.wa { background: #1F8A4C; }
 
-/* ---------- about the CEO and social links (type: Libre Bodoni via Adobe Fonts) ---------- */
-.about { background: linear-gradient(180deg, #FFF8F4 0%, #FBEDE6 100%); padding: 72px 0 64px; margin-top: 40px; border-top: 1px solid rgba(74, 10, 110, .08); }
-.about-inner { display: grid; gap: 40px; justify-items: center; }
-.ceo { display: grid; gap: 32px; justify-items: center; text-align: center; max-width: 980px; width: 100%; }
-.ceo-frame { position: relative; width: 240px; }
-.ceo-frame::before { content: ""; position: absolute; inset: 18px -18px -18px 18px; border-radius: 140px 140px 16px 16px; background: var(--pink); opacity: .14; }
-.ceo-photo, .ceo-mono { position: relative; display: block; width: 240px; height: 300px; border-radius: 140px 140px 16px 16px; object-fit: cover; object-position: center 22%;
-  box-shadow: 0 24px 50px -18px rgba(74, 10, 110, .35); background: #EFE3EA; }
-.ceo-mono { display: grid; place-items: center; font: 400 84px "libre-bodoni", Georgia, serif; color: var(--navy); }
-.ceo-text { max-width: 560px; }
-.ceo .eyebrow { display: inline-flex; align-items: center; gap: 10px; font: 600 12px var(--display); letter-spacing: .22em; text-transform: uppercase; color: var(--pink); }
-.ceo .eyebrow::before { content: ""; width: 28px; height: 1.5px; background: currentColor; }
-.ceo h2 { margin: 12px 0 0; font: 400 44px/1.08 "libre-bodoni", Georgia, "Times New Roman", serif; letter-spacing: -.01em; color: var(--navy); }
-.ceo-title { margin-top: 10px; font: 600 13px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
-.ceo-line { position: relative; margin: 28px 0 0; padding-top: 40px; font: italic 400 25px/1.45 "libre-bodoni", Georgia, serif; color: #3B0A57; }
-.ceo-line::before { content: "\201C"; position: absolute; top: 0; left: 50%; transform: translateX(-50%); font: 400 64px/.8 "libre-bodoni", Georgia, serif; color: var(--pink); }
-.follow { display: grid; gap: 14px; justify-items: center; }
-.follow > span { font: 600 12px var(--display); letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
-.socials { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
-.soc { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: var(--navy);
-  border: 1px solid rgba(74, 10, 110, .14); box-shadow: 0 4px 14px -6px rgba(74, 10, 110, .25); transition: transform .15s, background .15s, color .15s; }
+/* ---------- about the CEO and social links: a compact founder card (type: Libre Bodoni via Adobe Fonts) ---------- */
+.about { padding: 44px 0; margin-top: 28px; background: transparent; }
+.ceo-card { max-width: 760px; margin: 0 auto; display: grid; grid-template-columns: 96px 1fr; gap: 20px; align-items: center; background: #fff;
+  border: 1px solid var(--line); border-radius: 20px; padding: 22px; box-shadow: 0 14px 34px -22px rgba(74, 10, 110, .35); }
+.ceo-photo, .ceo-mono { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; object-position: center 22%; display: block;
+  box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--pink-soft); background: #EFE3EA; }
+.ceo-mono { display: grid; place-items: center; font: 400 34px "libre-bodoni", Georgia, serif; color: var(--navy); }
+.ceo-text .eyebrow { font: 600 11px var(--display); letter-spacing: .2em; text-transform: uppercase; color: var(--pink); }
+.ceo-text h2 { margin: 4px 0 0; font: 400 26px/1.15 "libre-bodoni", Georgia, "Times New Roman", serif; color: var(--navy); }
+.ceo-title { margin-top: 2px; font: 600 12px var(--display); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ceo-line { margin: 10px 0 0; font: italic 400 17px/1.45 "libre-bodoni", Georgia, serif; color: #3B0A57; }
+.ceo-line::before { content: "\201C"; color: var(--pink); margin-right: 2px; } .ceo-line::after { content: "\201D"; color: var(--pink); margin-left: 1px; }
+.follow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.follow > span { font: 600 11px var(--display); letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+.wrap > .follow { justify-content: center; margin: 0; }
+.socials { display: flex; gap: 8px; flex-wrap: wrap; }
+.soc { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: var(--navy);
+  border: 1px solid rgba(74, 10, 110, .14); transition: transform .15s, background .15s, color .15s; }
 .soc:hover, .soc:focus-visible { transform: translateY(-2px); color: #fff; }
-.soc svg { width: 20px; height: 20px; fill: currentColor; }
+.soc svg { width: 17px; height: 17px; fill: currentColor; }
 .soc-whatsapp:hover { background: #25D366; border-color: #25D366; } .soc-tiktok:hover { background: #111; border-color: #111; }
 .soc-instagram:hover { background: #D62976; border-color: #D62976; } .soc-facebook:hover { background: #1877F2; border-color: #1877F2; }
 .soc-snapchat:hover { background: #FFFC00; border-color: #FFFC00; color: #111; } .soc-x:hover { background: #111; border-color: #111; }
 .foot .socials { justify-content: flex-start; }
-.foot .soc { width: 38px; height: 38px; background: rgba(255, 255, 255, .08); color: #fff; border-color: rgba(255, 255, 255, .18); box-shadow: none; }
-.foot .soc svg { width: 17px; height: 17px; }
-@media (min-width: 820px) {
-  .ceo { grid-template-columns: 300px 1fr; gap: 72px; text-align: left; justify-items: start; align-items: center; }
-  .ceo-frame, .ceo-photo, .ceo-mono { width: 280px; }
-  .ceo-photo, .ceo-mono { height: 350px; }
-  .ceo h2 { font-size: 56px; }
-  .ceo-line { font-size: 28px; }
-  .ceo-line::before { left: 0; transform: none; }
-  .about-inner { justify-items: center; }
+.foot .soc { background: rgba(255, 255, 255, .08); color: #fff; border-color: rgba(255, 255, 255, .18); }
+@media (max-width: 520px) {
+  .ceo-card { grid-template-columns: 72px 1fr; gap: 14px; padding: 16px; align-items: start; }
+  .ceo-photo, .ceo-mono { width: 72px; height: 72px; }
+  .ceo-text h2 { font-size: 22px; }
+  .ceo-line { font-size: 16px; }
 }
 
 /* ---------- order on WhatsApp ---------- */
@@ -394,3 +387,37 @@ select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; p
 .co-bar .err:empty { display: none; }
 .co-bar #pay { box-shadow: 0 10px 24px -10px rgba(214, 8, 94, .6); font-size: 18px; padding: 16px; }
 .pay-note svg { width: 15px; height: 15px; }
+
+/* ---------- product cards: photo on top, like the shop PC's Sell page ---------- */
+.products .grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 20px; }
+.card { padding: 0; gap: 0; overflow: hidden; border: 1px solid rgba(74, 10, 110, .07); border-radius: 18px; background: #fff;
+  box-shadow: 0 1px 2px rgba(74, 10, 110, .05), 0 10px 24px -16px rgba(74, 10, 110, .28); transition: transform .18s, box-shadow .18s, border-color .18s; }
+.card:hover { transform: translateY(-3px); border-color: rgba(214, 8, 94, .35); box-shadow: 0 2px 4px rgba(74, 10, 110, .05), 0 18px 34px -18px rgba(214, 8, 94, .45); }
+.card.picked { border-color: rgba(214, 8, 94, .45); }
+.card .thumb { height: auto; aspect-ratio: 1 / 1; margin: 0; border-radius: 0; }
+.card .thumb.has-photo { background: #F6EEF2; }
+.card .thumb img { transition: transform .35s ease; }
+.card:hover .thumb img { transform: scale(1.045); }
+.badge { position: absolute; top: 10px; left: 10px; z-index: 1; background: rgba(255, 255, 255, .94); color: var(--navy); font: 700 11px var(--display);
+  letter-spacing: .03em; padding: 5px 9px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+.badge.in { left: auto; right: 10px; background: var(--pink); color: #fff; }
+.cbody { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.card .name { padding: 0; font: 600 15.5px/1.3 var(--text); color: var(--ink); flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.6em; }
+.card .price { padding: 0; font: 800 19px var(--display); color: var(--pink); }
+.card select.size { margin: 0; border-radius: 10px; padding: 8px; }
+.one-size { font-size: 13px; color: var(--muted); }
+.card .add { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 4px; background: var(--navy); color: #fff; border: 0; border-radius: 12px; padding: 10px 0; font-weight: 700; transition: background .15s; }
+.card .add svg { width: 16px; height: 16px; }
+.card .add:hover { background: var(--pink); color: #fff; }
+.card .stepper { margin-top: 4px; border-radius: 12px; overflow: hidden; }
+.card .stepper button { border-radius: 0; padding: 8px 0; }
+.card .in-basket { display: none; }
+@media (max-width: 560px) {
+  .products .grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .cbody { padding: 10px 10px 12px; }
+  .card .name { font-size: 14px; }
+  .card .price { font-size: 17px; }
+  .badge { top: 8px; left: 8px; font-size: 10px; padding: 4px 7px; }
+  .badge.in { right: 8px; }
+  .card .add { font-size: 14px; }
+}
