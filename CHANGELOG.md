@@ -1,5 +1,15 @@
 # Changes
 
+## 0.0.5
+- **Delivery.** Website orders for delivery show the address and landmark, and say "Pay on delivery".
+  Take payment with **Delivered: take payment**, or **Delivered to customer** for orders paid online.
+- **+ Delivery** on Sell adds the agreed delivery fee to any sale. It picks up the fee for the
+  customer's area, and the fee isn't taxed (same as the website).
+- **Settings > Website delivery**: pickup only, a fee for each area, one flat fee, free delivery, or a fee agreed
+  by phone. Shared with the staff phone app and the website.
+- Collecting a website delivery order now charges exactly the website's total (the fee was being taxed).
+- Delivery fees are left out of best sellers. The Settings screen is tidier.
+
 ## 0.0.4
 - **Product sizes.** In Products, add sizes to a product (like Small, Medium, Large or A4, A3), each with its
   own price. On Sell, tapping the product asks which size; the receipt shows e.g. "Pizza box (Large)".

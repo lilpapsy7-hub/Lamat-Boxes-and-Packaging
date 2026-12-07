@@ -78,7 +78,18 @@ CREATE TABLE IF NOT EXISTS web_orders (
 """
 
 DEFAULT_SETTINGS = {"shop_name": "My Shop", "tax_rate": "10"}
-SYNCED_SETTINGS = ("shop_name", "tax_rate")
+SYNCED_SETTINGS = ("shop_name", "tax_rate", "delivery")
+JSON_SETTINGS = ("delivery",)  # kept as text here, sent as an object (the phone app and website read it)
+
+# Delivery: a sale line with this product_uid is a delivery fee, not a product. It isn't taxed.
+DELIVERY_UID = "delivery"
+DELIVERY_MODES = {
+    "off": "No delivery, pickup only",
+    "areas": "A fee for each area",
+    "flat": "One flat fee",
+    "free": "Free delivery",
+    "rider": "Fee varies: agree it by phone",
+}
 
 # Columns added for syncing between PCs. Every shared row carries a uid that is the same on
 # every PC, the time it last changed (UTC), the PC that changed it, and a local change
@@ -218,6 +229,25 @@ class CartLine:
     def line_total(self) -> Decimal:
         return self.price * self.quantity
 
+    @property
+    def is_delivery(self) -> bool:
+        return self.product_uid == DELIVERY_UID
+
+
+def delivery_line(fee: str, area: str = "") -> CartLine:
+    value = parse_money(fee, "The delivery fee")
+    if value <= 0:
+        raise ShopError("Type the delivery fee, like 25.")
+    area = area.strip()
+    return CartLine(None, f"Delivery ({area})" if area else "Delivery", value, 1, DELIVERY_UID)
+
+
+def cart_totals(cart, tax_rate: Decimal):
+    """Subtotal, tax and total for a cart. Delivery fees are added but not taxed, as on the website."""
+    goods = calculate_totals(((l.price, l.quantity) for l in cart if not l.is_delivery), tax_rate)
+    fees = sum((l.line_total for l in cart if l.is_delivery), Decimal("0.00")).quantize(CENT, ROUND_HALF_UP)
+    return goods[0] + fees, goods[1], goods[2] + fees
+
 
 class ShopDB:
     def __init__(self, path: str | Path | None = None):
@@ -307,6 +337,40 @@ class ShopDB:
         self.conn.execute("UPDATE settings SET value = ? WHERE key = ?", (str(value), key))
         self._touch("settings", key, "key")
         self.conn.commit()
+
+    # ---------- website delivery ----------
+    def delivery_options(self) -> dict:
+        """{mode, flat_fee, areas:[{name, fee}]}, the same shape the phone app and website use."""
+        try:
+            d = json.loads(self.get_setting("delivery") or "null")
+        except ValueError:
+            d = None
+        if not isinstance(d, dict) or d.get("mode") not in DELIVERY_MODES:
+            return {"mode": "off", "flat_fee": "0", "areas": []}
+        d.setdefault("flat_fee", "0")
+        d["areas"] = [a for a in d.get("areas") or [] if isinstance(a, dict) and a.get("name")]
+        return d
+
+    def set_delivery_options(self, mode: str, flat_fee: str = "", areas_text: str = ""):
+        """areas_text: one area per line, like 'Osu 20'."""
+        if mode not in DELIVERY_MODES:
+            raise ShopError("Pick a delivery option.")
+        value = {"mode": mode, "flat_fee": "0", "areas": []}
+        if mode == "flat":
+            value["flat_fee"] = str(parse_money(flat_fee, "The delivery fee"))
+        if mode == "areas":
+            import re
+            for raw in areas_text.splitlines():
+                line = raw.strip()
+                if not line:
+                    continue
+                m = re.match(r"^(.*?)[\s:,\-–]+(?:GHS|GH₵|₵)?\s*(\d+(?:\.\d{1,2})?)$", line, re.I)
+                if not m or not m.group(1).strip():
+                    raise ShopError(f'"{line}" needs an area name and a fee, like "Osu 20".')
+                value["areas"].append({"name": m.group(1).strip()[:60], "fee": str(parse_money(m.group(2)))})
+            if not value["areas"]:
+                raise ShopError('Add at least one area, like "Osu 20".')
+        self.set_setting("delivery", json.dumps(value))
 
     @property
     def tax_rate(self) -> Decimal:
@@ -460,7 +524,7 @@ class ShopDB:
         if payment not in PAYMENT_METHODS:
             raise ShopError("Pick how the customer paid.")
         tax_rate = self.tax_rate
-        subtotal, tax, total = calculate_totals(((l.price, l.quantity) for l in cart), tax_rate)
+        subtotal, tax, total = cart_totals(cart, tax_rate)
         given = change = None
         if payment == "Cash":
             if cash_given is None or str(cash_given).strip() == "":
@@ -578,7 +642,13 @@ class ShopDB:
         q = self.conn.execute
         for r in q("SELECT * FROM settings WHERE lseq > ? AND updated_at != ''", (after_lseq,)):
             if r["key"] in SYNCED_SETTINGS:
-                out.append(self._rec("setting", r["key"], r, {"value": r["value"]}))
+                value = r["value"]
+                if r["key"] in JSON_SETTINGS:
+                    try:
+                        value = json.loads(value)
+                    except ValueError:
+                        continue
+                out.append(self._rec("setting", r["key"], r, {"value": value}))
         for r in q("SELECT * FROM staff WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("staff", r["uid"], r, {k: r[k] for k in
                                  ("name", "role", "pin_salt", "pin_hash", "active")}))
@@ -641,8 +711,11 @@ class ShopDB:
         row = self.conn.execute("SELECT * FROM settings WHERE key = ?", (key,)).fetchone()
         if not self._newer(rec, row):
             return False
-        self.conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (key, rec["data"]["value"]))
-        self.conn.execute("UPDATE settings SET value = ? WHERE key = ?", (rec["data"]["value"], key))
+        value = rec["data"]["value"]
+        if key in JSON_SETTINGS:
+            value = json.dumps(value)
+        self.conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (key, value))
+        self.conn.execute("UPDATE settings SET value = ? WHERE key = ?", (value, key))
         self._stamp("settings", "key", key, rec)
         return True
 

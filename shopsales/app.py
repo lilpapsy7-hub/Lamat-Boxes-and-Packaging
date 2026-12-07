@@ -7,8 +7,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .db import (CURRENCY, PAYMENT_METHODS, CartLine, Product, ShopDB, ShopError, Staff,
-                 calculate_totals, money)
+from .db import (CURRENCY, DELIVERY_MODES, PAYMENT_METHODS, CartLine, Product, ShopDB, ShopError, Staff,
+                 cart_totals, delivery_line, money)
 from .sync import fetch_photo, photo_cache_path, prepare_photo, sync_now, upload_photo
 from . import __version__, theme, updater
 from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
@@ -415,6 +415,7 @@ class SellTab(ttk.Frame):
         self.category = ttk.Combobox(bar, state="readonly", width=14)
         self.category.pack(side="left", padx=(6, 0))
         self.category.bind("<<ComboboxSelected>>", lambda _e: self.draw_products())
+        ttk.Button(bar, text="+ Delivery", style="Ghost.TButton", command=self.add_delivery).pack(side="left", padx=(8, 0))
 
         # product buttons sit straight on a canvas, so the bags-and-boxes pattern shows between them
         self.pcanvas = canvas = tk.Canvas(left, highlightthickness=1, highlightbackground=theme.LINE,
@@ -605,7 +606,16 @@ class SellTab(ttk.Frame):
         return True
 
     def totals(self):
-        return calculate_totals(((l.price, l.quantity) for l in self.cart), self.app.db.tax_rate)
+        return cart_totals(self.cart, self.app.db.tax_rate)
+
+    def add_delivery(self):
+        """Add the delivery fee agreed with the customer (replaces any delivery fee already in the cart)."""
+        order = self.app.db.get_web_order(self.ringing) if self.ringing else {}
+        dialog = DeliveryFeeDialog(self, self.app.db.delivery_options(), order.get("delivery") or None)
+        if dialog.result is None:
+            return
+        self.cart = [l for l in self.cart if not l.is_delivery] + [dialog.result]
+        self.draw_cart(select=dialog.result.name)
 
     def draw_cart(self, select=None):
         frame = self.table.master
@@ -635,8 +645,10 @@ class SellTab(ttk.Frame):
             return
         cash_given, reference = dialog.result
         if self.ringing:
-            ref = self.app.db.get_web_order(self.ringing).get("reference", "")
-            reference = " · ".join(x for x in (f"Web order {ref}", reference) if x)
+            o = self.app.db.get_web_order(self.ringing)
+            dl = o.get("delivery") or {}
+            where = f"Delivered to {dl.get('area') + ': ' if dl.get('area') else ''}{dl.get('address', '')}" if dl else ""
+            reference = " · ".join(x for x in (f"Web order {o.get('reference', '')}", where, reference) if x)[:400]
         sale_id = self.app.db.record_sale(self.app.user, self.cart, method, cash_given, reference,
                                           web_order_uid=self.ringing)
         self.cart.clear()
@@ -644,6 +656,110 @@ class SellTab(ttk.Frame):
         self.draw_cart()
         self.app.request_sync()
         ReceiptDialog(self, self.app.db.get_sale(sale_id), self.app.db.get_setting("shop_name"))
+
+
+class DeliveryFeeDialog(simpledialog.Dialog):
+    """Ask for the delivery fee. Offers the owner's area fees when there are some."""
+    def __init__(self, master, options: dict, order_delivery: dict | None):
+        self.options, self.order_delivery = options, order_delivery
+        super().__init__(master, title="Delivery fee")
+
+    def body(self, frame):
+        ttk.Label(frame, text="Delivery fee", font=BIG).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        r = 1
+        dl = self.order_delivery
+        if dl:
+            ttk.Label(frame, text=f"{dl.get('area') + ': ' if dl.get('area') else ''}{dl.get('address', '')}",
+                      wraplength=320, foreground=MUTED, justify="left").grid(row=r, column=0, columnspan=2, sticky="w")
+            r += 1
+        self.areas = {a["name"]: a["fee"] for a in self.options.get("areas", [])}
+        self.area = ttk.Combobox(frame, values=list(self.areas), width=24)
+        ttk.Label(frame, text="Area (optional)").grid(row=r, column=0, sticky="w", pady=(8, 0))
+        self.area.grid(row=r, column=1, sticky="w", padx=6, pady=(8, 0))
+        self.area.bind("<<ComboboxSelected>>", lambda _e: self.fill_fee())
+        r += 1
+        ttk.Label(frame, text=f"Fee agreed ({CURRENCY})").grid(row=r, column=0, sticky="w", pady=(6, 0))
+        self.fee = ttk.Entry(frame, width=12)
+        self.fee.grid(row=r, column=1, sticky="w", padx=6, pady=(6, 0))
+        if dl and dl.get("area"):
+            self.area.set(dl["area"])
+        if dl and dl.get("fee") and dl.get("fee") not in ("0", "0.00"):
+            self.fee.insert(0, dl["fee"])
+        elif self.options.get("mode") == "flat":
+            self.fee.insert(0, self.options.get("flat_fee", ""))
+        else:
+            self.fill_fee()
+        ttk.Label(frame, text="Not taxed. Replaces any delivery fee already in the cart.", foreground=MUTED).grid(
+            row=r + 1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        return self.fee
+
+    def fill_fee(self):
+        fee = self.areas.get(self.area.get())
+        if fee:
+            self.fee.delete(0, tk.END)
+            self.fee.insert(0, fee)
+
+    def validate(self):
+        try:
+            self.line = delivery_line(self.fee.get(), self.area.get())
+        except ShopError as e:
+            messagebox.showerror("Check this", str(e), parent=self)
+            return False
+        return True
+
+    def apply(self):
+        self.result = self.line
+
+
+class DeliveryOptionsDialog(simpledialog.Dialog):
+    """The owner's website delivery options (shared with the phone app and the website)."""
+    def __init__(self, master, db: ShopDB):
+        self.db = db
+        super().__init__(master, title="Website delivery")
+
+    def body(self, frame):
+        d = self.db.delivery_options()
+        self.mode = tk.StringVar(value=d["mode"])
+        for i, (k, text) in enumerate(DELIVERY_MODES.items()):
+            ttk.Radiobutton(frame, text=text, value=k, variable=self.mode, command=self.show).grid(
+                row=i, column=0, columnspan=2, sticky="w", pady=1)
+        n = len(DELIVERY_MODES)
+        self.flat_box = ttk.Frame(frame)
+        ttk.Label(self.flat_box, text=f"Delivery fee ({CURRENCY})").pack(side="left")
+        self.flat = ttk.Entry(self.flat_box, width=10)
+        self.flat.pack(side="left", padx=6)
+        if d.get("flat_fee") not in (None, "", "0", "0.00"):
+            self.flat.insert(0, d["flat_fee"])
+        self.flat_box.grid(row=n, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.areas_box = ttk.Frame(frame)
+        ttk.Label(self.areas_box, text='Areas and fees, one per line, like "Osu 20"').pack(anchor="w")
+        self.areas = tk.Text(self.areas_box, width=34, height=7, font=(theme.FONT, 10), relief="solid", bd=1)
+        self.areas.pack(fill="x")
+        self.areas.insert("1.0", "\n".join(f"{a['name']} {a['fee']}" for a in d.get("areas", [])))
+        self.areas_box.grid(row=n + 1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Label(frame, text="The website shows this within a minute of syncing.", foreground=MUTED).grid(
+            row=n + 2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.show()
+
+    def show(self):
+        (self.flat_box.grid if self.mode.get() == "flat" else self.flat_box.grid_remove)()
+        (self.areas_box.grid if self.mode.get() == "areas" else self.areas_box.grid_remove)()
+
+    def validate(self):
+        try:
+            self.db.set_delivery_options(self.mode.get(), self.flat.get(), self.areas.get("1.0", tk.END))
+        except ShopError as e:
+            messagebox.showerror("Check this", str(e), parent=self)
+            return False
+        return True
+
+
+def delivery_summary(d: dict) -> str:
+    if d["mode"] == "areas":
+        return ", ".join(f"{a['name']} {money(Decimal(a['fee']))}" for a in d["areas"]) or "A fee for each area"
+    if d["mode"] == "flat":
+        return f"{DELIVERY_MODES['flat']}: {money(Decimal(d.get('flat_fee') or '0'))}"
+    return DELIVERY_MODES[d["mode"]]
 
 
 class SizeDialog(simpledialog.Dialog):
@@ -832,7 +948,8 @@ class OrdersTab(ttk.Frame):
             self.table.insert("", tk.END, iid=o["uid"], tags=("new",) if status == "new" else (), values=(
                 _short_time(o.get("created_at", "")), o.get("reference", ""), c.get("name", ""),
                 c.get("phone", ""), money(Decimal(o.get("total", "0"))),
-                f"Paid ({o.get('payment', '')})" if o.get("paid") else "Pay at shop", label))
+                f"Paid ({o.get('payment', '')})" if o.get("paid") else
+                ("Pay on delivery" if o.get("delivery") else "Pay at shop"), label))
         for iid in keep:
             if self.table.exists(iid):
                 self.table.selection_set(iid)
@@ -855,13 +972,21 @@ class OrdersTab(ttk.Frame):
                  f"Customer: {c.get('name', '')}", f"Phone:    {c.get('phone', '')}"]
         if c.get("note"):
             lines.append(f"Note:     {c['note']}")
+        dl = o.get("delivery")
+        if dl:
+            lines += ["", "DELIVERY" + (f" to {dl['area']}" if dl.get("area") else ""), dl.get("address", "")]
+            if dl.get("mode") == "rider":
+                lines.append("Fee not included: agree it by phone, then click + Delivery on Sell.")
+        else:
+            lines += ["", "Pickup at the shop"]
         lines.append("")
         for i in o.get("items", []):
             left, right = f"{i['quantity']} x {i['name']}", money(Decimal(i["line_total"]))
             lines.append(f"{left:<{max(len(left) + 1, 32 - len(right))}}{right}")
         tot = money(Decimal(o.get("total", "0")))
         lines += ["", f"{'TOTAL':<{32 - len(tot)}}{tot}",
-                  f"Paid online by {o.get('payment', '')}" if o.get("paid") else "Not paid yet: customer pays at the shop"]
+                  f"Paid online by {o.get('payment', '')}" if o.get("paid") else
+                  ("Not paid yet: customer pays on delivery" if dl else "Not paid yet: customer pays at the shop")]
         if o.get("status") != "new":
             lines += ["", f"{o.get('status', '').capitalize()} by {o.get('handled_by', '')} "
                           f"at {str(o.get('handled_at', '')).replace('T', ' ')[:16]}"]
@@ -870,10 +995,10 @@ class OrdersTab(ttk.Frame):
         if o.get("status") != "new":
             return
         if o.get("paid"):
-            ttk.Button(self.btns, text="Handed over to customer", style="Pink.TButton",
+            ttk.Button(self.btns, text="Delivered to customer" if dl else "Handed over to customer", style="Pink.TButton",
                        command=lambda: self.finish(o, "collected")).pack(fill="x")
         else:
-            ttk.Button(self.btns, text="Collected: take payment", style="Pink.TButton",
+            ttk.Button(self.btns, text="Delivered: take payment" if dl else "Collected: take payment", style="Pink.TButton",
                        command=lambda: self.ring(o)).pack(fill="x")
             ttk.Button(self.btns, text="Cancel order", style="Ghost.TButton",
                        command=lambda: self.finish(o, "cancelled")).pack(fill="x", pady=(6, 0))
@@ -1288,18 +1413,31 @@ class SettingsTab(ttk.Frame):
         ttk.Label(shop, text="Tax rate (%)").grid(row=1, column=0, sticky="w")
         self.tax = ttk.Entry(shop, width=8)
         self.tax.grid(row=1, column=1, sticky="w", padx=6, pady=3)
-        ttk.Button(shop, text="Save", command=self.save_shop).grid(row=2, column=1, sticky="w", padx=6, pady=4)
-        ttk.Button(shop, text="Check for updates", style="Ghost.TButton",
-                   command=lambda: app.check_for_update(quiet=False)).grid(row=3, column=1, sticky="w", padx=6)
+        ttk.Button(shop, text="Save", command=self.save_shop).grid(row=1, column=1, sticky="e", padx=6, pady=3)
         ttk.Label(shop, text=f"Version {__version__}\nSales are saved on this PC in:\n{app.db.path}", foreground=MUTED).grid(
-            row=0, column=2, rowspan=3, padx=20, sticky="w")
+            row=0, column=2, rowspan=2, padx=20, sticky="w")
+        ttk.Button(shop, text="Check for updates", style="Pink.TButton",
+                   command=lambda: app.check_for_update(quiet=False)).grid(row=0, column=3, rowspan=2, sticky="e")
+        shop.columnconfigure(3, weight=1)
 
-        share = ttk.LabelFrame(self, text="Sharing sales between PCs", padding=8)
-        share.pack(fill="x", pady=(8, 0))
+        row2 = ttk.Frame(self)
+        row2.pack(fill="x", pady=(8, 0))
+        row2.columnconfigure(0, weight=1, uniform="r2")
+        row2.columnconfigure(1, weight=1, uniform="r2")
+        share = ttk.LabelFrame(row2, text="Sharing sales between PCs", padding=8)
+        share.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
         self.sync_info = ttk.Label(share, justify="left")
-        self.sync_info.pack(side="left", anchor="w")
-        ttk.Button(share, text="Sync now", command=self.sync_now).pack(side="right")
-        ttk.Button(share, text="Set up sharing…", command=lambda: SyncDialog(self, app)).pack(side="right", padx=6)
+        self.sync_info.pack(anchor="w")
+        sbtn = ttk.Frame(share)
+        sbtn.pack(anchor="w", pady=(6, 0))
+        ttk.Button(sbtn, text="Set up sharing…", command=lambda: SyncDialog(self, app)).pack(side="left")
+        ttk.Button(sbtn, text="Sync now", command=self.sync_now).pack(side="left", padx=6)
+
+        deliv = ttk.LabelFrame(row2, text="Website delivery", padding=8)
+        deliv.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        self.deliv_info = ttk.Label(deliv, justify="left", wraplength=420)
+        self.deliv_info.pack(anchor="w")
+        ttk.Button(deliv, text="Change delivery options…", command=self.change_delivery).pack(anchor="w", pady=(6, 0))
 
         staff = ttk.LabelFrame(self, text="Staff", padding=8)
         staff.pack(fill="both", expand=True, pady=8)
@@ -1316,15 +1454,20 @@ class SettingsTab(ttk.Frame):
         self.s_role.pack(side="left", padx=4)
         ttk.Button(add, text="Add person", command=self.add_staff).pack(side="left", padx=4)
 
-        self.table = ttk.Treeview(staff, columns=("name", "role", "active"), show="headings", height=8)
+        self.table = ttk.Treeview(staff, columns=("name", "role", "active"), show="headings", height=4)
         for c, t in (("name", "Name"), ("role", "Role"), ("active", "Can sign in")):
             self.table.heading(c, text=t)
         self.table.pack(fill="both", expand=True, pady=6)
         row = ttk.Frame(staff)
-        row.pack(fill="x")
+        row.pack(fill="x", side="bottom", before=self.table)
         ttk.Button(row, text="Turn sign-in on/off", command=self.toggle).pack(side="left")
         ttk.Button(row, text="Reset PIN", command=self.reset_pin).pack(side="left", padx=4)
         self.refresh()
+
+    def change_delivery(self):
+        DeliveryOptionsDialog(self, self.app.db)
+        self.deliv_info.config(text=delivery_summary(self.app.db.delivery_options()))
+        self.app.request_sync()
 
     def refresh(self):
         self.shop_name.delete(0, tk.END)
@@ -1332,6 +1475,7 @@ class SettingsTab(ttk.Frame):
         self.tax.delete(0, tk.END)
         self.tax.insert(0, self.app.db.get_setting("tax_rate"))
         self.show_sync_status()
+        self.deliv_info.config(text=delivery_summary(self.app.db.delivery_options()))
         self.table.delete(*self.table.get_children())
         self.staff = {s.id: s for s in self.app.db.list_staff()}
         for s in self.staff.values():
