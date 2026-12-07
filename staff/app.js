@@ -677,6 +677,8 @@ function renderToday() {
       <button class="btn ghost wide" id="momoset">${momoSetting().number ? "Change MoMo number" : "Set up MoMo payments"}</button></div>
     <div class="panel"><h3>Message after an order</h3><div class="muted" style="margin-bottom:10px">${esc(contactSummary())}</div>
       <button class="btn ghost wide" id="contactset">Edit the message and contact details</button></div>
+    <div class="panel"><h3>WhatsApp order alerts</h3><div id="walist" class="muted">Loading…</div>
+      <button class="btn ghost wide" id="waadd">Add a staff member</button></div>
     <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
       <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>
     <div class="panel"><h3>Devices and security</h3><div class="muted" style="margin-bottom:10px">Add a phone or PC with a one-time join code, remove a lost phone, and see every change made to the shop.</div>
@@ -684,7 +686,7 @@ function renderToday() {
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
   if (owner) {
-    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos();
+    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos(); waPanel();
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
   }
   document.querySelector(".cartbar")?.remove();
@@ -821,6 +823,66 @@ function contactSheet() {
     bg.remove();
     renderMain(); backgroundSync();
     toast("Saved. The website shows it within a minute.");
+  };
+}
+
+/* ------------------------------------------------------------ WhatsApp order alerts (owner only) */
+// New website orders go to staff on WhatsApp through the free CallMeBot service. Each person gets their own
+// key from the bot; the keys are kept on the server by the shop-notify function and never come back to the app.
+async function notifyCall(action, body = {}) {
+  let res;
+  try {
+    res = await fetch(`${ONLINE_URL}/functions/v1/shop-notify/${action}`, {
+      method: "POST",
+      headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, device_key: S.key, session: ownerToken() }),
+    });
+  } catch (e) { throw new Error("No internet. Try again when you're online."); }
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || `Something went wrong (${res.status}).`);
+  return out;
+}
+function waListHtml(people) {
+  if (!people.length) return `<div style="margin-bottom:10px">No one yet. Add staff and every new website order is sent to their WhatsApp.</div>`;
+  return people.map(p => `<div class="waitem"><div><b>${esc(p.name)}</b><small>${esc(p.phone)}${p.last_error ? ` · <span class="werr">Last message failed: ${esc(p.last_error)}</span>` : p.last_sent_at ? " · Working" : ""}</small></div>
+    <button class="btn ghost" data-watest="${esc(p.id)}">Test</button><button class="btn ghost" data-wadel="${esc(p.id)}" aria-label="Remove">✕</button></div>`).join("");
+}
+async function waPanel(people) {
+  const box = document.getElementById("walist");
+  if (!box) return;
+  document.getElementById("waadd").onclick = waSheet;
+  try { if (!people) people = (await notifyCall("list")).people || []; }
+  catch (e) { box.textContent = e.message; return; }
+  box.innerHTML = waListHtml(people);
+  box.querySelectorAll("[data-watest]").forEach(b => (b.onclick = async () => {
+    b.disabled = true;
+    try { waPanel((await notifyCall("test", { id: b.dataset.watest })).people); toast("Test sent. Check WhatsApp."); }
+    catch (e) { b.disabled = false; toast(e.message); }
+  }));
+  box.querySelectorAll("[data-wadel]").forEach(b => (b.onclick = async () => {
+    if (!confirm("Stop sending website orders to this person?")) return;
+    try { waPanel((await notifyCall("remove", { id: b.dataset.wadel })).people); } catch (e) { toast(e.message); }
+  }));
+}
+function waSheet() {
+  const bg = sheet(`<h2>WhatsApp order alerts</h2>
+    <p class="muted">On the staff member's phone, do this once:</p>
+    <ol class="wasteps"><li>Open <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">CallMeBot's WhatsApp page</a> and save the bot's number in their contacts.</li>
+      <li>Send the bot this message on WhatsApp: <b>I allow callmebot to send me messages</b></li>
+      <li>The bot replies with an API key. Type it below.</li></ol>
+    <label>Name</label><input id="wname" placeholder="e.g. Ama">
+    <label>Their WhatsApp number</label><input id="wphone" type="tel" inputmode="tel" placeholder="024 123 4567">
+    <label>API key from the bot</label><input id="wkey" autocomplete="off" inputmode="numeric" placeholder="e.g. 123456">
+    <p class="error" id="werr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Add and send a test</button></div>`);
+  bg.querySelector("#cancel").onclick = () => bg.remove();
+  bg.querySelector("#ok").onclick = async () => {
+    const ok = bg.querySelector("#ok"), err = bg.querySelector("#werr");
+    err.textContent = ""; ok.disabled = true; ok.textContent = "Sending a test…";
+    try {
+      const out = await notifyCall("add", { name: bg.querySelector("#wname").value, phone: bg.querySelector("#wphone").value, apikey: bg.querySelector("#wkey").value });
+      bg.remove(); waPanel(out.people); toast("Added. A test message is on its way to their WhatsApp.");
+    } catch (e) { err.textContent = e.message; ok.disabled = false; ok.textContent = "Add and send a test"; }
   };
 }
 

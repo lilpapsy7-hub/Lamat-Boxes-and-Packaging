@@ -290,3 +290,10 @@ nav.tabs button.on { border-bottom-color: #F6A814; }
 .chip.momo { background: #FFF4CC; color: #7A5B00; }
 .omomo { margin: 8px 0 2px; font-size: .9rem; }
 .omomo small { display: block; margin-top: 2px; }
+
+/* WhatsApp order alerts */
+.waitem { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line, #eee); }
+.waitem small { display: block; color: var(--muted, #777); }
+.waitem .werr { color: #B0044C; }
+.waitem .btn { padding: 6px 10px; margin: 0; }
+.wasteps { padding-left: 20px; margin: 4px 0 10px; line-height: 1.5; }
