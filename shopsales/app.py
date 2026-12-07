@@ -13,7 +13,7 @@ from .db import (CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMEN
 from . import receipt as receipts
 from . import sync as online
 from .sync import fetch_photo, photo_cache_path, prepare_photo, sync_now, upload_photo
-from . import __version__, theme, updater
+from . import __version__, cards, theme, updater
 from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
 
 SYNC_EVERY_MS = 60_000
@@ -757,8 +757,9 @@ class SellTab(ttk.Frame):
         canvas.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
-        canvas.bind("<Configure>", lambda _e: self.layout_products())
-        self.product_buttons: list[ttk.Button] = []
+        canvas.bind("<Configure>", lambda _e: self._resized())
+        self.products: list[Product] = []
+        self._cards: dict = {}  # drawn product cards, by what they show
 
         # right: cart
         self.ringing: str | None = None  # the website order being paid for, if any
@@ -832,25 +833,15 @@ class SellTab(ttk.Frame):
         self.draw_cart()
 
     def draw_products(self):
-        for b in self.product_buttons:
-            b.destroy()
         cat = self.category.get()
-        products = self.app.db.list_products(search=self.search.get(),
-                                             category="" if cat in ("", "All") else cat)
-        self.empty_msg = "" if products else (
+        self.products = self.app.db.list_products(search=self.search.get(),
+                                                  category="" if cat in ("", "All") else cat)
+        self.empty_msg = "" if self.products else (
             "No products yet. The owner can add them in the Products tab."
             if not self.search.get() else "No products match.")
-        self.product_buttons = []
-        for p in products:
-            img = self.app.photo(p.image, 58, when_ready=self._photo_arrived)
-            price = f"from {money(p.price)}" if p.sizes else money(p.price)
-            if p.stock is not None:
-                price += "  ·  Sold out" if p.stock <= 0 else f"  ·  {p.stock} left"
-            b = ttk.Button(self.pcanvas, text=f"{p.name}\n{price}", style="Product.TButton",
-                           command=lambda p=p: self.add(p))
-            if img is not None:
-                b.configure(image=img, compound="top")
-            self.product_buttons.append(b)
+        for p in self.products:
+            if p.image:
+                self.app.photo(p.image, 1, when_ready=self._photo_arrived)  # starts the download if needed
         self.layout_products()
 
     def _photo_arrived(self):
@@ -865,25 +856,55 @@ class SellTab(ttk.Frame):
 
             self.after(300, redraw)
 
+    def _resized(self):
+        # a window being dragged bigger sends many sizes: draw once it settles
+        if getattr(self, "_resize_job", None):
+            self.after_cancel(self._resize_job)
+        self._resize_job = self.after(120, self.layout_products)
+
+    def _card(self, p: Product, width: int, hover: bool = False):
+        from PIL import ImageTk
+        photo = photo_cache_path(self.app.db.path, p.image) if p.image else None
+        if photo is not None and not photo.exists():
+            photo = None
+        price = f"from {money(p.price)}" if p.sizes else money(p.price)
+        level = self.app.db.low_stock_level
+        key = (p.name, price, str(photo), p.stock if p.stock is None or p.stock <= level else "ok" + str(p.stock),
+               level, width, hover)
+        img = self._cards.get(key)
+        if img is None:
+            img = ImageTk.PhotoImage(cards.render(p.name, price, photo, width, p.stock, level, hover))
+            if len(self._cards) > 600:
+                self._cards.clear()
+            self._cards[key] = img
+        return img
+
     def layout_products(self):
+        self._resize_job = None
         c = self.pcanvas
         w = max(c.winfo_width(), 200)
-        gap = 10
-        bh = 150 if any(str(b.cget("image")) for b in self.product_buttons) else 96
+        gap = 6  # the cards carry their own shadow margin
         cols = max(self.COLUMNS, int((w - gap) // (self.TILE + gap)))
-        bw = (w - gap * (cols + 1)) / cols
-        ttk.Style(self).configure("Product.TButton", wraplength=max(60, int(bw - 20)))
-        rows = (len(self.product_buttons) + cols - 1) // cols
+        bw = int((w - gap * (cols + 1)) / cols)
+        bh = cards.card_height(bw)
+        products = getattr(self, "products", [])
+        rows = (len(products) + cols - 1) // cols
         height = max(c.winfo_height(), int(gap + rows * (bh + gap)))
         c.delete("all")
         theme.draw_pattern(c, w, height, seed=11)
         if self.empty_msg:
             c.create_rectangle(20, 20, w - 20, 70, fill=WHITE, outline=theme.LINE)
             c.create_text(w / 2, 45, text=self.empty_msg, fill=theme.INK, font=(theme.FONT, 10))
-        for i, b in enumerate(self.product_buttons):
+        for i, p in enumerate(products):
             r, col = divmod(i, cols)
-            c.create_window(gap + col * (bw + gap), gap + r * (bh + gap), window=b, anchor="nw",
-                            width=bw, height=bh)
+            tag = f"card{i}"
+            c.create_image(gap + col * (bw + gap), gap + r * (bh + gap), image=self._card(p, bw), anchor="nw",
+                           tags=(tag, "card"))
+            c.tag_bind(tag, "<Button-1>", lambda _e, p=p: self.add(p))
+            c.tag_bind(tag, "<Enter>", lambda _e, p=p, t=tag: (c.itemconfigure(t, image=self._card(p, bw, True)),
+                                                               c.configure(cursor="hand2")))
+            c.tag_bind(tag, "<Leave>", lambda _e, p=p, t=tag: (c.itemconfigure(t, image=self._card(p, bw)),
+                                                               c.configure(cursor="")))
         c.configure(scrollregion=(0, 0, w, height))
 
     def add(self, product: Product):
@@ -2817,6 +2838,8 @@ def self_test(marker: str) -> int:
         theme.load_fonts()
         theme.apply_style(root)
         theme.logo(root).pack()
+        # product cards: Pillow's fonts and drawing must work inside the app
+        tk.Label(root, image=ImageTk.PhotoImage(cards.render("Gift box", "GHS 10.00", None, 180, 3), master=root))
         root.update()
         root.destroy()
         latest = updater._latest_from_page()  # the update check must work from a Windows .exe too

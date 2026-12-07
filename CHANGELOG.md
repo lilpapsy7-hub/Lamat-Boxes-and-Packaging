@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.1
+- **New product cards on Sell.** Each product's photo fills the top of its card, edge to edge, with the name and
+  price underneath, rounded corners and a soft shadow. Products without a photo show their initials on a soft
+  lilac tile. Stock shows as a small badge on the photo ("4 left", "Sold out"), and the card lights up pink
+  under the pointer.
+
 ## 0.3.0
 - **Stock counts.** Type how many of a product are on the shelf (Products, "In stock"). Every sale on any PC or
   phone takes it down, and undoing a sale puts it back. Sell shows "4 left" or "Sold out" on each product, and
