@@ -675,6 +675,8 @@ function renderToday() {
       <button class="btn ghost wide" id="delset">Change delivery options</button></div>
     <div class="panel"><h3>Website MoMo payments</h3><div class="muted" style="margin-bottom:10px">${esc(momoSummary())}</div>
       <button class="btn ghost wide" id="momoset">${momoSetting().number ? "Change MoMo number" : "Set up MoMo payments"}</button></div>
+    <div class="panel"><h3>Message after an order</h3><div class="muted" style="margin-bottom:10px">${esc(contactSummary())}</div>
+      <button class="btn ghost wide" id="contactset">Edit the message and contact details</button></div>
     <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
       <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>
     <div class="panel"><h3>Devices and security</h3><div class="muted" style="margin-bottom:10px">Add a phone or PC with a one-time join code, remove a lost phone, and see every change made to the shop.</div>
@@ -682,7 +684,7 @@ function renderToday() {
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
   if (owner) {
-    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; wirePromos();
+    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos();
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
   }
   document.querySelector(".cartbar")?.remove();
@@ -785,6 +787,40 @@ function momoSheet() {
     bg.remove();
     renderMain(); backgroundSync();
     toast(number ? "Saved. The website offers MoMo within a minute." : "MoMo payments switched off on the website.");
+  };
+}
+
+/* ------------------------------------------------------------ message after an order (owner only) */
+// Stored as the "contact" setting: {thanks, phone, whatsapp}. The website shows it on the thank-you page.
+const DEFAULT_THANKS = "Your order has been received. We appreciate your business and will be in touch shortly.";
+function contactSetting() {
+  const v = setting("contact", null);
+  return v && typeof v === "object" ? v : { thanks: "", phone: "", whatsapp: "" };
+}
+function contactSummary() {
+  const c = contactSetting();
+  return `“${c.thanks || DEFAULT_THANKS}”${c.phone ? ` · Call ${c.phone}` : ""}${c.whatsapp ? ` · WhatsApp ${c.whatsapp}` : ""}`;
+}
+function contactSheet() {
+  const c = contactSetting();
+  const bg = sheet(`<h2>Message after an order</h2>
+    <p class="muted">Customers see this on the thank-you page after they order, with their order number and what happens next.</p>
+    <label>Thank-you message</label><textarea id="cthanks" rows="3" maxlength="240" placeholder="${esc(DEFAULT_THANKS)}">${esc(c.thanks)}</textarea>
+    <label>Shop phone number (for a Call button)</label><input id="cphone" type="tel" inputmode="tel" value="${esc(c.phone)}" placeholder="024 000 0000">
+    <label>WhatsApp number (for a WhatsApp button)</label><input id="cwa" type="tel" inputmode="tel" value="${esc(c.whatsapp)}" placeholder="024 000 0000">
+    <p class="error" id="cerr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
+  bg.querySelector("#cancel").onclick = () => bg.remove();
+  bg.querySelector("#ok").onclick = () => {
+    const v = { thanks: bg.querySelector("#cthanks").value.trim().slice(0, 240), phone: bg.querySelector("#cphone").value.trim().slice(0, 20), whatsapp: bg.querySelector("#cwa").value.trim().slice(0, 20) };
+    for (const n of [v.phone, v.whatsapp]) if (n && n.replace(/\D/g, "").length < 9) return (bg.querySelector("#cerr").textContent = `"${n}" looks too short for a phone number.`);
+    const rec = { kind: "setting", uid: "contact", updated_at: nowUtc(), device: S.device, data: { value: v } };
+    S.records["setting:contact"] = rec;
+    S.outbox.push(rec);
+    save();
+    bg.remove();
+    renderMain(); backgroundSync();
+    toast("Saved. The website shows it within a minute.");
   };
 }
 

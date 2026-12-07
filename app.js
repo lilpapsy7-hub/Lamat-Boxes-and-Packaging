@@ -69,6 +69,7 @@ const DEMO_CATALOG = {
   shop_name: "Lamat Boxes & Packaging", tax_rate: "0",
   delivery: { mode: "areas", flat_fee: "0", areas: [{ name: "Osu", fee: "20.00" }, { name: "East Legon", fee: "30.00" }, { name: "Tema", fee: "40.00" }] },
   momo: { number: "024 000 0000", name: "Lamat Boxes and Decor", network: "MTN" },
+  contact: { phone: "024 000 0000", whatsapp: "024 000 0000", thanks: "Thank you for choosing Lamat Boxes and Decor. Your order has been received and will be handled with care." },
   products: [
     ["Shipping box, small (20 pcs)", "85.00", "Boxes"], ["Shipping box, large (10 pcs)", "120.00", "Boxes"], ["Pizza box 12\" (50 pcs)", "150.00", "Boxes"], ["Cake box with window (10 pcs)", "60.00", "Boxes"],
     ["Paper bag, pink (50 pcs)", "95.00", "Paper bags"], ["Paper bag, blue (50 pcs)", "95.00", "Paper bags"], ["Gift bag with ribbon (12 pcs)", "48.00", "Paper bags"],
@@ -365,18 +366,38 @@ function renderCheckout() {
 }
 function payLabel() { return PAY_ONLINE_NOW() ? `Pay ${money(totals(true).total)}` : `Place order · ${money(totals(true).total)}`; }
 const payWords = () => ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[payMethod] || "cash, MoMo or card";
+/* ------------------------------------------------------------ thank-you message */
+// The owner sets the shop's phone, WhatsApp and a short thank-you note in the staff app ("contact" setting).
+const contact = () => catalog.contact || {};
+const intlPhone = n => { const d = String(n || "").replace(/\D/g, ""); return d.startsWith("0") ? "233" + d.slice(1) : d; };
+function thanksHtml({ name, reference, total, items, mode, delivery, momo, method }) {
+  const c = contact(), where = delivery ? "delivery" : "pickup", rider = delivery && dset().mode === "rider";
+  const steps = mode === "paid" ? [["Payment received", `Your payment of ${CURRENCY} ${esc(total)} has been received.`], ["We prepare your order", "Our team will carefully prepare your items."],
+      ["We call you", "We will call you when your order is ready for collection, or to arrange delivery."]]
+    : mode === "momo" ? [["We check your MoMo", `We will confirm your payment, transaction ID <b>${esc(momo.txid)}</b>.`], ["We prepare your order", "Once your payment is confirmed, our team will prepare your items."],
+      [delivery ? "We deliver to you" : "Collect at the shop", delivery ? `We will call you, then deliver to <b>${esc(delivery.address)}</b>.${rider ? " The delivery fee is paid on delivery." : ""}` : "We will call you when it is ready. Please show your order number."]]
+    : [["We prepare your order", "Our team will carefully prepare your items."], ["We call you", delivery ? "We will call you to confirm and arrange delivery." : "We will call you when it is ready for collection."],
+      [delivery ? "Pay on delivery" : "Pay when you collect", `Pay <b>${CURRENCY} ${esc(total)}</b> by ${esc(method || "cash, MoMo or card")}${rider ? ", plus the delivery fee confirmed when we call" : ""}.${delivery ? ` Delivery address: <b>${esc(delivery.address)}</b>.` : " Please show your order number."}`]];
+  const wa = c.whatsapp ? `https://wa.me/${intlPhone(c.whatsapp)}?text=${encodeURIComponent(`Hello ${catalog.shop_name || ""}, I just placed order ${reference}.`)}` : "";
+  return `<div class="thanks">
+    <div class="tk-top"><div class="tick">✓</div><h3>Thank you, ${esc(name)}</h3>
+      <p>${esc(c.thanks || "Your order has been received. We appreciate your business and will be in touch shortly.")}</p>
+      <div class="tk-ref"><small>Your order number</small><b>${esc(reference)}</b><small>Please keep this for your reference.</small></div></div>
+    <h4>What happens next</h4>
+    <ol class="tk-steps">${steps.map(([t, d], i) => `<li class="${mode === "paid" && i === 0 ? "on" : ""}"><b>${t}</b><span>${d}</span></li>`).join("")}</ol>
+    <h4>Your order</h4>${items}<div class="line tk-total"><b>Total</b><b>${CURRENCY} ${esc(total)}</b></div>
+    ${c.phone || wa ? `<div class="tk-help"><span>If you have any questions about your order, please contact us.</span><div class="row">${c.phone ? `<a class="btn ghost" href="tel:${esc(c.phone)}">Call us</a>` : ""}${wa ? `<a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp us</a>` : ""}</div></div>` : ""}
+    <button class="btn" data-close style="margin-top:16px">Back to the shop</button></div>`;
+}
 function placed(o, name, delivery, momo) {
   const fee = totals(true).fee;
   const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")
     + (delivery && fee > 0n ? `<div class="line"><div class="nm">Delivery${delivery.area ? ` (${esc(delivery.area)})` : ""}</div><b>${money(fee)}</b></div>` : "");
   basket = {}; saveBasket(); renderProducts(); renderCount();
-  view = "order"; $("#panel-title").textContent = "Order sent";
-  $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Thank you, ${esc(name)}!</h3>
-    <p>Your order has been sent to the shop.</p><div class="ref">${esc(o.reference)}</div>
-    <p class="muted">${momo ? `We'll check your MoMo payment (ID ${esc(momo.txid)}) and call you${delivery ? `, then deliver to: <b>${esc(delivery.address)}</b>` : " when your order is ready to collect"}.${delivery && dset().mode === "rider" ? " The delivery fee is paid on delivery." : ""}`
-      : delivery ? `We'll call you, then deliver to: <b>${esc(delivery.address)}</b>. Pay <b>${CURRENCY} ${esc(o.total)}</b> on delivery by ${payWords()}${dset().mode === "rider" ? ", plus the delivery fee we confirm when we call" : ""}.`
-      : `We'll call you when it's ready. Show this order number when you collect, and pay <b>${CURRENCY} ${esc(o.total)}</b> by ${payWords()}.`}</p></div>${items}
-    <button class="btn" data-close style="margin-top:16px">Done</button>`;
+  view = "order"; $("#panel-title").textContent = "Order received";
+  $("#panel-body").innerHTML = thanksHtml({ name, reference: o.reference, total: o.total, items, mode: momo ? "momo" : "later", delivery, momo,
+    method: ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[payMethod] });
+  $("#panel-body").scrollTop = 0;
   wirePanel();
 }
 async function showOrder(reference, tries = 0) {
@@ -388,14 +409,11 @@ async function showOrder(reference, tries = 0) {
   if (o.status === "pending" && tries < 6) return setTimeout(() => showOrder(reference, tries + 1), 2500);
   const items = (o.items || []).map(i => `<div class="line"><div class="nm">${esc(i.name)}<small>${i.quantity} × ${CURRENCY} ${esc(i.price)}</small></div><b>${CURRENCY} ${esc(i.line_total)}</b></div>`).join("");
   if (o.status === "placed") {
-    $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Order received</h3><div class="ref">${esc(o.reference)}</div>
-      <p class="muted">Pay <b>${CURRENCY} ${esc(o.total)}</b> when you collect.</p></div>${items}<button class="btn" data-close style="margin-top:16px">Done</button>`;
+    $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "later" });
   } else if (o.status === "paid") {
     basket = {}; saveBasket(); renderProducts(); renderCount();
-    $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Thank you, ${esc(o.name)}!</h3>
-      <p>Your payment of <b>${CURRENCY} ${esc(o.total)}</b> went through.</p><div class="ref">${esc(o.reference)}</div>
-      <p class="muted">Show this order number when you collect. We'll call you when it's ready.</p></div>${items}
-      <button class="btn" data-close style="margin-top:16px">Done</button>`;
+    $("#panel-title").textContent = "Order confirmed";
+    $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "paid" });
   } else if (o.status === "pending") {
     $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Payment not confirmed yet</h3>
       <p class="muted">If you approved the MoMo prompt, give it a minute. Your basket is still saved.</p><div class="ref">${esc(o.reference)}</div></div>
