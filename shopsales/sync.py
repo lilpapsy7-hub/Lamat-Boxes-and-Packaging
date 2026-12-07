@@ -104,8 +104,18 @@ def _rpc(name: str, body: dict, timeout: int = 20):
         if "at least 8" in detail:
             raise ShopError("The online sync code must be at least 8 characters.")
         raise ShopError(f"Online sync failed ({e.code}). Try again later.")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise ShopError("No internet connection. Sales are safe on this PC and will sync later.")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise _offline(e, "No internet connection. Sales are safe on this PC and will sync later.")
+
+
+def _offline(e: Exception, message: str) -> ShopError:
+    """A network failure as a message. A failed security check is not "no internet"."""
+    import ssl
+    reason = getattr(e, "reason", e)
+    if isinstance(reason, ssl.SSLError) or isinstance(e, ssl.SSLError):
+        return ShopError(f"The internet works, but this computer couldn't make a secure connection to the "
+                         f"online shop ({reason}). Update Shop Sales, or check the computer's date and time.")
+    return ShopError(message)
 
 
 def _post_function(path: str, body: dict, timeout: int = 30) -> dict:
@@ -123,8 +133,8 @@ def _post_function(path: str, body: dict, timeout: int = 30) -> dict:
         if "removed from the shop" in msg or "Unknown device" in msg:
             raise DeviceRemoved(msg)
         raise ShopError(msg or f"The online shop said no ({e.code}). Try again.")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise ShopError("No internet connection. Connect and try again.")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise _offline(e, "No internet connection. Connect and try again.")
 
 
 def device_name(db: ShopDB) -> str:
@@ -276,8 +286,8 @@ def upload_photo(key: str, session: str | None, product_uid: str, file_path: str
             raise ShopError("The photo wasn't saved: the owner's online sign-in has run out. Sign out, "
                             "then sign in again with internet on.")
         raise ShopError(msg or f"The photo couldn't be saved ({e.code}). Try again.")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise ShopError("No internet connection. Connect and try the photo again.")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise _offline(e, "No internet connection. Connect and try the photo again.")
     if not url:
         raise ShopError("The photo couldn't be saved. Try again.")
     return url

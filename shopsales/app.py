@@ -2251,6 +2251,15 @@ def self_test(marker: str) -> int:
         root.destroy()
         latest = updater._latest_from_page()  # the update check must work from a Windows .exe too
         result = f"ok {__version__} {os.path.basename(sys.executable)} latest={latest}"
+        # and a secure connection to the online shop (any answer, even "not allowed", means it worked)
+        import urllib.error
+        import urllib.request
+        from .sync import ONLINE_URL
+        try:
+            urllib.request.urlopen(ONLINE_URL + "/rest/v1/", timeout=15).close()
+        except urllib.error.HTTPError:
+            pass
+        result += " online=ok"
     except Exception as e:
         result = f"failed {type(e).__name__}: {e}"
     with open(marker, "w", encoding="utf-8") as fh:
@@ -2258,9 +2267,24 @@ def self_test(marker: str) -> int:
     return 0 if result.startswith("ok") else 1
 
 
+def use_bundled_certificates():
+    """The Mac app's own Python can't see the Mac's trusted certificates, so every secure (https)
+    connection failed and looked like "No internet". Use the certificate list shipped inside the app."""
+    import os
+    import sys
+    if sys.platform != "darwin":
+        return
+    try:
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+    except Exception:
+        pass
+
+
 def main():
     import os
     import sys
+    use_bundled_certificates()
     theme.load_fonts()  # before the first window, so the Mac sees them too
     marker = os.environ.pop("SHOPSALES_SELF_TEST", "")
     if marker:

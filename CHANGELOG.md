@@ -1,5 +1,11 @@
 # Changes
 
+## 0.2.2
+- **Mac: joining the shop and syncing now work.** The Mac app couldn't check the online shop's security
+  certificate, so every connection failed and it wrongly said "No internet connection". It now uses its own
+  certificate list. Each new version is tested on a Mac build machine with the machine's own certificates hidden.
+- When a secure connection fails, the app says so instead of "No internet connection".
+
 ## 0.2.1
 - **Shop Sales for Mac**, for Macs with an Apple chip (M1 to M4) and Intel Macs. It works like the Windows app,
   shares sales with the PCs and phones, and updates itself the same way.
