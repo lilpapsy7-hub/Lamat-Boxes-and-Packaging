@@ -291,7 +291,7 @@ function bump() { const b = $("#open-basket"); b.classList.remove("bump"); void 
 
 /* ------------------------------------------------------------ basket & checkout */
 let view = "basket";
-function openPanel(v) { view = v; $("#drawer").hidden = false; document.body.style.overflow = "hidden"; ({ basket: renderBasket, checkout: renderCheckout }[v] || (() => {}))(); }
+function openPanel(v) { view = v; $(".panel").classList.toggle("wide", v === "checkout"); $("#drawer").hidden = false; document.body.style.overflow = "hidden"; ({ basket: renderBasket, checkout: renderCheckout }[v] || (() => {}))(); }
 function closePanel() {
   $("#drawer").hidden = true; document.body.style.overflow = "";
   if (params.has("order")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
@@ -323,33 +323,50 @@ function renderCheckout() {
   $("#panel-title").textContent = "Checkout";
   payOptions(); // settle which payment choice applies before drawing
   const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
-  $("#panel-body").innerHTML = `<form id="co" novalidate>
-      ${deliveryOn() ? `<div class="choice">
+  const ls = lines(), count = ls.reduce((n, l) => n + l.qty, 0), opts = payOptions();
+  const rider = delivering() && dset().mode === "rider";
+  $("#panel-body").innerHTML = `<form id="co" class="co" novalidate>
+    <ol class="co-steps" aria-label="Checkout progress"><li class="ok">Basket</li><li class="on">Details</li><li>Confirmation</li></ol>
+    <details class="co-sum"><summary><span>Order summary <small>${count} item${count === 1 ? "" : "s"}</small></span><b>${money(totals(true).total)}</b></summary>
+      <div class="co-items">${ls.map(l => `<div class="co-item"><span class="co-ic">${iconFor(l.p.name, l.p.category)}<i>${l.qty}</i></span><span class="nm">${esc(l.label)}<small>${money(l.price)} each</small></span><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")}</div></details>
+
+    <section class="co-sec"><h3><i>1</i>${deliveryOn() ? "Delivery or pickup" : "Pickup"}</h3>
+      ${deliveryOn() ? `<div class="choice co-choice">
         <label><input type="radio" name="ff" value="pickup" ${fulfil === "pickup" ? "checked" : ""}><span><b>Pick up</b><small>Collect at the shop</small></span></label>
-        <label><input type="radio" name="ff" value="delivery" ${fulfil === "delivery" ? "checked" : ""}><span><b>Delivery</b><small>${dset().mode === "free" ? "Free" : dset().mode === "rider" ? "Fee confirmed by phone" : dset().mode === "flat" ? money(deliveryFee()) : "Fee by area"}</small></span></label></div>` : ""}
-      <p class="muted" style="margin-top:0">${delivering() ? "We'll call you, then bring your order to you." : "We'll prepare your order for collection at the shop and call you when it's ready."}${!PAYING_LATER() ? "" : delivering() ? " You pay on delivery." : " You pay when you collect."}${delivering() && dset().mode === "rider" ? " The delivery fee depends on where you are: we'll tell you when we call, and you pay it on delivery." : ""}</p>
-      ${(() => { const o = payOptions(); return o.length > 1 ? `<div class="choice${o.length > 2 ? " three" : ""}">${o.map(([v, t, sm]) =>
-        `<label><input type="radio" name="pc" value="${v}" ${payChoice === v ? "checked" : ""}><span><b>${t}</b><small>${sm}</small></span></label>`).join("")}</div>` : ""; })()}
+        <label><input type="radio" name="ff" value="delivery" ${fulfil === "delivery" ? "checked" : ""}><span><b>Delivery</b><small>${dset().mode === "free" ? "Free" : rider ? "Fee confirmed by phone" : dset().mode === "flat" ? money(deliveryFee()) : "Fee by area"}</small></span></label></div>` : ""}
+      <p class="co-hint">${delivering() ? "We'll call you, then bring your order to you." : "We'll prepare your order for collection at the shop and call you when it's ready."}${rider ? " The delivery fee depends on where you are: we'll tell you when we call, and you pay it on delivery." : ""}</p>
+      ${delivering() ? `${dset().mode === "areas" ? `<label for="ar">Delivery area</label><select id="ar" class="area"><option value="">Choose your area</option>${(dset().areas || []).map(a => `<option value="${esc(a.name)}" ${a.name === deliveryArea ? "selected" : ""}>${esc(a.name)} · ${money(toCents(a.fee))}</option>`).join("")}</select>` : ""}
+      <label for="ad">Delivery address</label><textarea id="ad" maxlength="220" placeholder="Start typing your area or street">${esc(d.address)}</textarea>
+      <label for="lm">Nearest landmark</label><input id="lm" maxlength="80" placeholder="e.g. Opposite the Shell filling station" value="${esc(d.landmark)}">` : ""}
+    </section>
+
+    <section class="co-sec"><h3><i>2</i>Your details</h3>
+      <div class="co-two"><div><label for="nm">Full name</label><input id="nm" autocomplete="name" value="${esc(d.name)}"></div>
+      <div><label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}"></div></div>
+      <label for="em">Email <small>${PAY_ONLINE_NOW() ? "(for your receipt)" : "(optional)"}</small></label><input id="em" type="email" autocomplete="email" value="${esc(d.email)}">
+      <label for="nt">Note for the shop <small>(optional)</small></label><textarea id="nt" maxlength="300" placeholder="${delivering() ? "e.g. Call when you're outside" : "e.g. I'll pick up after 5pm"}"></textarea>
+    </section>
+
+    <section class="co-sec"><h3><i>3</i>Payment</h3>
+      ${opts.length > 1 ? `<div class="choice co-choice co-pay">${opts.map(([v, t, sm]) =>
+        `<label><input type="radio" name="pc" value="${v}" ${payChoice === v ? "checked" : ""}><span><b>${t}</b><small>${sm}</small></span></label>`).join("")}</div>` : ""}
       ${PAY_MOMO_NOW() ? `<div class="momobox"><div>Send <b>${money(totals(true).total)}</b> by MoMo to</div>
         <div class="momonum">${esc(momoSet().number)}</div>
         <div>${esc(momoSet().name)}${momoSet().network ? ` · ${esc(momoSet().network)}` : ""}</div>
-        <small>Use your order name as the reference. Then type the transaction ID from your MoMo confirmation message below.${delivering() && dset().mode === "rider" ? " The delivery fee is paid separately, on delivery." : ""}</small></div>
+        <small>Use your name as the reference, then type the transaction ID from your MoMo confirmation message below.${rider ? " The delivery fee is paid separately, on delivery." : ""}</small></div>
         <label for="tx">MoMo transaction ID</label><input id="tx" autocomplete="off" placeholder="e.g. 51234567890">
         <label for="sn">MoMo number you sent from <small>(if different from your phone)</small></label><input id="sn" type="tel" inputmode="tel">` : ""}
       ${PAYING_LATER() ? `<div class="howpay"><span>How will you pay${delivering() ? " on delivery" : " when you collect"}?</span><div class="choice three">${PAY_METHODS.map(([v, t]) =>
         `<label><input type="radio" name="pm" value="${v}" ${payMethod === v ? "checked" : ""}><span><b>${t}</b></span></label>`).join("")}</div></div>` : ""}
-      <label for="nm">Your name</label><input id="nm" autocomplete="name" value="${esc(d.name)}">
-      <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
-      <label for="em">Email <small>${PAY_ONLINE_NOW() ? "(for your receipt)" : "(optional)"}</small></label><input id="em" type="email" autocomplete="email" value="${esc(d.email)}">
-      ${delivering() ? `${dset().mode === "areas" ? `<label for="ar">Delivery area</label><select id="ar" class="area"><option value="">Choose your area</option>${(dset().areas || []).map(a => `<option value="${esc(a.name)}" ${a.name === deliveryArea ? "selected" : ""}>${esc(a.name)} · ${money(toCents(a.fee))}</option>`).join("")}</select>` : ""}
-      <label for="ad">Delivery address</label><textarea id="ad" maxlength="220" placeholder="Start typing your area or street">${esc(d.address)}</textarea>
-      <label for="lm">Nearest landmark</label><input id="lm" maxlength="80" placeholder="e.g. Opposite the Shell filling station" value="${esc(d.landmark)}">` : ""}
-      <label for="nt">Note for the shop <small>(optional)</small></label><textarea id="nt" maxlength="300" placeholder="${delivering() ? "e.g. Call when you're outside" : "e.g. I'll pick up after 5pm"}"></textarea>
-      ${totalsHtml(true)}
+      ${PAY_ONLINE_NOW() ? `<p class="co-hint">You'll go to Paystack's secure page to pay with MoMo (MTN, Telecel, AirtelTigo) or card.</p>` : ""}
+    </section>
+
+    <section class="co-sec co-totals">${totalsHtml(true)}</section>
+    <div class="co-bar">
       <div class="err" id="err"></div>
       <button class="btn" id="pay" type="submit">${payLabel()}</button>
-      ${PAY_ONLINE_NOW() ? `<div class="pay-note">🔒 Pay with MoMo (MTN, Telecel, AirtelTigo) or card, through Paystack</div>` : ""}
-      <button class="btn ghost" type="button" id="back">Back to basket</button></form>`;
+      <div class="pay-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>${PAY_ONLINE_NOW() ? "Secure payment through Paystack" : "Your details are only used for this order"}</div>
+      </div><button class="btn ghost" type="button" id="back">Back to basket</button></form>`;
   $("#back").onclick = () => openPanel("basket");
   addressAssist($("#ad"));
   const rerender = change => {
