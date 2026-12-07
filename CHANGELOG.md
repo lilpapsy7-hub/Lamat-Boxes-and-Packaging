@@ -1,5 +1,10 @@
 # Changes
 
+## 0.0.7
+- Checking for updates no longer uses GitHub's limited service (60 checks an hour for each internet
+  connection), so several PCs in the shop can all check without being turned away.
+- If the check can't reach GitHub, **Check for updates** now says so instead of "You have the newest version".
+
 ## 0.0.6
 - Every PC hears about new versions, whoever is signed in: the app checks when it opens and every 2 hours
   while it stays open, and an **Update to …** button appears in the top bar for staff too.

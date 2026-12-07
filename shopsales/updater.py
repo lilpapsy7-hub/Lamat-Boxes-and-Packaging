@@ -37,22 +37,61 @@ def running_as_exe() -> bool:
     return getattr(sys, "frozen", False) and sys.platform == "win32"
 
 
-def check() -> dict | None:
-    """Returns {'version', 'url', 'notes'} when a newer .exe is available, else None. Never raises."""
+LATEST_PAGE = f"https://github.com/{REPO}/releases/latest"
+LATEST_EXE = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
+
+
+class CheckFailed(Exception):
+    """Couldn't reach GitHub, so we don't know whether there's a newer version."""
+
+
+def _latest_from_page() -> str:
+    """The newest version number, from where github.com/.../releases/latest sends us
+    (…/releases/tag/v0.0.6). This isn't the GitHub API, so it has no hourly limit: a shop
+    with several PCs behind one internet connection can check as often as it likes."""
+    req = urllib.request.Request(LATEST_PAGE, method="HEAD", headers={"User-Agent": "ShopSales-updater"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        final = resp.geturl()
+    tag = final.rstrip("/").rsplit("/", 1)[-1]
+    if "/releases/tag/" not in final or not tag:
+        raise CheckFailed("GitHub didn't say which version is newest.")
+    return tag
+
+
+def _latest_from_api() -> dict:
+    req = urllib.request.Request(LATEST, headers={"Accept": "application/vnd.github+json",
+                                                  "User-Agent": "ShopSales-updater"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read())
+
+
+def check(raise_errors: bool = False) -> dict | None:
+    """Returns {'version', 'url', 'notes', 'size'} when a newer .exe is available, else None.
+    When GitHub can't be reached: None, or CheckFailed if raise_errors."""
     try:
-        req = urllib.request.Request(LATEST, headers={"Accept": "application/vnd.github+json",
-                                                      "User-Agent": "ShopSales-updater"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            rel = json.loads(resp.read())
-        version = rel.get("tag_name", "")
-        asset = next((a for a in rel.get("assets", []) if a.get("name") == ASSET), None)
-        if asset and is_newer(version):
-            return {"version": version.lstrip("vV"), "url": asset["browser_download_url"],
-                    "size": int(asset.get("size") or 0),
-                    "notes": (rel.get("body") or "").strip()}
+        tag = _latest_from_page()
+    except Exception as first:
+        try:  # fall back on the API
+            tag = _latest_from_api().get("tag_name", "")
+        except Exception:
+            if raise_errors:
+                raise CheckFailed(f"Couldn't reach GitHub to check for updates ({first}). "
+                                  "Check the internet connection and try again.")
+            return None
+    if not is_newer(tag):
+        return None
+    upd = {"version": tag.lstrip("vV"), "url": LATEST_EXE, "notes": "", "size": 0}
+    try:  # nice to have: the release notes and exact size
+        rel = _latest_from_api()
+        if rel.get("tag_name") == tag:
+            asset = next((a for a in rel.get("assets", []) if a.get("name") == ASSET), None)
+            upd["notes"] = (rel.get("body") or "").strip()
+            if asset:
+                upd["url"] = asset["browser_download_url"]
+                upd["size"] = int(asset.get("size") or 0)
     except Exception:
         pass
-    return None
+    return upd
 
 
 def download(url: str, expected_size: int = 0) -> Path:

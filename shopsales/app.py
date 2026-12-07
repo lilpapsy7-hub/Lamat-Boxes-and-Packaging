@@ -137,7 +137,10 @@ class ShopApp(tk.Tk):
         result = {}
 
         def work():
-            result["update"] = updater.check()
+            try:
+                result["update"] = updater.check(raise_errors=not quiet)
+            except updater.CheckFailed as e:
+                result["error"] = str(e)
 
         t = threading.Thread(target=work, daemon=True)
         t.start()
@@ -155,6 +158,8 @@ class ShopApp(tk.Tk):
                 if not quiet or self._offered != upd["version"]:
                     self._offered = upd["version"]
                     self.offer_update(upd)
+            elif not quiet and result.get("error"):
+                messagebox.showwarning("Updates", result["error"], parent=self)
             elif not quiet:
                 messagebox.showinfo("Updates", f"You have the newest version ({__version__}).", parent=self)
 
@@ -1676,7 +1681,8 @@ def self_test(marker: str) -> int:
         theme.logo(root).pack()
         root.update()
         root.destroy()
-        result = f"ok {__version__} {os.path.basename(sys.executable)}"
+        latest = updater._latest_from_page()  # the update check must work from a Windows .exe too
+        result = f"ok {__version__} {os.path.basename(sys.executable)} latest={latest}"
     except Exception as e:
         result = f"failed {type(e).__name__}: {e}"
     with open(marker, "w", encoding="utf-8") as fh:
