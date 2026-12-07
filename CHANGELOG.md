@@ -14,6 +14,8 @@
 - **Customers who owe.** "Customer will pay later" sells on credit: type their name and phone, and anything they
   pay now. The new Customers who owe tab shows what each customer still owes, their history, and records
   payments (with a printable payment slip). Reports show money owed, debts repaid and discounts.
+- **More room for products on Sell.** The cart is a compact column on the right, and wide screens fit more
+  products in each row.
 - Updates now come from the shop's renamed GitHub page.
 
 ## 0.2.3

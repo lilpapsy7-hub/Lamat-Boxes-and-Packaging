@@ -130,6 +130,10 @@ def apply_style(root: tk.Tk):
     style.configure("Ghost.TButton", background=WHITE, foreground=BLUE_DARK, bordercolor=LINE,
                     lightcolor=WHITE, darkcolor=LINE)
     style.map("Ghost.TButton", background=[("active", BLUE_LIGHT)])
+    # small buttons for tight spots (the cart): no minimum width
+    style.configure("Tool.TButton", background=WHITE, foreground=BLUE_DARK, bordercolor=LINE,
+                    lightcolor=WHITE, darkcolor=LINE, padding=(6, 4), width=-1)
+    style.map("Tool.TButton", background=[("active", BLUE_LIGHT)])
 
     style.configure("TEntry", fieldbackground=WHITE, bordercolor=SOFT_EDGE, lightcolor=WHITE, padding=4)
     style.map("TEntry", bordercolor=[("focus", PINK)], lightcolor=[("focus", PINK)])

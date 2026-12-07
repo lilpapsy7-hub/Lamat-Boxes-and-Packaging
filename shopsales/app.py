@@ -720,14 +720,17 @@ class OrderPopup(tk.Toplevel):
 
 # ---------------------------------------------------------------- sell
 class SellTab(ttk.Frame):
-    COLUMNS = 3
+    COLUMNS = 3  # at least; wider screens get more
+    TILE = 180  # aim for product buttons about this wide
+    CART_W = 350
 
     def __init__(self, master, app: ShopApp):
         super().__init__(master, padding=8)
         self.app = app
         self.cart: list[CartLine] = []
-        self.columnconfigure(0, weight=3)
-        self.columnconfigure(1, weight=2)
+        # the products get the room; the cart keeps a fixed, compact width
+        self.columnconfigure(0, weight=1)
+        self.columnconfigure(1, weight=0, minsize=self.CART_W)
         self.rowconfigure(0, weight=1)
 
         # left: product picker
@@ -760,13 +763,14 @@ class SellTab(ttk.Frame):
         # right: cart
         self.ringing: str | None = None  # the website order being paid for, if any
         self.discount = ""  # as typed: '10%' or '20'
-        right = ttk.LabelFrame(self, text="Cart", padding=8)
+        right = ttk.LabelFrame(self, text="Cart", padding=8, width=self.CART_W)
         right.grid(row=0, column=1, sticky="nsew")
+        right.grid_propagate(False)  # stay compact: the products get the rest of the screen
         right.columnconfigure(0, weight=1)
         right.rowconfigure(0, weight=1)
-        self.table = ttk.Treeview(right, columns=("name", "qty", "total"), show="headings", height=10)
-        for col, text, width, anchor in (("name", "Item", 160, "w"), ("qty", "Qty", 50, "center"),
-                                         ("total", "Total", 100, "e")):
+        self.table = ttk.Treeview(right, columns=("name", "qty", "total"), show="headings", height=8)
+        for col, text, width, anchor in (("name", "Item", 170, "w"), ("qty", "Qty", 36, "center"),
+                                         ("total", "Total", 86, "e")):
             self.table.heading(col, text=text)
             self.table.column(col, width=width, anchor=anchor)
         self.table.grid(row=0, column=0, sticky="nsew")
@@ -779,15 +783,17 @@ class SellTab(ttk.Frame):
         self.qty_entry.pack(side="left")
         self.qty_entry.bind("<Return>", lambda _e: self.set_qty())
         ttk.Button(btns, text="Set", width=4, command=self.set_qty).pack(side="left", padx=(2, 8))
-        ttk.Button(btns, text="Remove", style="Ghost.TButton", command=self.remove_line).pack(side="left")
         self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_selected_qty())
         self.table.bind("<Double-1>", lambda _e: (self.qty_entry.focus_set(),
                                                    self.qty_entry.select_range(0, tk.END)))
-        ttk.Button(btns, text="Clear cart", style="Ghost.TButton", command=self.clear_cart).pack(side="right")
+
         deals = ttk.Frame(right)
         deals.grid(row=2, column=0, sticky="ew", pady=(0, 6))
-        ttk.Button(deals, text="Change price…", style="Ghost.TButton", command=self.change_price).pack(side="left")
-        ttk.Button(deals, text="Discount…", style="Ghost.TButton", command=self.ask_discount).pack(side="left", padx=4)
+        for i, (text, cmd) in enumerate((("Price", self.change_price), ("Discount", self.ask_discount),
+                                         ("Remove", self.remove_line), ("Clear", self.clear_cart))):
+            deals.columnconfigure(i, weight=1, uniform="deals")
+            ttk.Button(deals, text=text, style="Tool.TButton", command=cmd).grid(row=0, column=i, sticky="ew",
+                                                                                padx=(0 if i == 0 else 4, 0))
 
         sums = ttk.Frame(right)
         sums.grid(row=3, column=0, sticky="ew")
@@ -804,13 +810,14 @@ class SellTab(ttk.Frame):
         ttk.Label(sums, text="Total", font=BIG, foreground=PINK_DARK).grid(row=3, column=0, sticky="w", pady=(4, 0))
         self.total_lbl.grid(row=3, column=1, sticky="e", pady=(4, 0))
 
+        ttk.Label(right, text="Customer paid by", foreground=MUTED).grid(row=4, column=0, sticky="w", pady=(10, 0))
         pay = ttk.Frame(right)
-        pay.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        pay.grid(row=5, column=0, sticky="ew", pady=(2, 0))
         for i, method in enumerate(PAYMENT_METHODS):
             pay.columnconfigure(i, weight=1)
-            ttk.Button(pay, text=f"Paid by {method}", style="Pay.TButton",
+            ttk.Button(pay, text=method, style="Pay.TButton",
                        command=lambda m=method: self.charge(m)).grid(row=0, column=i, sticky="ew", padx=2)
-        ttk.Button(pay, text="Customer will pay later (owes)", style="Ghost.TButton",
+        ttk.Button(pay, text="Will pay later (owes)", style="Ghost.TButton",
                    command=self.charge_on_credit).grid(row=1, column=0, columnspan=len(PAYMENT_METHODS),
                                                        sticky="ew", padx=2, pady=(6, 0))
         self.refresh()
@@ -863,9 +870,10 @@ class SellTab(ttk.Frame):
         w = max(c.winfo_width(), 200)
         gap = 10
         bh = 150 if any(str(b.cget("image")) for b in self.product_buttons) else 96
-        bw = (w - gap * (self.COLUMNS + 1)) / self.COLUMNS
+        cols = max(self.COLUMNS, int((w - gap) // (self.TILE + gap)))
+        bw = (w - gap * (cols + 1)) / cols
         ttk.Style(self).configure("Product.TButton", wraplength=max(60, int(bw - 20)))
-        rows = (len(self.product_buttons) + self.COLUMNS - 1) // self.COLUMNS
+        rows = (len(self.product_buttons) + cols - 1) // cols
         height = max(c.winfo_height(), int(gap + rows * (bh + gap)))
         c.delete("all")
         theme.draw_pattern(c, w, height, seed=11)
@@ -873,7 +881,7 @@ class SellTab(ttk.Frame):
             c.create_rectangle(20, 20, w - 20, 70, fill=WHITE, outline=theme.LINE)
             c.create_text(w / 2, 45, text=self.empty_msg, fill=theme.INK, font=(theme.FONT, 10))
         for i, b in enumerate(self.product_buttons):
-            r, col = divmod(i, self.COLUMNS)
+            r, col = divmod(i, cols)
             c.create_window(gap + col * (bw + gap), gap + r * (bh + gap), window=b, anchor="nw",
                             width=bw, height=bh)
         c.configure(scrollregion=(0, 0, w, height))
@@ -954,7 +962,7 @@ class SellTab(ttk.Frame):
         self._may_change_prices()
         i = self._selected_index()
         if i is None:
-            raise ShopError("Select an item in the cart first, then click Change price.")
+            raise ShopError("Select an item in the cart first, then click Price.")
         line = self.cart[i]
         if line.is_delivery:
             raise ShopError("To change the delivery fee, click + Delivery again.")
@@ -1019,7 +1027,7 @@ class SellTab(ttk.Frame):
         if not self.cart:
             self.discount = ""
         for line in self.cart:
-            name = line.name + (f"  (was {money(line.list_price)})" if line.list_price is not None else "")
+            name = line.name + ("  (new price)" if line.list_price is not None else "")
             iid = self.table.insert("", tk.END, values=(name, line.quantity, money(line.line_total)))
             if select is not None and select in (line.product_id, line.name):
                 self.table.selection_set(iid)
