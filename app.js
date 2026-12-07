@@ -421,7 +421,7 @@ function thanksHtml({ name, reference, total, items, mode, delivery, momo, metho
     <ol class="tk-steps">${steps.map(([t, d], i) => `<li class="${mode === "paid" && i === 0 ? "on" : ""}"><b>${t}</b><span>${d}</span></li>`).join("")}</ol>
     <h4>Your order</h4>${items}<div class="line tk-total"><b>Total</b><b>${CURRENCY} ${esc(total)}</b></div>
     <div id="tkhelp">${helpHtml(reference)}</div>
-    <button class="btn" data-close style="margin-top:16px">Back to the shop</button></div>`;
+    <button class="btn" data-close style="margin-top:16px">Back to the shop</button><p class="tk-copy">© ${new Date().getFullYear()} Lamat Boxes and Decor. All rights reserved.</p></div>`;
 }
 function helpHtml(reference) {
   const c = contact();
@@ -567,6 +567,7 @@ function renderBooking() {
 
 /* ------------------------------------------------------------ start */
 $("#logo").innerHTML = LOGO;
+$("#year").textContent = new Date().getFullYear();
 $("#logo-foot").innerHTML = LOGO;
 $("#open-basket").onclick = () => openPanel("basket");
 $("#search").oninput = e => { filter.search = e.target.value; renderProducts(); };
