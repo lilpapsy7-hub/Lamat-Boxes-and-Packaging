@@ -542,10 +542,12 @@ function renderToday() {
         ${waiting.has(s.uid) ? `<div class="pending">Waiting to send</div>` : ""}${s.data.voided ? `<div class="void">Undone</div>` : ""}</span><b>${moneyNice(toCents(s.data.total))}</b></div>`).join("")
       : `<div class="muted">No sales yet today.</div>`}</div>
     ${owner ? `<div class="panel"><h3>Website delivery</h3><div class="muted" style="margin-bottom:10px">${esc(deliverySummary())}</div>
-      <button class="btn ghost wide" id="delset">Change delivery options</button></div>` : ""}
+      <button class="btn ghost wide" id="delset">Change delivery options</button></div>
+    <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
+      <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>` : ""}
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
-  if (owner) document.getElementById("delset").onclick = deliverySheet;
+  if (owner) { document.getElementById("delset").onclick = deliverySheet; wirePromos(); }
   document.querySelector(".cartbar")?.remove();
   document.querySelectorAll("#main .sale[data-u]").forEach(el => (el.onclick = () => {
     const bg = sheet(`<h2>Receipt</h2><div class="receipt">${esc(receiptText(S.records["sale:" + el.dataset.u]))}</div>
@@ -609,6 +611,99 @@ function deliverySheet() {
     bg.remove();
     renderMain(); backgroundSync();
     toast("Saved. The website shows it within a minute.");
+  };
+}
+
+/* ------------------------------------------------------------ website promotions (owner only) */
+// Records of kind "promo": {title, text, type: image|video|youtube, url, path, link, active, deleted, created_at}.
+// Files go to the shop's public "promos" storage through the shop-media function (it checks the sync code).
+const MAX_UPLOAD = 50 * 1024 * 1024;
+const promos = () => all("promo").filter(r => !r.data.deleted).sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
+function savePromo(uid, data) {
+  const rec = { kind: "promo", uid, updated_at: nowUtc(), device: S.device, data };
+  S.records["promo:" + uid] = rec;
+  S.outbox.push(rec);
+  save();
+}
+function promoListHtml() {
+  const list = promos();
+  if (!list.length) return `<div class="muted" style="margin-bottom:10px">No promotions yet. Add a flyer picture, a short video, or a YouTube link and it shows on the website.</div>`;
+  return list.map(r => { const d = r.data;
+    const thumb = d.type === "image" ? `<img src="${esc(d.url)}" alt="">` : `<span class="vid">${d.type === "youtube" ? "YouTube" : "Video"}</span>`;
+    return `<div class="promoitem${d.active ? "" : " off"}">${thumb}<div class="pi"><b>${esc(d.title || (d.type === "image" ? "Flyer" : "Video"))}</b><small>${d.active ? "Showing on the website" : "Hidden"}</small></div>
+      <button class="btn ghost" data-ptog="${r.uid}">${d.active ? "Hide" : "Show"}</button><button class="btn ghost" data-pdel="${r.uid}" aria-label="Remove">✕</button></div>`; }).join("");
+}
+function wirePromos() {
+  document.getElementById("promoadd").onclick = promoSheet;
+  document.querySelectorAll("[data-ptog]").forEach(b => (b.onclick = () => {
+    const r = S.records["promo:" + b.dataset.ptog];
+    savePromo(r.uid, { ...r.data, active: !r.data.active });
+    renderMain(); backgroundSync();
+  }));
+  document.querySelectorAll("[data-pdel]").forEach(b => (b.onclick = () => {
+    const r = S.records["promo:" + b.dataset.pdel];
+    if (!confirm("Remove this promotion from the website for good?")) return;
+    savePromo(r.uid, { ...r.data, active: false, deleted: true });
+    if (r.data.path) media("delete", { path: r.data.path }).catch(() => {});
+    renderMain(); backgroundSync();
+  }));
+}
+async function media(action, body) {
+  let res;
+  try {
+    res = await fetch(`${ONLINE_URL}/functions/v1/shop-media/${action}`, {
+      method: "POST",
+      headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, code: S.code }),
+    });
+  } catch (e) { throw new Error("No internet. Try again when you're online."); }
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || `Upload failed (${res.status}).`);
+  return out;
+}
+function promoSheet() {
+  const bg = sheet(`<h2>Add a promotion</h2>
+    <div class="modes"><label><input type="radio" name="pt" value="file" checked> Picture or video from this phone</label>
+      <label><input type="radio" name="pt" value="youtube"> YouTube link</label></div>
+    <div id="pt-file"><label>Flyer picture or short video (up to 50 MB)</label><input id="pfile" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"></div>
+    <div id="pt-yt" hidden><label>YouTube link</label><input id="pyt" inputmode="url" placeholder="https://youtu.be/..."></div>
+    <label>Title (optional)</label><input id="ptitle" maxlength="80" placeholder="e.g. 10% off pizza boxes this week">
+    <label>Short text (optional)</label><textarea id="ptext" rows="2" maxlength="200"></textarea>
+    <label>Button link (optional)</label><input id="plink" inputmode="url" placeholder="https://wa.me/233...">
+    <p class="error" id="perr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Add to website</button></div>`);
+  const $b = q => bg.querySelector(q);
+  const kind = () => bg.querySelector('input[name="pt"]:checked').value;
+  bg.querySelectorAll('input[name="pt"]').forEach(r => (r.onchange = () => { $b("#pt-file").hidden = kind() !== "file"; $b("#pt-yt").hidden = kind() !== "youtube"; }));
+  $b("#cancel").onclick = () => bg.remove();
+  $b("#ok").onclick = async () => {
+    const err = t => ($b("#perr").textContent = t);
+    const link = $b("#plink").value.trim();
+    if (link && !/^https:\/\/\S+$/i.test(link)) return err("The button link must start with https://");
+    const base = { title: $b("#ptitle").value.trim(), text: $b("#ptext").value.trim(), link, active: true, deleted: false,
+                   created_at: localStamp(), added_by: user.data.name };
+    const uid = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : Date.now().toString(16) + Math.random().toString(16).slice(2);
+    if (kind() === "youtube") {
+      const u = $b("#pyt").value.trim();
+      if (!/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)[A-Za-z0-9_-]{11}/.test(u)) return err("Paste a YouTube link, like https://youtu.be/abc123XYZ_0");
+      savePromo(uid, { ...base, type: "youtube", url: u, path: "" });
+    } else {
+      const f = $b("#pfile").files[0];
+      if (!f) return err("Choose a picture or video first.");
+      if (f.size > MAX_UPLOAD) return err("That file is over 50 MB. For a long video, put it on YouTube and paste the link instead.");
+      const btn = $b("#ok"); btn.disabled = true; btn.textContent = "Uploading…";
+      try {
+        const s = await media("sign", { type: f.type });
+        let put;
+        try { put = await fetch(s.upload_url, { method: "PUT", headers: { "Content-Type": f.type, apikey: ONLINE_KEY }, body: f }); }
+        catch (e) { throw new Error("The upload stopped. Check your internet and try again."); }
+        if (!put.ok) throw new Error(`The upload failed (${put.status}). Try a smaller file.`);
+        savePromo(uid, { ...base, type: f.type.startsWith("video/") ? "video" : "image", url: s.public_url, path: s.path });
+      } catch (e) { btn.disabled = false; btn.textContent = "Add to website"; return err(e.message); }
+    }
+    bg.remove();
+    renderMain(); backgroundSync();
+    toast("Added. It shows on the website within a minute.");
   };
 }
 

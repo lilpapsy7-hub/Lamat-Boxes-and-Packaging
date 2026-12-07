@@ -156,7 +156,7 @@ async function loadCatalog() {
   $("#foot-name").textContent = catalog.shop_name;
   for (const k of Object.keys(basket)) if (!lineFor(k, 1)) delete basket[k]; // sold out, removed or size gone
   saveBasket();
-  renderChips(); renderProducts(); renderCount();
+  renderPromos(); renderChips(); renderProducts(); renderCount();
 }
 function renderChips() {
   const cats = [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
@@ -164,6 +164,31 @@ function renderChips() {
     `<button data-c="${esc(c)}" class="${c === filter.category ? "on" : ""}">${c ? esc(c) : "Everything"}</button>`).join("");
   $("#chips").querySelectorAll("button").forEach(b => (b.onclick = () => { filter.category = b.dataset.c; renderChips(); renderProducts(); }));
 }
+/* ------------------------------------------------------------ promotions */
+// Flyers and videos the owner adds in the staff app. Files must come from the shop's promos storage;
+// videos can also be YouTube links.
+const promoFile = u => typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) ? u : "";
+function youTubeId(u) {
+  const m = String(u || "").match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : "";
+}
+const safeLink = u => /^https:\/\/[^\s"'<>]+$/i.test(String(u || "")) ? u : "";
+function promoMedia(p) {
+  if (p.type === "image" && promoFile(p.url)) return `<a href="${esc(promoFile(p.url))}" target="_blank" rel="noopener"><img src="${esc(promoFile(p.url))}" alt="${esc(p.title || "Promotion")}" loading="lazy"></a>`;
+  if (p.type === "video" && promoFile(p.url)) return `<video src="${esc(promoFile(p.url))}" controls playsinline preload="metadata"></video>`;
+  if (p.type === "youtube" && youTubeId(p.url)) return `<iframe src="https://www.youtube-nocookie.com/embed/${youTubeId(p.url)}" title="${esc(p.title || "Video")}" loading="lazy" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+  return "";
+}
+function renderPromos() {
+  const list = (catalog.promos || []).map(p => ({ p, media: promoMedia(p) })).filter(x => x.media);
+  const el = $("#promos");
+  el.hidden = !list.length;
+  if (!list.length) { el.innerHTML = ""; return; }
+  el.innerHTML = `<h2 class="cat-title">Offers &amp; news<small>${list.length} ${list.length === 1 ? "promotion" : "promotions"}</small></h2>
+    <div class="promo-row">${list.map(({ p, media }) => `<article class="promo ${p.type === "image" ? "is-flyer" : "is-video"}"><div class="pm">${media}</div>
+      ${p.title || p.text || safeLink(p.link) ? `<div class="pb">${p.title ? `<h3>${esc(p.title)}</h3>` : ""}${p.text ? `<p>${esc(p.text)}</p>` : ""}${safeLink(p.link) ? `<a class="add" href="${esc(safeLink(p.link))}" target="_blank" rel="noopener">Learn more</a>` : ""}</div>` : ""}</article>`).join("")}</div>`;
+}
+
 // Product photos come from the shop's own storage; anything else is ignored.
 function photoUrl(u) {
   return typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/product-images/`) ? u : "";

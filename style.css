@@ -209,3 +209,17 @@ label small { font-weight: 400; color: var(--muted); }
 /* delivery */
 select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; padding: 11px 12px; width: 100%; background: #fff; color: var(--ink); }
 .choice + .choice { margin-top: 8px; }
+
+/* promotions */
+.promos .cat-title { margin-top: 26px; }
+.promo-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, 340px); gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; }
+.promo { scroll-snap-align: start; background: #fff; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 3px 12px rgba(20,0,40,.06); }
+.promo .pm { background: #120a1a; }
+.promo.is-flyer .pm { background: var(--mist); }
+.promo .pm img { display: block; width: 100%; max-height: 360px; object-fit: contain; }
+.promo .pm video, .promo .pm iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; background: #000; }
+.promo .pb { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
+.promo h3 { margin: 0; font-size: 17px; color: var(--navy); }
+.promo p { margin: 0; color: var(--muted); font-size: 15px; }
+.promo .add { display: block; text-align: center; text-decoration: none; border-radius: 12px; margin-top: 4px; background: #fff; color: var(--navy); border: 1.5px solid var(--navy); padding: 8px 0; font-weight: 700; }
+@media (max-width: 760px) { .promo-row { grid-auto-columns: 84%; } }
