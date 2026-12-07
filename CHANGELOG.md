@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.0
+- **New LAMAT Boxes and Decor logo** on the sign-in screen, and the gift-box mark in the top bar.
+- New .exe and window icon: the gift box and balloons with no background.
+
 ## 0.0.9
 - **Tidy tables.** Every table heading now lines up with its column (names on the left, money on the right),
   and the Website orders columns all fit, with the newest order at the top. Status shows New, Collected,

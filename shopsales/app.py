@@ -328,7 +328,7 @@ class SignInScreen(ttk.Frame):
         super().__init__(master, padding=40)
         self.app = app
         theme.logo(self).pack(pady=(40, 0))
-        ttk.Label(self, text=app.db.get_setting("shop_name"), font=TITLE, foreground=BLUE_DARK).pack(pady=(4, 4))
+        ttk.Label(self, text=app.db.get_setting("shop_name"), font=TITLE, foreground=BLUE_DARK).pack(pady=(14, 4))
         ttk.Label(self, text="Sign in to start selling").pack(pady=(0, 20))
         form = ttk.Frame(self)
         form.pack()
@@ -375,6 +375,9 @@ class MainScreen(ttk.Frame):
         self.app = app
         top = ttk.Frame(self, padding=(14, 10), style="Header.TFrame")
         top.pack(fill="x")
+        mark = theme.mark(top, 34)
+        if mark is not None:
+            mark.pack(side="left", padx=(0, 10))
         ttk.Label(top, text=app.db.get_setting("shop_name"), style="Header.TLabel").pack(side="left")
         ttk.Button(top, text="Sign out", style="Header.TButton", command=app.show_start).pack(side="right")
         role = "Owner" if app.user.is_owner else "Staff"

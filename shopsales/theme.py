@@ -186,13 +186,38 @@ def draw_pattern(c: tk.Canvas, width: int, height: int, seed: int = 7):
     c.tag_lower("bg")
 
 
+def mark(parent, size: int = 34):
+    """The gift-box mark on a white rounded tile, for the purple top bar. None if it can't load."""
+    try:
+        from PIL import Image, ImageDraw, ImageTk
+        scale = 4  # draw big, then shrink, for smooth corners
+        big = size * scale
+        tile = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+        ImageDraw.Draw(tile).rounded_rectangle((0, 0, big - 1, big - 1), radius=big // 4, fill=WHITE)
+        with Image.open(ASSETS / "icon.png") as im:
+            im = im.convert("RGBA").resize((int(big * 0.82), int(big * 0.82)), Image.LANCZOS)
+        tile.alpha_composite(im, ((big - im.width) // 2, (big - im.height) // 2))
+        tile = tile.resize((size, size), Image.LANCZOS)
+        bg = Image.new("RGBA", tile.size, HEADER)
+        bg.alpha_composite(tile)
+        photo = ImageTk.PhotoImage(bg.convert("RGB"))
+        lbl = tk.Label(parent, image=photo, bd=0, bg=HEADER)
+        lbl.image = photo
+        return lbl
+    except Exception:
+        return None
+
+
 def logo(parent, size: int = 96):
-    """The Lamat Luxe logo for the sign-in screen (drawn bags and boxes if the picture can't load)."""
+    """The LAMAT Boxes and Decor logo for the sign-in screen (drawn bags and boxes if it can't load)."""
     try:
         from PIL import Image, ImageTk
-        with Image.open(ASSETS / "lamat-luxe.png") as im:
-            im = im.convert("RGB")
-            im.thumbnail((int(size * 3.2), int(size * 2)))
+        with Image.open(ASSETS / "lamat-logo.png") as im:
+            im = im.convert("RGBA")
+            im.thumbnail((int(size * 3.2), int(size * 2.4)))
+            card = Image.new("RGBA", im.size, WHITE)
+            card.alpha_composite(im)
+            im = card.convert("RGB")
             photo = ImageTk.PhotoImage(im)
         lbl = tk.Label(parent, image=photo, bd=0, bg=WHITE)
         lbl.image = photo
