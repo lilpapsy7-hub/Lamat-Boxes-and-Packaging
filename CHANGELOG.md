@@ -1,5 +1,11 @@
 # Changes
 
+## 0.0.8
+- **New order popup.** When a website order arrives, a Lamat Luxe card pops up in the bottom-right corner,
+  above other programs, with the customer, items, total, pickup or delivery (with the address) and whether it's
+  paid. **Open order** takes you straight to it. The PC plays the Windows notification sound and the taskbar
+  button flashes until you look. Each order pops up once on every PC, whoever is signed in.
+
 ## 0.0.7
 - Checking for updates no longer uses GitHub's limited service (60 checks an hour for each internet
   connection), so several PCs in the shop can all check without being turned away.

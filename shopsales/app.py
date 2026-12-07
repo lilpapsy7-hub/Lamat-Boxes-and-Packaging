@@ -400,6 +400,7 @@ class MainScreen(ttk.Frame):
         self.tabs = tabs
         self.seen_new = app.db.new_web_orders()
         self.update_orders_title()
+        self.after(800, self.announce_orders)
 
     def show_update(self):
         if self.app.pending_update and self.update_btn is None:
@@ -414,9 +415,33 @@ class MainScreen(ttk.Frame):
         n = self.app.db.new_web_orders()
         self.tabs.tab(self.orders, text=f"  Website orders ({n})  " if n else "  Website orders  ")
         if n > self.seen_new:
-            self.app.bell()
             self.app.status.set(f"New website order! {n} waiting in the Website orders tab.")
         self.seen_new = n
+        self.announce_orders()
+
+    def announce_orders(self):
+        """Pop up each new website order once, on every PC, whoever is signed in."""
+        import json as _json
+        db = self.app.db
+        new = [o for o in db.list_web_orders() if o.get("status") == "new"]
+        raw = db.get_local("announced_orders")
+        if not raw:  # first time on this version: don't pop up orders that were already waiting
+            db.set_local("announced_orders", _json.dumps([o["uid"] for o in new]))
+            return
+        seen = set(_json.loads(raw))
+        fresh = [o for o in reversed(new) if o["uid"] not in seen]  # oldest first
+        if not fresh:
+            return
+        db.set_local("announced_orders", _json.dumps(([o["uid"] for o in new] + list(seen))[:300]))
+        OrderPopup.show(self.app, fresh, self.open_order)
+
+    def open_order(self, uid: str):
+        self.tabs.select(self.orders)
+        self.orders.show_all.set(False)
+        self.orders.refresh()
+        if self.orders.table.exists(uid):
+            self.orders.table.selection_set(uid)
+            self.orders.table.see(uid)
 
     def show_sell(self):
         self.tabs.select(self.sell)
@@ -433,6 +458,154 @@ class MainScreen(ttk.Frame):
         widget = self.nametowidget(tabs.select())
         if hasattr(widget, "refresh"):
             widget.refresh()
+
+
+# ---------------------------------------------------------------- new order popup
+class OrderPopup(tk.Toplevel):
+    """A Lamat Luxe card in the corner of the screen when a website order arrives. It stays on top
+    of other programs, plays the Windows notification sound and flashes the taskbar button."""
+    queue: list = []
+    current: "OrderPopup | None" = None
+    WIDTH = 380
+
+    @classmethod
+    def show(cls, app, orders: list, on_open):
+        cls.queue += [(app, o, on_open) for o in orders]
+        if cls.current is None:
+            cls._next()
+        elif cls.current.winfo_exists():
+            cls.current.more.config(text=f"+{len(cls.queue)} more")
+
+    @classmethod
+    def _next(cls):
+        cls.current = None
+        while cls.queue:
+            app, order, on_open = cls.queue.pop(0)
+            if order.get("status", "new") == "new":
+                cls.current = cls(app, order, on_open, waiting=len(cls.queue))
+                return
+
+    def __init__(self, app, order: dict, on_open, waiting: int = 0):
+        super().__init__(app)
+        self.app, self.order, self.on_open = app, order, on_open
+        self.title("New website order")
+        self.configure(bg=theme.HEADER, padx=2, pady=2)  # a purple frame around the card
+        self.resizable(False, False)
+        self.attributes("-topmost", True)
+        theme.set_icon(self)
+        self.protocol("WM_DELETE_WINDOW", self.later)
+        c, dl = order.get("customer", {}), order.get("delivery") or None
+
+        head = tk.Frame(self, bg=theme.HEADER, padx=16, pady=12)
+        head.pack(fill="x")
+        tk.Label(head, text="🎁", bg=theme.HEADER, fg=WHITE, font=(theme.FONT, 20)).pack(side="left")
+        words = tk.Frame(head, bg=theme.HEADER)
+        words.pack(side="left", padx=10)
+        tk.Label(words, text="New website order", bg=theme.HEADER, fg=WHITE, font=(theme.HEAD, 15, "bold")).pack(anchor="w")
+        tk.Label(words, text=f"{order.get('reference', '')} · {_short_time(order.get('created_at', ''))}",
+                 bg=theme.HEADER, fg=theme.HEADER_TEXT, font=(theme.FONT, 9)).pack(anchor="w")
+
+        body = tk.Frame(self, bg=WHITE, padx=16, pady=12)
+        body.pack(fill="both")
+        tk.Label(body, text=c.get("name", "A customer"), bg=WHITE, fg=theme.INK, font=(theme.HEAD, 14, "bold")).pack(anchor="w")
+        if c.get("phone"):
+            tk.Label(body, text=c["phone"], bg=WHITE, fg=MUTED, font=(theme.FONT, 10)).pack(anchor="w")
+
+        chips = tk.Frame(body, bg=WHITE)
+        chips.pack(anchor="w", pady=(8, 6))
+        if dl:
+            self._chip(chips, "Delivery" + (f" · {dl['area']}" if dl.get("area") else ""), theme.PINK_LIGHT, PINK_DARK)
+        else:
+            self._chip(chips, "Pickup at the shop", theme.BLUE_LIGHT, theme.HEADER)
+        if order.get("paid"):
+            self._chip(chips, f"Paid online · {order.get('payment', '')}".rstrip(" ·"), "#E3F4E8", "#1E7A3C")
+        else:
+            self._chip(chips, "Pay on delivery" if dl else "Pay at the shop", "#FFF1D6", "#8A5A00")
+        if dl and dl.get("address"):
+            tk.Label(body, text=dl["address"], bg=WHITE, fg=theme.INK, font=(theme.FONT, 10), wraplength=self.WIDTH - 40,
+                     justify="left").pack(anchor="w", pady=(0, 6))
+
+        items = order.get("items", [])
+        box = tk.Frame(body, bg=theme.BACKDROP, padx=10, pady=8)
+        box.pack(fill="x")
+        for i in items[:5]:
+            row = tk.Frame(box, bg=theme.BACKDROP)
+            row.pack(fill="x")
+            tk.Label(row, text=f"{i.get('quantity', 1)} × {i.get('name', '')}", bg=theme.BACKDROP, fg=theme.INK,
+                     font=(theme.FONT, 10)).pack(side="left")
+            tk.Label(row, text=money(Decimal(str(i.get("line_total", "0")))), bg=theme.BACKDROP, fg=theme.INK,
+                     font=(theme.FONT, 10)).pack(side="right")
+        if len(items) > 5:
+            tk.Label(box, text=f"and {len(items) - 5} more…", bg=theme.BACKDROP, fg=MUTED, font=(theme.FONT, 9)).pack(anchor="w")
+        tot = tk.Frame(body, bg=WHITE)
+        tot.pack(fill="x", pady=(8, 0))
+        tk.Label(tot, text="Total", bg=WHITE, fg=PINK_DARK, font=(theme.HEAD, 13, "bold")).pack(side="left")
+        tk.Label(tot, text=money(Decimal(str(order.get("total", "0")))), bg=WHITE, fg=PINK_DARK,
+                 font=(theme.HEAD, 15, "bold")).pack(side="right")
+        if c.get("note"):
+            tk.Label(body, text=f"“{c['note']}”", bg=WHITE, fg=MUTED, font=(theme.FONT, 9, "italic"),
+                     wraplength=self.WIDTH - 40, justify="left").pack(anchor="w", pady=(6, 0))
+
+        btns = tk.Frame(self, bg=WHITE, padx=16, pady=12)
+        btns.pack(fill="x")
+        ttk.Button(btns, text="Open order", style="Pink.TButton", command=self.open).pack(side="right")
+        ttk.Button(btns, text="Later", style="Ghost.TButton", command=self.later).pack(side="right", padx=8)
+        self.more = tk.Label(btns, text=f"+{waiting} more" if waiting else "", bg=WHITE, fg=MUTED, font=(theme.FONT, 9))
+        self.more.pack(side="left")
+        self.bind("<Escape>", lambda _e: self.later())
+        self.bind("<Return>", lambda _e: self.open())
+
+        # bottom-right corner, above the taskbar
+        self.update_idletasks()
+        w, h = max(self.WIDTH, self.winfo_reqwidth()), self.winfo_reqheight()
+        x, y = self.winfo_screenwidth() - w - 24, self.winfo_screenheight() - h - 72
+        self.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
+        self.lift()
+        self.after(50, self.alert)
+
+    @staticmethod
+    def _chip(parent, text, bg, fg):
+        tk.Label(parent, text=text, bg=bg, fg=fg, font=(theme.FONT, 9, "bold"), padx=8, pady=2).pack(side="left", padx=(0, 6))
+
+    def alert(self):
+        """Sound and taskbar flash on Windows; a plain bell elsewhere."""
+        try:
+            import sys
+            if sys.platform == "win32":
+                import ctypes
+                import winsound
+                winsound.MessageBeep(0x40)  # the Windows notification sound
+
+                class FLASHWINFO(ctypes.Structure):
+                    _fields_ = [("cbSize", ctypes.c_uint), ("hwnd", ctypes.c_void_p), ("dwFlags", ctypes.c_uint),
+                                ("uCount", ctypes.c_uint), ("dwTimeout", ctypes.c_uint)]
+                for win in (self.app, self):
+                    hwnd = int(win.wm_frame(), 16)
+                    info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 0x3 | 0xC, 0, 0)  # flash until looked at
+                    ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
+            else:
+                self.bell()
+        except Exception:
+            pass
+
+    def open(self):
+        app, uid, on_open = self.app, self.order["uid"], self.on_open
+        self.destroy()
+        app.deiconify()
+        app.lift()
+        app.focus_force()
+        try:
+            on_open(uid)
+        except tk.TclError:
+            pass  # the screen changed (signed out) since the order arrived
+        app.after(400, OrderPopup._next)
+
+    def later(self):
+        self._close()
+
+    def _close(self):
+        self.destroy()
+        OrderPopup._next()
 
 
 # ---------------------------------------------------------------- sell
