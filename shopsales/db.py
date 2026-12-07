@@ -69,6 +69,20 @@ CREATE TABLE IF NOT EXISTS sale_items (
     line_total  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
+CREATE TABLE IF NOT EXISTS debt_payments (
+    uid             TEXT PRIMARY KEY,
+    created_at      TEXT NOT NULL,
+    staff_uid       TEXT NOT NULL DEFAULT '',
+    staff_name      TEXT NOT NULL DEFAULT '',
+    customer        TEXT NOT NULL,
+    customer_phone  TEXT NOT NULL DEFAULT '',
+    amount          TEXT NOT NULL,
+    payment         TEXT NOT NULL,
+    note            TEXT NOT NULL DEFAULT '',
+    updated_at      TEXT NOT NULL DEFAULT '',
+    device          TEXT NOT NULL DEFAULT '',
+    lseq            INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS web_orders (
     uid         TEXT PRIMARY KEY,
     updated_at  TEXT NOT NULL DEFAULT '',
@@ -78,8 +92,9 @@ CREATE TABLE IF NOT EXISTS web_orders (
 );
 """
 
-DEFAULT_SETTINGS = {"shop_name": "My Shop", "tax_rate": "10"}
-SYNCED_SETTINGS = ("shop_name", "tax_rate", "delivery")
+DEFAULT_SETTINGS = {"shop_name": "My Shop", "tax_rate": "10", "low_stock": "5", "staff_discounts": "1",
+                    "receipt_footer": "Thank you for shopping with us!"}
+SYNCED_SETTINGS = ("shop_name", "tax_rate", "delivery", "low_stock", "staff_discounts", "receipt_footer")
 JSON_SETTINGS = ("delivery",)  # kept as text here, sent as an object (the phone app and website read it)
 
 # Delivery: a sale line with this product_uid is a delivery fee, not a product. It isn't taxed.
@@ -102,10 +117,14 @@ MIGRATIONS = {
               "lseq INTEGER NOT NULL DEFAULT 0"],
     "products": ["uid TEXT", "updated_at TEXT NOT NULL DEFAULT ''", "device TEXT NOT NULL DEFAULT ''",
                  "lseq INTEGER NOT NULL DEFAULT 0", "image TEXT NOT NULL DEFAULT ''",
-                 "sizes TEXT NOT NULL DEFAULT '[]'"],
+                 "sizes TEXT NOT NULL DEFAULT '[]'",
+                 # stock: the count the owner last typed ('' = not counted) and when; sales since then come off it
+                 "stock TEXT NOT NULL DEFAULT ''", "stock_at TEXT NOT NULL DEFAULT ''"],
     "sales": ["uid TEXT", "staff_uid TEXT", "updated_at TEXT NOT NULL DEFAULT ''",
-              "device TEXT NOT NULL DEFAULT ''", "lseq INTEGER NOT NULL DEFAULT 0"],
-    "sale_items": ["product_uid TEXT"],
+              "device TEXT NOT NULL DEFAULT ''", "lseq INTEGER NOT NULL DEFAULT 0",
+              "discount TEXT NOT NULL DEFAULT '0.00'", "customer TEXT NOT NULL DEFAULT ''",
+              "customer_phone TEXT NOT NULL DEFAULT ''", "owed TEXT NOT NULL DEFAULT '0.00'"],
+    "sale_items": ["product_uid TEXT", "list_price TEXT"],
 }
 
 
@@ -222,6 +241,7 @@ class Product:
     hidden: bool
     image: str = ""  # public web address of the product photo, '' when there is none
     sizes: tuple = ()  # ((size name, price), ...); empty when the product has one size
+    stock: int | None = None  # how many are left, None when the shop doesn't count this product
 
     def line(self, size: str | None = None, quantity: int = 1) -> "CartLine":
         """A cart line for this product, in the given size."""
@@ -240,6 +260,15 @@ class CartLine:
     price: Decimal
     quantity: int
     product_uid: str | None = None  # set when the product isn't on this PC yet (website orders)
+    list_price: Decimal | None = None  # the usual price, when it was changed for this sale
+
+    def change_price(self, text: str):
+        value = parse_money(text, "The new price")
+        if self.list_price is None:
+            self.list_price = self.price
+        self.price = value
+        if self.list_price == value:
+            self.list_price = None
 
     @property
     def line_total(self) -> Decimal:
@@ -258,11 +287,47 @@ def delivery_line(fee: str, area: str = "") -> CartLine:
     return CartLine(None, f"Delivery ({area})" if area else "Delivery", value, 1, DELIVERY_UID)
 
 
-def cart_totals(cart, tax_rate: Decimal):
-    """Subtotal, tax and total for a cart. Delivery fees are added but not taxed, as on the website."""
-    goods = calculate_totals(((l.price, l.quantity) for l in cart if not l.is_delivery), tax_rate)
+def goods_total(cart) -> Decimal:
+    return sum((l.line_total for l in cart if not l.is_delivery), Decimal("0.00")).quantize(CENT, ROUND_HALF_UP)
+
+
+def parse_discount(text, cart) -> Decimal:
+    """'10%' or '20' (cedis) off the goods in the cart (never off delivery). '' means no discount."""
+    text = str(text or "").strip().replace(" ", "")
+    if not text:
+        return Decimal("0.00")
+    goods = goods_total(cart)
+    if text.endswith("%"):
+        try:
+            pct = Decimal(text[:-1])
+        except Exception:
+            raise ShopError("Type a discount like 10% or 20.")
+        if not 0 <= pct <= 100:
+            raise ShopError("A discount in % must be between 0 and 100.")
+        amount = (goods * pct / 100).quantize(CENT, ROUND_HALF_UP)
+    else:
+        amount = parse_money(text, "The discount")
+    if amount > goods:
+        raise ShopError(f"The discount is more than the items cost ({money(goods)}).")
+    return amount
+
+
+def cart_totals(cart, tax_rate: Decimal, discount: Decimal | str = Decimal("0.00")):
+    """Subtotal, tax and total for a cart. A discount comes off the goods before tax.
+    Delivery fees are added but not taxed, as on the website."""
+    if not isinstance(discount, Decimal):
+        discount = parse_discount(discount, cart)
+    goods = goods_total(cart)
+    taxable = goods - discount
+    tax = (taxable * Decimal(tax_rate) / 100).quantize(CENT, ROUND_HALF_UP)
     fees = sum((l.line_total for l in cart if l.is_delivery), Decimal("0.00")).quantize(CENT, ROUND_HALF_UP)
-    return goods[0] + fees, goods[1], goods[2] + fees
+    return goods + fees, tax, taxable + tax + fees
+
+
+def customer_key(name: str, phone: str) -> str:
+    """Who a debt belongs to: their phone number when known (last 9 digits), otherwise their name."""
+    digits = "".join(c for c in str(phone or "") if c.isdigit())
+    return f"tel:{digits[-9:]}" if len(digits) >= 9 else f"name:{' '.join(str(name).lower().split())}"
 
 
 class ShopDB:
@@ -532,10 +597,69 @@ class ShopDB:
         if category:
             sql += " AND category = ?"
             args.append(category)
-        rows = self.conn.execute(sql + " ORDER BY category, name", args).fetchall()
+        rows = self.conn.execute(sql.replace("SELECT *", "SELECT *, " + self._SOLD, 1) + " ORDER BY category, name",
+                                 args).fetchall()
         return [Product(r["id"], r["name"], Decimal(r["price"]), r["category"], bool(r["hidden"]), r["image"],
-                        sizes_from_json(r["sizes"]))
+                        sizes_from_json(r["sizes"]), self._left(r))
                 for r in rows]
+
+    # sold since the owner last counted: every sale made after the count, on any PC or phone, that wasn't undone
+    _SOLD = """(SELECT COALESCE(SUM(i.quantity), 0) FROM sale_items i JOIN sales s ON s.id = i.sale_id
+                WHERE i.product_uid = products.uid AND s.voided = 0 AND s.created_at > products.stock_at) AS sold"""
+
+    @staticmethod
+    def _left(row) -> int | None:
+        if str(row["stock"]).strip() == "":
+            return None
+        return int(row["stock"]) - int(row["sold"])
+
+    def get_product(self, product_id: int) -> Product:
+        found = [p for p in self.list_products(include_hidden=True) if p.id == product_id]
+        if not found:
+            raise ShopError("That product no longer exists.")
+        return found[0]
+
+    # ---------- stock ----------
+    def set_stock(self, product_id: int, count):
+        """The owner counted the shelf: `count` are there now. Blank stops counting this product."""
+        text = str("" if count is None else count).strip()
+        if text:
+            if not text.lstrip("-").isdigit():
+                raise ShopError("Stock must be a whole number, like 24. Leave it blank to stop counting.")
+            text = str(int(text))
+        stamp = datetime.now().isoformat(timespec="microseconds") if text else ""
+        self.conn.execute("UPDATE products SET stock = ?, stock_at = ? WHERE id = ?", (text, stamp, product_id))
+        self._touch("products", product_id)
+        self.conn.commit()
+
+    def add_stock(self, product_id: int, arrived) -> int:
+        """New stock arrived: add it to what is left. Returns the new count."""
+        text = str(arrived).strip()
+        if not text.isdigit() or int(text) == 0:
+            raise ShopError("Type how many arrived, like 12.")
+        left = self.get_product(product_id).stock
+        new = (left or 0) + int(text)
+        self.set_stock(product_id, new)
+        return new
+
+    @property
+    def low_stock_level(self) -> int:
+        try:
+            return max(0, int(self.get_setting("low_stock")))
+        except ValueError:
+            return 5
+
+    def set_low_stock_level(self, text: str):
+        text = str(text).strip()
+        if not text.isdigit():
+            raise ShopError("The low-stock warning must be a whole number, like 5.")
+        self.set_setting("low_stock", str(int(text)))
+
+    def low_stock(self) -> list[Product]:
+        """Products the shop counts that are at or below the warning level, fewest first."""
+        level = self.low_stock_level
+        low = [p for p in self.list_products() if p.stock is not None and p.stock <= level]
+        return sorted(low, key=lambda p: (p.stock, p.name.lower()))
 
     def set_product_image(self, product_id: int, url: str):
         self.conn.execute("UPDATE products SET image = ? WHERE id = ?", (url or "", product_id))
@@ -554,17 +678,39 @@ class ShopDB:
         return [r[0] for r in rows]
 
     # ---------- sales ----------
+    @property
+    def staff_discounts(self) -> bool:
+        return self.get_setting("staff_discounts") != "0"
+
     def record_sale(self, staff: Staff, cart: list[CartLine], payment: str,
                     cash_given: str | None = None, reference: str = "", when: datetime | None = None,
-                    web_order_uid: str | None = None) -> int:
+                    web_order_uid: str | None = None, discount: str = "",
+                    customer: str = "", phone: str = "", paid_now: str | None = None) -> int:
+        """paid_now is set for a sale on credit: the customer pays that much now (by `payment`)
+        and owes the rest. They must be named."""
         if not cart:
             raise ShopError("The cart is empty.")
         if payment not in PAYMENT_METHODS:
             raise ShopError("Pick how the customer paid.")
+        changed = discount.strip() if isinstance(discount, str) else discount
+        if (changed or any(l.list_price is not None for l in cart)) and not staff.is_owner and not self.staff_discounts:
+            raise ShopError("Only the owner can give discounts or change prices.")
         tax_rate = self.tax_rate
-        subtotal, tax, total = cart_totals(cart, tax_rate)
+        off = parse_discount(discount, cart) if isinstance(discount, str) else discount
+        subtotal, tax, total = cart_totals(cart, tax_rate, off)
+        customer, phone = " ".join(customer.split()), phone.strip()
         given = change = None
-        if payment == "Cash":
+        owed = Decimal("0.00")
+        if paid_now is not None:
+            if not customer:
+                raise ShopError("Type the name of the customer who owes.")
+            paid = parse_money(paid_now, "Paid now") if str(paid_now).strip() else Decimal("0.00")
+            if paid >= total:
+                raise ShopError(f"They are paying it all ({money(total)}), so nothing is owed. Use Paid by instead.")
+            owed = total - paid
+            if payment == "Cash":
+                given, change = paid, Decimal("0.00")
+        elif payment == "Cash":
             if cash_given is None or str(cash_given).strip() == "":
                 given = total
             else:
@@ -576,16 +722,19 @@ class ShopDB:
         with self.conn:
             cur = self.conn.execute(
                 """INSERT INTO sales(uid, created_at, staff_id, staff_uid, subtotal, tax_rate, tax, total,
-                                     payment, cash_given, change_given, reference)
-                   VALUES (?, ?, ?, (SELECT uid FROM staff WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                     payment, cash_given, change_given, reference, discount, customer,
+                                     customer_phone, owed)
+                   VALUES (?, ?, ?, (SELECT uid FROM staff WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (new_uid(), when.isoformat(timespec="seconds"), staff.id, staff.id, str(subtotal), str(tax_rate), str(tax),
                  str(total), payment, None if given is None else str(given),
-                 None if change is None else str(change), reference.strip()))
+                 None if change is None else str(change), reference.strip(), str(off), customer, phone, str(owed)))
             sale_id = cur.lastrowid
             self.conn.executemany(
-                """INSERT INTO sale_items(sale_id, product_id, product_uid, name, price, quantity, line_total)
-                   VALUES (?, ?, COALESCE(?, (SELECT uid FROM products WHERE id = ?)), ?, ?, ?, ?)""",
-                [(sale_id, l.product_id, l.product_uid, l.product_id, l.name, str(l.price), l.quantity, str(l.line_total))
+                """INSERT INTO sale_items(sale_id, product_id, product_uid, name, price, quantity, line_total,
+                                          list_price)
+                   VALUES (?, ?, COALESCE(?, (SELECT uid FROM products WHERE id = ?)), ?, ?, ?, ?, ?)""",
+                [(sale_id, l.product_id, l.product_uid, l.product_id, l.name, str(l.price), l.quantity, str(l.line_total),
+                  None if l.list_price is None else str(Decimal(l.list_price).quantize(CENT, ROUND_HALF_UP)))
                  for l in cart])
             self._touch("sales", sale_id)
             if web_order_uid:
@@ -626,13 +775,21 @@ class ShopDB:
         sales = [s for s in self.list_sales(start, end, staff_id) if not s["voided"]]
         by_payment = {m: Decimal("0.00") for m in PAYMENT_METHODS}
         by_staff: dict[str, Decimal] = {}
-        total = tax = Decimal("0.00")
+        total = tax = discounts = on_credit = repaid = Decimal("0.00")
         for s in sales:
             t = Decimal(s["total"])
+            owed = Decimal(s["owed"] or "0")
             total += t
             tax += Decimal(s["tax"])
-            by_payment[s["payment"]] += t
+            discounts += Decimal(s["discount"] or "0")
+            on_credit += owed
+            by_payment[s["payment"]] += t - owed  # money actually taken
             by_staff[s["staff_name"]] = by_staff.get(s["staff_name"], Decimal("0.00")) + t
+        for p in self.list_debt_payments(start, end):
+            if staff_id is None or p["staff_uid"] == self.staff_uid(staff_id):
+                amount = Decimal(p["amount"])
+                repaid += amount
+                by_payment[p["payment"]] = by_payment.get(p["payment"], Decimal("0.00")) + amount
         best: list[tuple[str, int, Decimal]] = []
         if sales:
             ids = [s["id"] for s in sales]
@@ -649,6 +806,9 @@ class ShopDB:
             "total": total,
             "tax": tax,
             "by_payment": by_payment,
+            "discounts": discounts,
+            "on_credit": on_credit,
+            "repaid": repaid,
             "by_staff": dict(sorted(by_staff.items(), key=lambda kv: -kv[1])),
             "best_sellers": best,
         }
@@ -657,7 +817,8 @@ class ShopDB:
         """One row per item sold. Returns the number of rows written."""
         rows = self.conn.execute(
             """SELECT s.id, s.created_at, st.name AS staff_name, s.payment, s.reference, s.voided,
-                      i.name, i.quantity, i.price, i.line_total, s.subtotal, s.tax, s.total
+                      i.name, i.quantity, i.price, i.line_total, s.subtotal, s.tax, s.total, s.discount,
+                      s.owed, s.customer, s.customer_phone
                FROM sales s JOIN staff st ON st.id = s.staff_id JOIN sale_items i ON i.sale_id = s.id
                WHERE s.created_at >= ? AND s.created_at < ?
                ORDER BY s.created_at, s.id, i.id""",
@@ -666,11 +827,13 @@ class ShopDB:
             w = csv.writer(f)
             w.writerow(["Sale no", "Date and time", "Staff", "Payment", "MoMo reference", "Undone",
                         "Item", "Qty", f"Unit price ({CURRENCY})", f"Line total ({CURRENCY})",
-                        f"Sale subtotal ({CURRENCY})", f"Sale tax ({CURRENCY})", f"Sale total ({CURRENCY})"])
+                        f"Sale subtotal ({CURRENCY})", f"Sale tax ({CURRENCY})", f"Sale total ({CURRENCY})",
+                        f"Discount ({CURRENCY})", f"Still owed ({CURRENCY})", "Customer", "Customer phone"])
             for r in rows:
                 w.writerow([r["id"], r["created_at"].replace("T", " "), r["staff_name"], r["payment"],
                             r["reference"], "Yes" if r["voided"] else "No", r["name"], r["quantity"],
-                            r["price"], r["line_total"], r["subtotal"], r["tax"], r["total"]])
+                            r["price"], r["line_total"], r["subtotal"], r["tax"], r["total"], r["discount"],
+                            r["owed"], r["customer"], r["customer_phone"]])
         return len(rows)
 
     # ---------- sync: turning rows into shareable records and back ----------
@@ -692,7 +855,7 @@ class ShopDB:
             out.append(self._rec("staff", r["uid"], r, {k: r[k] for k in keys}))
         for r in q("SELECT * FROM products WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("product", r["uid"], r, {k: r[k] for k in
-                                 ("name", "price", "category", "hidden", "image")} |
+                                 ("name", "price", "category", "hidden", "image", "stock", "stock_at")} |
                                  {"sizes": json.loads(r["sizes"] or "[]")}))
         for r in q("SELECT * FROM web_orders WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("web_order", r["uid"], r, json.loads(r["data"])))
@@ -700,10 +863,16 @@ class ShopDB:
                       WHERE s.lseq > ?""", (after_lseq,)).fetchall():
             data = {k: r[k] for k in ("created_at", "staff_uid", "staff_name", "subtotal", "tax_rate", "tax",
                                       "total", "payment", "cash_given", "change_given", "reference",
-                                      "voided", "void_reason")}
-            data["items"] = [{k: i[k] for k in ("product_uid", "name", "price", "quantity", "line_total")}
+                                      "voided", "void_reason", "discount", "customer", "customer_phone",
+                                      "owed")}
+            data["items"] = [{k: i[k] for k in ("product_uid", "name", "price", "quantity", "line_total")} |
+                             ({"list_price": i["list_price"]} if i["list_price"] else {})
                              for i in q("SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id", (r["id"],))]
             out.append(self._rec("sale", r["uid"], r, data))
+        for r in q("SELECT * FROM debt_payments WHERE lseq > ?", (after_lseq,)):
+            out.append(self._rec("debt_payment", r["uid"], r, {k: r[k] for k in
+                                 ("created_at", "staff_uid", "staff_name", "customer", "customer_phone", "amount",
+                                  "payment", "note")}))
         return out
 
     @staticmethod
@@ -717,7 +886,7 @@ class ShopDB:
     def merge(self, records: list[dict]) -> int:
         """Bring in records from other PCs. The newest change to each record wins.
         Returns how many records changed something here."""
-        order = {"setting": 0, "staff": 1, "product": 2, "sale": 3, "web_order": 4}
+        order = {"setting": 0, "staff": 1, "product": 2, "sale": 3, "web_order": 4, "debt_payment": 5}
         changed = 0
         with self.conn:
             for rec in sorted(records, key=lambda r: order.get(r.get("kind"), 9)):
@@ -788,14 +957,23 @@ class ShopDB:
             sizes = sizes_to_json(sizes_from_json(d["sizes"]))
         else:
             sizes = row["sizes"] if row is not None else "[]"
+        # older app versions and the phone don't know about stock: keep the count we have
+        if "stock" in d:
+            stock, stock_at = str(d.get("stock") or "").strip(), str(d.get("stock_at") or "")
+            if stock and not stock.lstrip("-").isdigit():
+                stock, stock_at = "", ""
+        else:
+            stock, stock_at = (row["stock"], row["stock_at"]) if row is not None else ("", "")
         if row is None:
             self.conn.execute(
-                "INSERT INTO products(uid, name, price, category, hidden, image, sizes) VALUES (?,?,?,?,?,?,?)",
-                (uid, name, d["price"], d["category"], int(d["hidden"]), image or "", sizes))
+                """INSERT INTO products(uid, name, price, category, hidden, image, sizes, stock, stock_at)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (uid, name, d["price"], d["category"], int(d["hidden"]), image or "", sizes, stock, stock_at))
         else:
             self.conn.execute(
-                "UPDATE products SET name=?, price=?, category=?, hidden=?, image=?, sizes=? WHERE uid=?",
-                (name, d["price"], d["category"], int(d["hidden"]), image or "", sizes, uid))
+                "UPDATE products SET name=?, price=?, category=?, hidden=?, image=?, sizes=?, stock=?, stock_at=? "
+                "WHERE uid=?",
+                (name, d["price"], d["category"], int(d["hidden"]), image or "", sizes, stock, stock_at, uid))
         self._stamp("products", "uid", uid, rec)
         return True
 
@@ -822,20 +1000,116 @@ class ShopDB:
             staff_id = self._staff_id_for(d["staff_uid"], d.get("staff_name"))
             cur = self.conn.execute(
                 """INSERT INTO sales(uid, created_at, staff_id, staff_uid, subtotal, tax_rate, tax, total, payment,
-                                     cash_given, change_given, reference, voided, void_reason)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                     cash_given, change_given, reference, voided, void_reason, discount, customer,
+                                     customer_phone, owed)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (uid, d["created_at"], staff_id, d["staff_uid"], d["subtotal"], d["tax_rate"], d["tax"],
                  d["total"], d["payment"], d["cash_given"], d["change_given"], d["reference"],
-                 int(d["voided"]), d["void_reason"]))
+                 int(d["voided"]), d["void_reason"], str(d.get("discount") or "0.00"), str(d.get("customer") or ""),
+                 str(d.get("customer_phone") or ""), str(d.get("owed") or "0.00")))
             for i in d["items"]:
                 prod = self.conn.execute("SELECT id FROM products WHERE uid = ?", (i["product_uid"],)).fetchone()
                 self.conn.execute(
-                    """INSERT INTO sale_items(sale_id, product_id, product_uid, name, price, quantity, line_total)
-                       VALUES (?,?,?,?,?,?,?)""",
+                    """INSERT INTO sale_items(sale_id, product_id, product_uid, name, price, quantity, line_total,
+                                              list_price)
+                       VALUES (?,?,?,?,?,?,?,?)""",
                     (cur.lastrowid, prod["id"] if prod else None, i["product_uid"], i["name"], i["price"],
-                     i["quantity"], i["line_total"]))
+                     i["quantity"], i["line_total"], i.get("list_price") or None))
         self._stamp("sales", "uid", uid, rec)
         return True
+
+    # ---------- customers who owe ----------
+    def _merge_debt_payment(self, rec) -> bool:
+        d, uid = rec["data"], rec["uid"]
+        row = self.conn.execute("SELECT * FROM debt_payments WHERE uid = ?", (uid,)).fetchone()
+        if not self._newer(rec, row):
+            return False
+        vals = [str(d.get(k) or "") for k in ("created_at", "staff_uid", "staff_name", "customer", "customer_phone",
+                                               "amount", "payment", "note")]
+        self.conn.execute(
+            """INSERT OR REPLACE INTO debt_payments(uid, created_at, staff_uid, staff_name, customer, customer_phone,
+                                                    amount, payment, note, updated_at, device, lseq)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            [uid] + vals + [rec["updated_at"], rec["device"], self._next_lseq()])
+        return True
+
+    def debtors(self, include_paid: bool = False) -> list[dict]:
+        """One entry per customer who has bought on credit: what they owed, paid back and still owe.
+        Biggest debt first."""
+        people: dict[str, dict] = {}
+
+        def person(name, phone, when):
+            p = people.setdefault(customer_key(name, phone), {"key": customer_key(name, phone), "customer": name,
+                                                              "phone": phone, "owed": Decimal("0.00"),
+                                                              "repaid": Decimal("0.00"), "last": ""})
+            if when >= p["last"]:
+                p["last"], p["customer"] = when, name or p["customer"]
+                p["phone"] = phone or p["phone"]
+            return p
+
+        for s in self.conn.execute("SELECT * FROM sales WHERE voided = 0 AND customer != '' AND owed NOT IN ('', '0', '0.00')"):
+            person(s["customer"], s["customer_phone"], s["created_at"])["owed"] += Decimal(s["owed"])
+        for r in self.conn.execute("SELECT * FROM debt_payments"):
+            person(r["customer"], r["customer_phone"], r["created_at"])["repaid"] += Decimal(r["amount"])
+        out = []
+        for p in people.values():
+            p["balance"] = p["owed"] - p["repaid"]
+            if include_paid or p["balance"] > 0:
+                out.append(p)
+        return sorted(out, key=lambda p: (-p["balance"], p["customer"].lower()))
+
+    def debtor(self, key: str) -> dict:
+        for p in self.debtors(include_paid=True):
+            if p["key"] == key:
+                return p
+        raise ShopError("That customer has no credit sales.")
+
+    def customer_history(self, key: str) -> list[dict]:
+        """Credit sales and payments for one customer, newest first: {when, what, amount, kind, sale_id}."""
+        rows = []
+        for s in self.conn.execute("""SELECT s.*, st.name AS staff_name FROM sales s JOIN staff st ON st.id = s.staff_id
+                                      WHERE s.voided = 0 AND s.customer != '' AND s.owed NOT IN ('', '0', '0.00')"""):
+            if customer_key(s["customer"], s["customer_phone"]) == key:
+                rows.append({"when": s["created_at"], "kind": "sale", "sale_id": s["id"], "amount": Decimal(s["owed"]),
+                             "what": f"Sale {s['id']} of {money(Decimal(s['total']))}, owed {money(Decimal(s['owed']))}"
+                                     f" · {s['staff_name']}"})
+        for r in self.conn.execute("SELECT * FROM debt_payments"):
+            if customer_key(r["customer"], r["customer_phone"]) == key:
+                note = f" · {r['note']}" if r["note"] else ""
+                rows.append({"when": r["created_at"], "kind": "payment", "sale_id": None, "amount": -Decimal(r["amount"]),
+                             "what": f"Paid {money(Decimal(r['amount']))} by {r['payment']} · {r['staff_name']}{note}"})
+        return sorted(rows, key=lambda r: r["when"], reverse=True)
+
+    def record_debt_payment(self, staff: Staff, key: str, amount: str, payment: str, note: str = "",
+                            when: datetime | None = None) -> dict:
+        """A customer paid back some or all of what they owe. Returns the payment."""
+        p = self.debtor(key)
+        value = parse_money(amount, "The amount paid")
+        if value <= 0:
+            raise ShopError("Type how much they paid, like 50.")
+        if value > p["balance"]:
+            raise ShopError(f"{p['customer']} only owes {money(p['balance'])}.")
+        if payment not in PAYMENT_METHODS:
+            raise ShopError("Pick how they paid.")
+        uid = new_uid()
+        created = (when or datetime.now()).isoformat(timespec="seconds")
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO debt_payments(uid, created_at, staff_uid, staff_name, customer, customer_phone, amount,
+                                             payment, note) VALUES (?,?,?,?,?,?,?,?,?)""",
+                (uid, created, self.staff_uid(staff.id), staff.name, p["customer"], p["phone"], str(value), payment,
+                 note.strip()[:200]))
+            self._touch("debt_payments", uid, "uid")
+        return {"uid": uid, "created_at": created, "customer": p["customer"], "phone": p["phone"], "amount": value,
+                "payment": payment, "staff_name": staff.name, "balance": p["balance"] - value, "note": note.strip()}
+
+    def list_debt_payments(self, start: date, end: date) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM debt_payments WHERE created_at >= ? AND created_at < ? ORDER BY created_at DESC",
+            (start.isoformat(), (end + timedelta(days=1)).isoformat()))]
+
+    def total_owed(self) -> Decimal:
+        return sum((p["balance"] for p in self.debtors()), Decimal("0.00"))
 
     # ---------- website orders (placed on the customer website; handled here or on a phone) ----------
     def _merge_web_order(self, rec) -> bool:

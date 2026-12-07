@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import __version__
 
-REPO = "lilpapsy7-hub/Lamat-Boxes-and-Packaging-"
+REPO = "lilpapsy7-hub/Lamat-Boxes-and-Packaging"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 ASSET = "ShopSales.exe"
 MAC_ASSETS = {"arm64": "ShopSales-mac-apple-chip.zip", "x86_64": "ShopSales-mac-intel.zip"}

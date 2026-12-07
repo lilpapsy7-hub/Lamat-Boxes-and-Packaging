@@ -1,5 +1,21 @@
 # Changes
 
+## 0.3.0
+- **Stock counts.** Type how many of a product are on the shelf (Products, "In stock"). Every sale on any PC or
+  phone takes it down, and undoing a sale puts it back. Sell shows "4 left" or "Sold out" on each product, and
+  "Stock arrived…" adds a delivery to the count. Products you don't count stay as before.
+- **Low-stock alerts.** A "Low stock" button in the top bar lists everything at or below the warning level
+  (5 unless you change it in Settings), and a card pops up when a sale takes something low or sells it out.
+- **Print receipts.** Every receipt has a Print button, and a PC can print one after every sale by itself.
+  Pick the printer type (58 mm, 80 mm or A4) and a thank-you message in Settings.
+- **Discounts and price changes.** On Sell, "Discount…" takes 10% or GHS 20 off the cart (before tax, never off
+  delivery), and "Change price…" changes one item's price for this sale. Receipts show both. The owner can stop
+  staff doing this in Settings.
+- **Customers who owe.** "Customer will pay later" sells on credit: type their name and phone, and anything they
+  pay now. The new Customers who owe tab shows what each customer still owes, their history, and records
+  payments (with a printable payment slip). Reports show money owed, debts repaid and discounts.
+- Updates now come from the shop's renamed GitHub page.
+
 ## 0.2.3
 - **New order details card** in Website orders: the order number and time on a purple band, then the customer
   and phone, pickup or delivery with the address, whether it's paid, the items and the total.

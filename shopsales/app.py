@@ -8,7 +8,9 @@ from decimal import Decimal
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .db import (CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMENT_METHODS, CartLine, NeedsOnlineSignIn,
-                 Product, ShopDB, ShopError, Staff, cart_totals, delivery_line, money, period_range)
+                 Product, ShopDB, ShopError, Staff, cart_totals, delivery_line, money, parse_discount, parse_money,
+                 period_range)
+from . import receipt as receipts
 from . import sync as online
 from .sync import fetch_photo, photo_cache_path, prepare_photo, sync_now, upload_photo
 from . import __version__, theme, updater
@@ -308,7 +310,8 @@ class ShopApp(tk.Tk):
         self.card_mode = False
         self._layout()
         self.clear()
-        MainScreen(self.container, self).pack(fill="both", expand=True)
+        self.screen = MainScreen(self.container, self)
+        self.screen.pack(fill="both", expand=True)
         self._show_update_button()
 
 
@@ -446,6 +449,8 @@ class MainScreen(ttk.Frame):
         ttk.Label(top, text=f"{app.user.name} ({role})", style="HeaderSmall.TLabel").pack(side="right", padx=12)
         self.top = top
         self.update_btn = None
+        self.low_btn = ttk.Button(top, style="Header.TButton", command=lambda: LowStockDialog(self, app))
+        self.low_count = 0
 
         tabs = ttk.Notebook(self)
         tabs.pack(fill="both", expand=True, padx=8, pady=(6, 8))
@@ -455,6 +460,8 @@ class MainScreen(ttk.Frame):
         tabs.add(self.mine, text="  My sales  ")
         self.orders = OrdersTab(tabs, app, self)
         tabs.add(self.orders, text="  Website orders  ")
+        self.customers = CustomersTab(tabs, app)
+        tabs.add(self.customers, text="  Customers who owe  ")
         if app.user.is_owner:
             self.products = ProductsTab(tabs, app)
             self.reports = ReportsTab(tabs, app)
@@ -466,7 +473,24 @@ class MainScreen(ttk.Frame):
         self.tabs = tabs
         self.seen_new = app.db.new_web_orders()
         self.update_orders_title()
+        self.update_low_stock()
         self.after(800, self.announce_orders)
+
+    def update_low_stock(self, sold: list | None = None):
+        """The 'Low stock' button in the header, and a pop-up when a sale just took something low."""
+        low = self.app.db.low_stock()
+        self.low_count = len(low)
+        if low:
+            out = sum(1 for p in low if p.stock <= 0)
+            self.low_btn.config(text=f"⚠ Low stock: {len(low)}" + (f" ({out} sold out)" if out else ""))
+            if not self.low_btn.winfo_ismapped():
+                self.low_btn.pack(side="right", padx=(0, 8))
+        elif self.low_btn.winfo_ismapped():
+            self.low_btn.pack_forget()
+        if sold:
+            just = [p for p in low if p.id in sold]
+            if just:
+                StockPopup(self.app, just, lambda: LowStockDialog(self, self.app))
 
     def show_update(self):
         if self.app.pending_update and self.update_btn is None:
@@ -514,6 +538,7 @@ class MainScreen(ttk.Frame):
 
     def on_synced(self):
         self.update_orders_title()
+        self.update_low_stock()
         widget = self.nametowidget(self.tabs.select())
         if not isinstance(widget, SettingsTab) and hasattr(widget, "refresh"):
             widget.refresh()
@@ -734,6 +759,7 @@ class SellTab(ttk.Frame):
 
         # right: cart
         self.ringing: str | None = None  # the website order being paid for, if any
+        self.discount = ""  # as typed: '10%' or '20'
         right = ttk.LabelFrame(self, text="Cart", padding=8)
         right.grid(row=0, column=1, sticky="nsew")
         right.columnconfigure(0, weight=1)
@@ -758,25 +784,35 @@ class SellTab(ttk.Frame):
         self.table.bind("<Double-1>", lambda _e: (self.qty_entry.focus_set(),
                                                    self.qty_entry.select_range(0, tk.END)))
         ttk.Button(btns, text="Clear cart", style="Ghost.TButton", command=self.clear_cart).pack(side="right")
+        deals = ttk.Frame(right)
+        deals.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        ttk.Button(deals, text="Change price…", style="Ghost.TButton", command=self.change_price).pack(side="left")
+        ttk.Button(deals, text="Discount…", style="Ghost.TButton", command=self.ask_discount).pack(side="left", padx=4)
 
         sums = ttk.Frame(right)
-        sums.grid(row=2, column=0, sticky="ew")
+        sums.grid(row=3, column=0, sticky="ew")
         sums.columnconfigure(1, weight=1)
         self.sub_lbl, self.tax_lbl, self.total_lbl = ttk.Label(sums), ttk.Label(sums), ttk.Label(sums, font=BIG, foreground=PINK_DARK)
         self.tax_name = ttk.Label(sums)
+        self.disc_name, self.disc_lbl = ttk.Label(sums, foreground=PINK_DARK), ttk.Label(sums, foreground=PINK_DARK)
         ttk.Label(sums, text="Subtotal").grid(row=0, column=0, sticky="w")
         self.sub_lbl.grid(row=0, column=1, sticky="e")
-        self.tax_name.grid(row=1, column=0, sticky="w")
-        self.tax_lbl.grid(row=1, column=1, sticky="e")
-        ttk.Label(sums, text="Total", font=BIG, foreground=PINK_DARK).grid(row=2, column=0, sticky="w", pady=(4, 0))
-        self.total_lbl.grid(row=2, column=1, sticky="e", pady=(4, 0))
+        self.disc_name.grid(row=1, column=0, sticky="w")
+        self.disc_lbl.grid(row=1, column=1, sticky="e")
+        self.tax_name.grid(row=2, column=0, sticky="w")
+        self.tax_lbl.grid(row=2, column=1, sticky="e")
+        ttk.Label(sums, text="Total", font=BIG, foreground=PINK_DARK).grid(row=3, column=0, sticky="w", pady=(4, 0))
+        self.total_lbl.grid(row=3, column=1, sticky="e", pady=(4, 0))
 
         pay = ttk.Frame(right)
-        pay.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        pay.grid(row=4, column=0, sticky="ew", pady=(10, 0))
         for i, method in enumerate(PAYMENT_METHODS):
             pay.columnconfigure(i, weight=1)
             ttk.Button(pay, text=f"Paid by {method}", style="Pay.TButton",
                        command=lambda m=method: self.charge(m)).grid(row=0, column=i, sticky="ew", padx=2)
+        ttk.Button(pay, text="Customer will pay later (owes)", style="Ghost.TButton",
+                   command=self.charge_on_credit).grid(row=1, column=0, columnspan=len(PAYMENT_METHODS),
+                                                       sticky="ew", padx=2, pady=(6, 0))
         self.refresh()
         entry.focus_set()
 
@@ -801,6 +837,8 @@ class SellTab(ttk.Frame):
         for p in products:
             img = self.app.photo(p.image, 58, when_ready=self._photo_arrived)
             price = f"from {money(p.price)}" if p.sizes else money(p.price)
+            if p.stock is not None:
+                price += "  ·  Sold out" if p.stock <= 0 else f"  ·  {p.stock} left"
             b = ttk.Button(self.pcanvas, text=f"{p.name}\n{price}", style="Product.TButton",
                            command=lambda p=p: self.add(p))
             if img is not None:
@@ -841,6 +879,12 @@ class SellTab(ttk.Frame):
         c.configure(scrollregion=(0, 0, w, height))
 
     def add(self, product: Product):
+        if product.stock is not None:
+            in_cart = sum(l.quantity for l in self.cart if l.product_id == product.id)
+            if product.stock - in_cart <= 0 and not messagebox.askyesno(
+                    "Sold out?", f"The stock count says there are no {product.name} left.\n\n"
+                    "Sell one anyway? (If you have some, the owner can fix the count in Products.)", parent=self):
+                return
         size = None
         if product.sizes:
             size = SizeDialog(self, product).choice
@@ -898,7 +942,43 @@ class SellTab(ttk.Frame):
         if self.cart and messagebox.askyesno("Clear cart", "Remove everything from the cart?", parent=self):
             self.cart.clear()
             self.ringing = None
+            self.discount = ""
             self.draw_cart()
+
+    def _may_change_prices(self):
+        if not self.app.user.is_owner and not self.app.db.staff_discounts:
+            raise ShopError("Only the owner can give discounts or change prices. "
+                            "The owner can allow it in Settings.")
+
+    def change_price(self):
+        self._may_change_prices()
+        i = self._selected_index()
+        if i is None:
+            raise ShopError("Select an item in the cart first, then click Change price.")
+        line = self.cart[i]
+        if line.is_delivery:
+            raise ShopError("To change the delivery fee, click + Delivery again.")
+        usual = line.list_price if line.list_price is not None else line.price
+        text = simpledialog.askstring(
+            "Change price", f"New price for one {line.name} ({CURRENCY})\nUsual price: {money(usual)}",
+            initialvalue=str(line.price), parent=self)
+        if text is None:
+            return
+        line.change_price(text)
+        self.draw_cart(select=line.name)
+
+    def ask_discount(self):
+        self._may_change_prices()
+        if not any(not l.is_delivery for l in self.cart):
+            raise ShopError("Add items to the cart first.")
+        text = simpledialog.askstring(
+            "Discount", "Discount off the whole cart: type 10% for ten percent, or 20 for GHS 20 off.\n"
+                        "Leave it empty to remove the discount.", initialvalue=self.discount, parent=self)
+        if text is None:
+            return
+        parse_discount(text, self.cart)  # shows a clear message if it's wrong
+        self.discount = text.strip()
+        self.draw_cart()
 
     def load_web_order(self, uid: str):
         if self.cart and not self.ringing and not messagebox.askyesno(
@@ -909,8 +989,15 @@ class SellTab(ttk.Frame):
         self.draw_cart()
         return True
 
+    def discount_amount(self) -> Decimal:
+        try:
+            return parse_discount(self.discount, self.cart)
+        except ShopError:  # the cart got smaller than the discount: drop it
+            self.discount = ""
+            return Decimal("0.00")
+
     def totals(self):
-        return cart_totals(self.cart, self.app.db.tax_rate)
+        return cart_totals(self.cart, self.app.db.tax_rate, self.discount_amount())
 
     def add_delivery(self):
         """Add the delivery fee agreed with the customer (replaces any delivery fee already in the cart)."""
@@ -929,12 +1016,19 @@ class SellTab(ttk.Frame):
         else:
             frame.config(text="Cart")
         self.table.delete(*self.table.get_children())
+        if not self.cart:
+            self.discount = ""
         for line in self.cart:
-            iid = self.table.insert("", tk.END, values=(line.name, line.quantity, money(line.line_total)))
+            name = line.name + (f"  (was {money(line.list_price)})" if line.list_price is not None else "")
+            iid = self.table.insert("", tk.END, values=(name, line.quantity, money(line.line_total)))
             if select is not None and select in (line.product_id, line.name):
                 self.table.selection_set(iid)
                 self.table.see(iid)
         sub, tax, total = self.totals()
+        off = self.discount_amount()
+        label = f"Discount ({self.discount})" if self.discount.endswith("%") else "Discount"
+        self.disc_name.config(text=label if off else "")
+        self.disc_lbl.config(text=f"−{money(off)}" if off else "")
         self.sub_lbl.config(text=money(sub))
         self.tax_name.config(text=f"Tax ({self.app.db.tax_rate}%)")
         self.tax_lbl.config(text=money(tax))
@@ -954,12 +1048,36 @@ class SellTab(ttk.Frame):
             where = f"Delivered to {dl.get('area') + ': ' if dl.get('area') else ''}{dl.get('address', '')}" if dl else ""
             reference = " · ".join(x for x in (f"Web order {o.get('reference', '')}", where, reference) if x)[:400]
         sale_id = self.app.db.record_sale(self.app.user, self.cart, method, cash_given, reference,
-                                          web_order_uid=self.ringing)
+                                          web_order_uid=self.ringing, discount=self.discount)
+        self._done(sale_id)
+
+    def charge_on_credit(self):
+        if not self.cart:
+            raise ShopError("The cart is empty. Tap a product to add it.")
+        _, _, total = self.totals()
+        order = self.app.db.get_web_order(self.ringing) if self.ringing else {}
+        dialog = CreditDialog(self, self.app.db, total, order.get("customer") or {})
+        if dialog.result is None:
+            return
+        name, phone, paid, method = dialog.result
+        reference = f"Web order {order.get('reference', '')}" if order else ""
+        sale_id = self.app.db.record_sale(self.app.user, self.cart, method, None, reference,
+                                          web_order_uid=self.ringing, discount=self.discount,
+                                          customer=name, phone=phone, paid_now=paid)
+        self._done(sale_id)
+
+    def _done(self, sale_id):
+        sold = {l.product_id for l in self.cart if l.product_id}
         self.cart.clear()
         self.ringing = None
+        self.discount = ""
         self.draw_cart()
+        self.draw_products()
         self.app.request_sync()
-        ReceiptDialog(self, self.app.db.get_sale(sale_id), self.app.db.get_setting("shop_name"))
+        main = self.app.screen if isinstance(getattr(self.app, "screen", None), MainScreen) else None
+        ReceiptDialog(self, self.app.db, self.app.db.get_sale(sale_id), after_sale=True)
+        if main is not None:
+            main.update_low_stock(sold)
 
 
 class DeliveryFeeDialog(simpledialog.Dialog):
@@ -1152,36 +1270,383 @@ class PaymentDialog(simpledialog.Dialog):
 
 
 class ReceiptDialog(tk.Toplevel):
-    def __init__(self, master, data: dict, shop_name: str):
+    """The receipt on screen, with a Print button. After a sale it prints by itself when the owner
+    switched that on for this PC."""
+    def __init__(self, master, db: ShopDB, data: dict | None = None, after_sale: bool = False,
+                 lines: list | None = None, title: str = ""):
         super().__init__(master)
-        sale, items = data["sale"], data["items"]
-        self.title(f"Receipt — sale {sale['id']}")
+        self.db = db
+        paper = db.get_local("receipt_paper", receipts.DEFAULT_PAPER)
+        width = receipts.width_for(paper)
+        shop, footer = db.get_setting("shop_name"), db.get_setting("receipt_footer")
+        if lines is None:
+            sale = data["sale"]
+            lines = receipts.sale_receipt(data, shop, footer, width)
+            title = title or f"Receipt for sale {sale['id']}"
+        self.lines = lines
+        self.title(title or "Receipt")
         self.transient(master)
-        lines = [shop_name, f"Sale no. {sale['id']}",
-                 sale["created_at"].replace("T", " "), f"Served by {sale['staff_name']}", "-" * 38]
-        for i in items:
-            lines.append(f"{i['quantity']} x {i['name']}")
-            lines.append(f"{'':4}{money(Decimal(i['price']))} each{money(Decimal(i['line_total'])):>18}")
-        lines += ["-" * 38,
-                  f"{'Subtotal':<18}{money(Decimal(sale['subtotal'])):>20}",
-                  f"{'Tax ' + sale['tax_rate'] + '%':<18}{money(Decimal(sale['tax'])):>20}",
-                  f"{'TOTAL':<18}{money(Decimal(sale['total'])):>20}",
-                  f"Paid by {sale['payment']}"]
-        if sale["payment"] == "Cash" and sale["cash_given"]:
-            lines += [f"{'Cash given':<18}{money(Decimal(sale['cash_given'])):>20}",
-                      f"{'Change':<18}{money(Decimal(sale['change_given'])):>20}"]
-        if sale["reference"]:
-            lines.append(f"Reference: {sale['reference']}")
-        text = tk.Text(self, width=40, height=min(28, len(lines) + 1), font=(theme.MONO, 11))
+        self.configure(bg=theme.BACKDROP)
+        paper_box = tk.Frame(self, bg=WHITE, highlightthickness=1, highlightbackground=theme.LINE, padx=14, pady=12)
+        paper_box.pack(padx=16, pady=(16, 8))
+        text = tk.Text(paper_box, width=max(width, 32), height=min(30, len(lines) + 1), font=(theme.MONO, 11),
+                       bg=WHITE, fg=theme.INK, relief="flat", highlightthickness=0)
         text.insert("1.0", "\n".join(lines))
         text.config(state="disabled")
-        text.pack(padx=12, pady=12)
-        if sale["payment"] == "Cash" and sale["change_given"]:
-            ttk.Label(self, text=f"Give change: {money(Decimal(sale['change_given']))}", font=BIG).pack()
-        ttk.Button(self, text="Next customer", command=self.destroy).pack(pady=12)
+        text.pack()
+        if data is not None:
+            sale = data["sale"]
+            owed = Decimal(str(sale.get("owed") or "0"))
+            if owed:
+                ttk.Label(self, text=f"{sale['customer']} owes {money(owed)}", font=BIG, foreground=PINK_DARK,
+                          background=theme.BACKDROP).pack()
+            elif sale["payment"] == "Cash" and sale["change_given"] and after_sale:
+                ttk.Label(self, text=f"Give change: {money(Decimal(sale['change_given']))}", font=BIG,
+                          background=theme.BACKDROP).pack()
+        self.note = ttk.Label(self, text="", foreground=MUTED, background=theme.BACKDROP)
+        self.note.pack()
+        btns = tk.Frame(self, bg=theme.BACKDROP)
+        btns.pack(pady=(4, 14))
+        ttk.Button(btns, text="Print receipt", style="Ghost.TButton", command=self.print).pack(side="left", padx=4)
+        ttk.Button(btns, text="Next customer" if after_sale else "Close", style="Pink.TButton",
+                   command=self.destroy).pack(side="left", padx=4)
         self.bind("<Return>", lambda _e: self.destroy())
+        self.bind("<Escape>", lambda _e: self.destroy())
+        theme.set_icon(self)
         self.grab_set()
         self.focus_set()
+        if after_sale and db.get_local("auto_print") == "1":
+            self.after(200, self.print)
+
+    def print(self):
+        try:
+            receipts.print_lines(self.lines)
+            self.note.config(text="Sent to the printer.")
+        except ShopError as e:
+            messagebox.showerror("Couldn't print", str(e), parent=self)
+
+
+def payment_split(rep: dict) -> str:
+    """The daily-close box: money taken by each method (sales and debts paid back), then credit."""
+    lines = [f"{m:<10}{money(v):>14}" for m, v in rep["by_payment"].items()]
+    extra = [(label, rep.get(key)) for label, key in (("Repaid *", "repaid"), ("Owed", "on_credit"),
+                                                       ("Discounts", "discounts")) if rep.get(key)]
+    if extra:
+        lines.append("-" * 24)
+        lines += [f"{label:<10}{money(v):>14}" for label, v in extra]
+    if rep.get("repaid"):
+        lines.append("* debts paid back, already\n  in the money taken above")
+    return "\n".join(lines)
+
+
+class CreditDialog(simpledialog.Dialog):
+    """Selling on credit: who the customer is, what they pay now (maybe nothing) and how."""
+    def __init__(self, master, db: ShopDB, total: Decimal, known: dict):
+        self.db, self.total, self.known = db, total, known
+        super().__init__(master, title="Customer will pay later")
+
+    def body(self, frame):
+        ttk.Label(frame, text=f"Total: {money(self.total)}", font=BIG).grid(row=0, column=0, columnspan=2,
+                                                                            sticky="w", pady=(0, 10))
+        self.people = {p["customer"]: p for p in self.db.debtors(include_paid=True)}
+        ttk.Label(frame, text="Customer's name").grid(row=1, column=0, sticky="w")
+        self.name = ttk.Combobox(frame, width=26, values=sorted(self.people, key=str.lower))
+        self.name.grid(row=1, column=1, sticky="w", padx=6, pady=3)
+        self.name.bind("<<ComboboxSelected>>", lambda _e: self.fill_phone())
+        ttk.Label(frame, text="Phone (optional)").grid(row=2, column=0, sticky="w")
+        self.phone = ttk.Entry(frame, width=18)
+        self.phone.grid(row=2, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(frame, text=f"Paying now ({CURRENCY})").grid(row=3, column=0, sticky="w")
+        self.paid = ttk.Entry(frame, width=12)
+        self.paid.grid(row=3, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(frame, text="Paying now by").grid(row=4, column=0, sticky="w")
+        self.method = ttk.Combobox(frame, values=list(PAYMENT_METHODS), state="readonly", width=10)
+        self.method.set(PAYMENT_METHODS[0])
+        self.method.grid(row=4, column=1, sticky="w", padx=6, pady=3)
+        self.owes = ttk.Label(frame, font=BIG, foreground=PINK_DARK)
+        self.owes.grid(row=5, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        self.before = ttk.Label(frame, foreground=MUTED)
+        self.before.grid(row=6, column=0, columnspan=2, sticky="w")
+        for w in (self.paid, self.name, self.phone):
+            w.bind("<KeyRelease>", lambda _e: self.update_owes())
+        if self.known.get("name"):
+            self.name.set(self.known["name"])
+            self.phone.insert(0, self.known.get("phone", ""))
+        self.update_owes()
+        return self.name
+
+    def fill_phone(self):
+        p = self.people.get(self.name.get())
+        if p and not self.phone.get().strip():
+            self.phone.insert(0, p["phone"])
+        self.update_owes()
+
+    def _paid(self) -> Decimal:
+        text = self.paid.get().strip()
+        return parse_money(text, "Paying now") if text else Decimal("0.00")
+
+    def update_owes(self):
+        try:
+            self.owes.config(text=f"Will owe {money(self.total - self._paid())}")
+        except ShopError:
+            self.owes.config(text="")
+        from .db import customer_key
+        key = customer_key(self.name.get(), self.phone.get())
+        p = next((p for p in self.people.values() if p["key"] == key and p["balance"] > 0), None)
+        self.before.config(text=f"Already owes {money(p['balance'])} from before." if p else "")
+
+    def validate(self):
+        try:
+            if not self.name.get().strip():
+                raise ShopError("Type the customer's name, so you know who owes.")
+            if self._paid() >= self.total:
+                raise ShopError("They are paying it all, so nothing is owed. Use Paid by Cash, MoMo or Card.")
+        except ShopError as e:
+            messagebox.showerror("Check this", str(e), parent=self)
+            return False
+        return True
+
+    def apply(self):
+        self.result = (self.name.get().strip(), self.phone.get().strip(), self.paid.get().strip(), self.method.get())
+
+
+class DebtPaymentDialog(simpledialog.Dialog):
+    def __init__(self, master, person: dict):
+        self.person = person
+        super().__init__(master, title=f"Payment from {person['customer']}")
+
+    def body(self, frame):
+        ttk.Label(frame, text=f"{self.person['customer']} owes {money(self.person['balance'])}", font=BIG).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        ttk.Label(frame, text=f"Amount paid ({CURRENCY})").grid(row=1, column=0, sticky="w")
+        self.amount = ttk.Entry(frame, width=12)
+        self.amount.insert(0, str(self.person["balance"]))
+        self.amount.grid(row=1, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(frame, text="Paid by").grid(row=2, column=0, sticky="w")
+        self.method = ttk.Combobox(frame, values=list(PAYMENT_METHODS), state="readonly", width=10)
+        self.method.set(PAYMENT_METHODS[0])
+        self.method.grid(row=2, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(frame, text="Note (optional)").grid(row=3, column=0, sticky="w")
+        self.note = ttk.Entry(frame, width=28)
+        self.note.grid(row=3, column=1, sticky="w", padx=6, pady=3)
+        self.amount.select_range(0, tk.END)
+        return self.amount
+
+    def validate(self):
+        try:
+            value = parse_money(self.amount.get(), "The amount paid")
+            if value <= 0 or value > self.person["balance"]:
+                raise ShopError(f"Type an amount up to {money(self.person['balance'])}.")
+        except ShopError as e:
+            messagebox.showerror("Check this", str(e), parent=self)
+            return False
+        return True
+
+    def apply(self):
+        self.result = (self.amount.get().strip(), self.method.get(), self.note.get().strip())
+
+
+class CustomersTab(ttk.Frame):
+    """Customers who bought on credit: what each still owes, and taking their payments."""
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master, padding=8)
+        self.app = app
+        line = ttk.Frame(self)
+        line.pack(fill="x", pady=(0, 6))
+        self.headline = ttk.Label(line, font=BIG, foreground=BLUE_DARK)
+        self.headline.pack(side="left")
+        self.show_all = tk.BooleanVar(value=False)
+        ttk.Checkbutton(line, text="Show customers who have paid it all", variable=self.show_all,
+                        command=self.refresh).pack(side="right")
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True)
+        self.table = ttk.Treeview(body, columns=("name", "phone", "owed", "repaid", "balance", "last"),
+                                  show="headings")
+        for c, t, w, a in (("name", "Customer", 170, "w"), ("phone", "Phone", 110, "w"),
+                           ("owed", "Bought on credit", 120, "e"), ("repaid", "Paid back", 110, "e"),
+                           ("balance", "Still owes", 110, "e"), ("last", "Last", 110, "w")):
+            self.table.heading(c, text=t)
+            self.table.column(c, width=w, anchor=a)
+        self.table.tag_configure("owes", foreground=PINK_DARK)
+        self.table.pack(side="left", fill="both", expand=True)
+        self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_history())
+        self.table.bind("<Double-1>", lambda _e: self.take_payment())
+
+        side = ttk.LabelFrame(body, text="Customer", padding=8)
+        side.pack(side="right", fill="y", padx=(8, 0))
+        self.who = ttk.Label(side, text="Pick a customer", font=(theme.HEAD, 12, "bold"), wraplength=300)
+        self.who.pack(anchor="w")
+        self.pay_btn = ttk.Button(side, text="Record a payment…", style="Pink.TButton", command=self.take_payment)
+        self.pay_btn.pack(fill="x", pady=(8, 6))
+        self.history = tk.Listbox(side, width=46, height=14, font=(theme.FONT, 9), activestyle="none",
+                                  highlightthickness=1, highlightbackground=theme.LINE, relief="flat",
+                                  bg=WHITE, fg=theme.INK)
+        self.history.pack(fill="both", expand=True)
+        self.history.bind("<Double-1>", lambda _e: self.open_sale())
+        ttk.Label(side, text="Double-click a sale to see its receipt.", foreground=MUTED).pack(anchor="w", pady=(4, 0))
+        ttk.Label(self, text="Sell on credit with the 'Customer will pay later' button on Sell. "
+                             "When they pay, pick them here and record the payment.", foreground=MUTED).pack(
+            anchor="w", pady=(6, 0))
+        self.rows: dict[str, dict] = {}
+        self.hist: list[dict] = []
+        self.refresh()
+
+    def refresh(self):
+        sel = self.table.selection()
+        keep = sel[0] if sel else None
+        people = self.app.db.debtors(include_paid=self.show_all.get())
+        self.rows = {p["key"]: p for p in people}
+        self.table.delete(*self.table.get_children())
+        for p in people:
+            self.table.insert("", tk.END, iid=p["key"], tags=("owes",) if p["balance"] > 0 else (),
+                              values=(p["customer"], p["phone"], money(p["owed"]), money(p["repaid"]),
+                                      money(p["balance"]), _short_time(p["last"])))
+        total = sum((p["balance"] for p in people), Decimal("0.00"))
+        n = sum(1 for p in people if p["balance"] > 0)
+        self.headline.config(text=f"{n} customer{' owes' if n == 1 else 's owe'} {money(total)}" if n else
+                             "Nobody owes the shop anything")
+        if keep in self.rows:
+            self.table.selection_set(keep)
+        self.show_history()
+
+    def selected(self) -> dict | None:
+        sel = self.table.selection()
+        return self.rows.get(sel[0]) if sel else None
+
+    def show_history(self):
+        p = self.selected()
+        self.history.delete(0, tk.END)
+        self.hist = []
+        if p is None:
+            self.who.config(text="Pick a customer")
+            self.pay_btn.state(["disabled"])
+            return
+        self.who.config(text=f"{p['customer']}{' · ' + p['phone'] if p['phone'] else ''}\nStill owes {money(p['balance'])}")
+        self.pay_btn.state(["!disabled" if p["balance"] > 0 else "disabled"])
+        self.hist = self.app.db.customer_history(p["key"])
+        for h in self.hist:
+            self.history.insert(tk.END, f"{_short_time(h['when'])}   {h['what']}")
+            if h["kind"] == "payment":
+                self.history.itemconfig(tk.END, fg=theme.BLUE)
+
+    def open_sale(self):
+        sel = self.history.curselection()
+        if sel and self.hist[sel[0]]["sale_id"]:
+            ReceiptDialog(self, self.app.db, self.app.db.get_sale(self.hist[sel[0]]["sale_id"]))
+
+    def take_payment(self):
+        p = self.selected()
+        if p is None:
+            raise ShopError("Pick a customer in the list first.")
+        if p["balance"] <= 0:
+            raise ShopError(f"{p['customer']} doesn't owe anything.")
+        dialog = DebtPaymentDialog(self, p)
+        if dialog.result is None:
+            return
+        amount, method, note = dialog.result
+        done = self.app.db.record_debt_payment(self.app.user, p["key"], amount, method, note)
+        self.app.request_sync()
+        self.refresh()
+        db = self.app.db
+        lines = receipts.payment_receipt(done, db.get_setting("shop_name"), db.get_setting("receipt_footer"),
+                                         receipts.width_for(db.get_local("receipt_paper", receipts.DEFAULT_PAPER)))
+        ReceiptDialog(self, db, lines=lines, title=f"Payment from {done['customer']}")
+
+
+class StockPopup(tk.Toplevel):
+    """A card in the corner after a sale takes something down to the low-stock level."""
+    WIDTH = 340
+
+    def __init__(self, app, products: list, on_open):
+        super().__init__(app)
+        self.title("Low stock")
+        self.configure(bg=theme.HEADER, padx=2, pady=2)
+        self.resizable(False, False)
+        self.attributes("-topmost", True)
+        theme.set_icon(self)
+        head = tk.Frame(self, bg=theme.HEADER, padx=16, pady=10)
+        head.pack(fill="x")
+        tk.Label(head, text="📦", bg=theme.HEADER, fg=WHITE, font=(theme.FONT, 18)).pack(side="left")
+        tk.Label(head, text="Running low", bg=theme.HEADER, fg=WHITE, font=(theme.HEAD, 14, "bold")).pack(
+            side="left", padx=10)
+        body = tk.Frame(self, bg=WHITE, padx=16, pady=10)
+        body.pack(fill="x")
+        for p in products[:6]:
+            row = tk.Frame(body, bg=WHITE)
+            row.pack(fill="x", pady=2)
+            tk.Label(row, text=p.name, bg=WHITE, fg=theme.INK, font=(theme.FONT, 10)).pack(side="left")
+            tk.Label(row, text="Sold out" if p.stock <= 0 else f"{p.stock} left",
+                     bg=theme.PINK if p.stock <= 0 else theme.PINK_LIGHT, fg=WHITE if p.stock <= 0 else theme.PINK_DARK,
+                     font=(theme.FONT, 9, "bold"), padx=8, pady=2).pack(side="right")
+        btns = tk.Frame(self, bg=WHITE, padx=16, pady=10)
+        btns.pack(fill="x")
+        ttk.Button(btns, text="See stock", style="Pink.TButton",
+                   command=lambda: (self.destroy(), on_open())).pack(side="right")
+        ttk.Button(btns, text="OK", style="Ghost.TButton", command=self.destroy).pack(side="right", padx=8)
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.update_idletasks()
+        w, h = max(self.WIDTH, self.winfo_reqwidth()), self.winfo_reqheight()
+        x, y = self.winfo_screenwidth() - w - 24, self.winfo_screenheight() - h - 72
+        self.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
+        self.after(12000, lambda: self.winfo_exists() and self.destroy())
+
+
+class LowStockDialog(tk.Toplevel):
+    """Everything at or below the low-stock level. The owner can add stock that arrived."""
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master)
+        self.app = app
+        self.title("Low stock")
+        self.transient(master)
+        theme.set_icon(self)
+        frame = ttk.Frame(self, padding=14)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=f"At or below {app.db.low_stock_level} left", font=BIG, foreground=BLUE_DARK).pack(anchor="w")
+        self.table = ttk.Treeview(frame, columns=("name", "left"), show="headings", height=10)
+        self.table.heading("name", text="Product")
+        self.table.heading("left", text="Left")
+        self.table.column("name", width=260)
+        self.table.column("left", width=90, anchor="e")
+        self.table.tag_configure("out", foreground=PINK_DARK)
+        self.table.pack(fill="both", expand=True, pady=8)
+        btns = ttk.Frame(frame)
+        btns.pack(fill="x")
+        if app.user.is_owner:
+            ttk.Button(btns, text="Stock arrived…", style="Pink.TButton", command=self.arrived).pack(side="left")
+        else:
+            ttk.Label(btns, text="Tell the owner, so they can order more.", foreground=MUTED).pack(side="left")
+        ttk.Button(btns, text="Close", style="Ghost.TButton", command=self.destroy).pack(side="right")
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.fill()
+        self.grab_set()
+
+    def fill(self):
+        self.table.delete(*self.table.get_children())
+        for p in self.app.db.low_stock():
+            self.table.insert("", tk.END, iid=str(p.id), tags=("out",) if p.stock <= 0 else (),
+                              values=(p.name, "Sold out" if p.stock <= 0 else p.stock))
+
+    def arrived(self):
+        sel = self.table.selection()
+        if not sel:
+            raise ShopError("Pick a product in the list first.")
+        if stock_arrived(self, self.app, int(sel[0])):
+            self.fill()
+
+
+def stock_arrived(parent, app: ShopApp, product_id: int) -> bool:
+    p = app.db.get_product(product_id)
+    text = simpledialog.askstring("Stock arrived", f"How many {p.name} arrived?\n"
+                                  f"There are {p.stock or 0} now.", parent=parent)
+    if text is None:
+        return False
+    new = app.db.add_stock(product_id, text)
+    app.request_sync()
+    if isinstance(getattr(app, "screen", None), MainScreen):
+        app.screen.update_low_stock()
+    messagebox.showinfo("Stock updated", f"{p.name}: {new} in stock now.", parent=parent)
+    return True
 
 
 # ---------------------------------------------------------------- website orders
@@ -1324,8 +1789,13 @@ class SalesTable(ttk.Treeview):
     def fill(self, sales):
         self.delete(*self.get_children())
         for s in sales:
-            vals = [s["id"], s["created_at"].replace("T", " "), s["payment"], money(Decimal(s["total"])),
-                    f"Undone: {s['void_reason']}" if s["voided"] else ""]
+            owed = Decimal(s.get("owed") or "0")
+            status = f"Undone: {s['void_reason']}" if s["voided"] else \
+                f"{s['customer']} owed {money(owed)}" if owed else ""
+            if Decimal(s.get("discount") or "0") and not s["voided"]:
+                status = (status + " · " if status else "") + f"{money(Decimal(s['discount']))} off"
+            vals = [s["id"], s["created_at"].replace("T", " "), s["payment"] if not owed else "Credit",
+                    money(Decimal(s["total"])), status]
             if self.show_staff:
                 vals.insert(2, s["staff_name"])
             self.insert("", tk.END, iid=str(s["id"]), values=vals)
@@ -1382,7 +1852,7 @@ class MySalesTab(ttk.Frame):
         rep = self.app.db.report(start, end, self.app.user.id)
         n = rep["count"]
         self.summary.config(text=f"{self.period}: {money(rep['total'])} from {n} sale{'' if n == 1 else 's'}")
-        self.split.config(text="\n".join(f"{m:<6}{money(v):>18}" for m, v in rep["by_payment"].items()))
+        self.split.config(text=payment_split(rep))
         self.best.delete(*self.best.get_children())
         for name, qty, value in rep["best_sellers"][:10]:
             self.best.insert("", tk.END, values=(name, qty, money(value)))
@@ -1391,7 +1861,7 @@ class MySalesTab(ttk.Frame):
     def open_receipt(self, _e=None):
         sel = self.table.selection()
         if sel:
-            ReceiptDialog(self, self.app.db.get_sale(int(sel[0])), self.app.db.get_setting("shop_name"))
+            ReceiptDialog(self, self.app.db, self.app.db.get_sale(int(sel[0])))
 
 
 # ---------------------------------------------------------------- products
@@ -1408,13 +1878,22 @@ class ProductsTab(ttk.Frame):
             ttk.Label(form, text=label).grid(row=0, column=i * 2, sticky="w", padx=(0 if i == 0 else 10, 4))
             w.grid(row=0, column=i * 2 + 1, sticky="w")
         ttk.Checkbutton(form, text="Hidden from Sell", variable=self.hidden).grid(row=0, column=6, padx=10, sticky="w")
+        ttk.Label(form, text="In stock").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        stock_row = ttk.Frame(form)
+        stock_row.grid(row=1, column=1, columnspan=6, sticky="w", pady=(10, 0))
+        self.stock = ttk.Entry(stock_row, width=8)
+        self.stock.pack(side="left")
+        self.stock.bind("<Return>", lambda _e: self.save())
+        ttk.Label(stock_row, text="How many are on the shelf now. Leave blank if you don't count this product. "
+                                  "Sales take it down by themselves.", foreground=MUTED).pack(side="left", padx=10)
+        self.stock_was = ""
         for w in (self.name, self.price, self.cat):
             w.bind("<Return>", lambda _e: self.save())
 
         # sizes: each with its own price
-        ttk.Label(form, text="Sizes").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(form, text="Sizes").grid(row=2, column=0, sticky="w", pady=(10, 0))
         size_row = ttk.Frame(form)
-        size_row.grid(row=1, column=1, columnspan=6, sticky="w", pady=(10, 0))
+        size_row.grid(row=2, column=1, columnspan=6, sticky="w", pady=(10, 0))
         self.size_name, self.size_price = ttk.Entry(size_row, width=14), ttk.Entry(size_row, width=9)
         ttk.Label(size_row, text="Size").pack(side="left")
         self.size_name.pack(side="left", padx=(4, 8))
@@ -1426,12 +1905,12 @@ class ProductsTab(ttk.Frame):
         ttk.Label(size_row, text="Optional, e.g. Small, Medium, Large or A4, A3.", foreground=MUTED).pack(
             side="left", padx=10)
         self.chips = ttk.Frame(form)
-        self.chips.grid(row=2, column=1, columnspan=6, sticky="w", pady=(6, 0))
+        self.chips.grid(row=3, column=1, columnspan=6, sticky="w", pady=(6, 0))
         self.sizes: list[tuple[str, str]] = []
         self.draw_chips()
 
         buttons = ttk.Frame(form)
-        buttons.grid(row=3, column=0, columnspan=8, sticky="e", pady=(8, 0))
+        buttons.grid(row=4, column=0, columnspan=8, sticky="e", pady=(8, 0))
         ttk.Button(buttons, text="Cancel", style="Ghost.TButton", command=self.reset).pack(side="right", padx=(4, 0))
         self.save_btn = ttk.Button(buttons, text="Add product", style="Pink.TButton", command=self.save)
         self.save_btn.pack(side="right")
@@ -1439,11 +1918,14 @@ class ProductsTab(ttk.Frame):
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True, pady=8)
-        self.table = ttk.Treeview(body, columns=("name", "price", "sizes", "cat", "photo", "hidden"), show="headings")
-        for c, t, wd in (("name", "Product", 200), ("price", "Price", 100), ("sizes", "Sizes", 150),
-                         ("cat", "Category", 110), ("photo", "Photo", 50), ("hidden", "Hidden", 60)):
+        self.table = ttk.Treeview(body, columns=("name", "price", "stock", "sizes", "cat", "photo", "hidden"),
+                                  show="headings")
+        for c, t, wd in (("name", "Product", 190), ("price", "Price", 95), ("stock", "In stock", 70),
+                         ("sizes", "Sizes", 140), ("cat", "Category", 100), ("photo", "Photo", 50),
+                         ("hidden", "Hidden", 55)):
             self.table.heading(c, text=t)
-            self.table.column(c, width=wd, anchor="e" if c == "price" else "w")
+            self.table.column(c, width=wd, anchor="e" if c in ("price", "stock") else "w")
+        self.table.tag_configure("low", foreground=PINK_DARK)
         self.table.pack(side="left", fill="both", expand=True)
         self.table.bind("<Double-1>", self.edit_selected)
         self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_photo())
@@ -1460,6 +1942,8 @@ class ProductsTab(ttk.Frame):
         self.choose_btn.pack(fill="x", pady=(4, 2))
         self.remove_btn = ttk.Button(side, text="Remove photo", style="Ghost.TButton", command=self.remove_photo)
         self.remove_btn.pack(fill="x")
+        self.arrived_btn = ttk.Button(side, text="Stock arrived…", style="Ghost.TButton", command=self.stock_arrived)
+        self.arrived_btn.pack(fill="x", pady=(10, 0))
         ttk.Label(side, text="Shows on Sell, the phone app and your website. Needs Online sharing.", wraplength=self.PHOTO, foreground=MUTED,
                   justify="left").pack(anchor="w", pady=(8, 0))
         ttk.Label(self, text="Click a product to see or change its photo. Double-click to change its name or price. "
@@ -1479,6 +1963,7 @@ class ProductsTab(ttk.Frame):
         self.photo_name.config(text=p.name if p else "")
         state = "!disabled" if p and not self.busy else "disabled"
         self.choose_btn.state([state])
+        self.arrived_btn.state(["!disabled" if p else "disabled"])
         self.remove_btn.state([state if p and p.image else "disabled"])
         if p is not None:
             self.choose_btn.config(text="Change photo…" if p.image else "Choose photo…")
@@ -1531,6 +2016,11 @@ class ProductsTab(ttk.Frame):
         self.show_photo("Saving photo…")
         self.app.in_background(work, done, failed)
 
+    def stock_arrived(self):
+        p = self.selected_product()
+        if p is not None and stock_arrived(self, self.app, p.id):
+            self.refresh(keep=p.id)
+
     def remove_photo(self):
         p = self.selected_product()
         if p is None or not p.image or self.busy:
@@ -1547,9 +2037,12 @@ class ProductsTab(ttk.Frame):
             keep = int(sel[0]) if sel else None
         self.table.delete(*self.table.get_children())
         self.products = {p.id: p for p in self.app.db.list_products(include_hidden=True)}
+        level = self.app.db.low_stock_level
         for p in self.products.values():
+            stock = "" if p.stock is None else "Sold out" if p.stock <= 0 else str(p.stock)
             self.table.insert("", tk.END, iid=str(p.id),
-                              values=(p.name, ("from " if p.sizes else "") + money(p.price),
+                              tags=("low",) if p.stock is not None and p.stock <= level else (),
+                              values=(p.name, ("from " if p.sizes else "") + money(p.price), stock,
                                       ", ".join(n for n, _ in p.sizes), p.category, "Yes" if p.image else "",
                                       "Yes" if p.hidden else ""))
         self.cat["values"] = sorted({p.category for p in self.products.values() if p.category})
@@ -1593,8 +2086,9 @@ class ProductsTab(ttk.Frame):
         self.editing = None
         self.sizes = []
         self.draw_chips()
-        for w in (self.name, self.price, self.size_name, self.size_price):
+        for w in (self.name, self.price, self.size_name, self.size_price, self.stock):
             w.delete(0, tk.END)
+        self.stock_was = ""
         self.cat.set("")
         self.hidden.set(False)
         self.save_btn.config(text="Add product")
@@ -1611,6 +2105,8 @@ class ProductsTab(ttk.Frame):
         self.price.insert(0, str(p.price))
         self.cat.set(p.category)
         self.hidden.set(p.hidden)
+        self.stock_was = "" if p.stock is None else str(p.stock)
+        self.stock.insert(0, self.stock_was)
         self.sizes = [(n, str(pr)) for n, pr in p.sizes]
         self.draw_chips()
         self.save_btn.config(text="Save changes")
@@ -1618,13 +2114,22 @@ class ProductsTab(ttk.Frame):
     def save(self):
         if self.size_name.get().strip():
             self.add_size()  # a size typed but not added yet
+        stock = self.stock.get().strip()
+        if stock and not stock.isdigit():
+            raise ShopError("In stock must be a whole number, like 24. Leave it blank if you don't count it.")
         if self.editing is None:
-            self.app.db.add_product(self.name.get(), self.price.get(), self.cat.get(), self.sizes)
+            pid = self.app.db.add_product(self.name.get(), self.price.get(), self.cat.get(), self.sizes).id
         else:
+            pid = self.editing
             self.app.db.update_product(self.editing, self.name.get(), self.price.get(),
                                        self.cat.get(), self.hidden.get(), self.sizes)
+        if stock != self.stock_was:
+            self.app.db.set_stock(pid, stock)
         self.reset()
         self.refresh()
+        self.app.request_sync()
+        if isinstance(getattr(self.app, "screen", None), MainScreen):
+            self.app.screen.update_low_stock()
 
 
 # ---------------------------------------------------------------- reports
@@ -1696,7 +2201,7 @@ class ReportsTab(ttk.Frame):
         start, end = self.dates()
         rep = self.app.db.report(start, end)
         self.headline.config(text=f"{rep['count']} sales, {money(rep['total'])} (tax {money(rep['tax'])})")
-        self.pay_box.config(text="\n".join(f"{m:<6}{money(v):>18}" for m, v in rep["by_payment"].items()))
+        self.pay_box.config(text=payment_split(rep))
         self.staff_box.config(text="\n".join(f"{n[:12]:<12}{money(v):>16}" for n, v in rep["by_staff"].items())
                               or "No sales")
         self.best.delete(*self.best.get_children())
@@ -1707,7 +2212,7 @@ class ReportsTab(ttk.Frame):
     def open_receipt(self, _e=None):
         sel = self.table.selection()
         if sel:
-            ReceiptDialog(self, self.app.db.get_sale(int(sel[0])), self.app.db.get_setting("shop_name"))
+            ReceiptDialog(self, self.app.db, self.app.db.get_sale(int(sel[0])))
 
     def void(self):
         sel = self.table.selection()
@@ -1781,12 +2286,41 @@ class SettingsTab(ttk.Frame):
         self.deliv_info.pack(anchor="w")
         ttk.Button(deliv, text="Change delivery options…", command=self.change_delivery).pack(anchor="w", pady=(6, 0))
 
-        staff = ttk.LabelFrame(self, text="Staff", padding=8)
-        staff.pack(fill="both", expand=True, pady=8)
+        bottom = ttk.Frame(self)
+        bottom.pack(fill="both", expand=True, pady=8)
+        bottom.columnconfigure(0, weight=3)
+        bottom.columnconfigure(1, weight=2)
+        bottom.rowconfigure(0, weight=1)
+        extra = ttk.LabelFrame(bottom, text="Receipts, stock and discounts", padding=8)
+        extra.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        ttk.Label(extra, text="Receipt printer").grid(row=0, column=0, sticky="w")
+        self.paper = ttk.Combobox(extra, state="readonly", width=28,
+                                  values=[label for label, _w in receipts.PAPER.values()])
+        self.paper.grid(row=0, column=1, sticky="we", padx=6, pady=3)
+        ttk.Label(extra, text="Receipt message").grid(row=1, column=0, sticky="w")
+        self.footer = ttk.Entry(extra, width=30)
+        self.footer.grid(row=1, column=1, sticky="we", padx=6, pady=3)
+        self.auto_print = tk.BooleanVar()
+        ttk.Checkbutton(extra, text="Print a receipt after every sale (this PC)", variable=self.auto_print).grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self.staff_disc = tk.BooleanVar()
+        ttk.Checkbutton(extra, text="Staff can give discounts and change prices", variable=self.staff_disc).grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        low = ttk.Frame(extra)
+        low.grid(row=4, column=0, columnspan=2, sticky="we", pady=(8, 0))
+        ttk.Label(low, text="Low-stock warning at").pack(side="left")
+        self.low_level = ttk.Entry(low, width=5)
+        self.low_level.pack(side="left", padx=4)
+        ttk.Label(low, text="left").pack(side="left")
+        ttk.Button(low, text="Save", command=self.save_extra).pack(side="right")
+        extra.columnconfigure(1, weight=1)
+
+        staff = ttk.LabelFrame(bottom, text="Staff", padding=8)
+        staff.grid(row=0, column=0, sticky="nsew")
         add = ttk.Frame(staff)
         add.pack(fill="x")
         ttk.Label(add, text="Name").pack(side="left")
-        self.s_name = ttk.Entry(add, width=20)
+        self.s_name = ttk.Entry(add, width=16)
         self.s_name.pack(side="left", padx=4)
         ttk.Label(add, text=f"PIN ({NEW_PIN_MIN}-8 digits)").pack(side="left")
         self.s_pin = ttk.Entry(add, width=10, show="•")
@@ -1806,6 +2340,21 @@ class SettingsTab(ttk.Frame):
         ttk.Button(row, text="Reset PIN", command=self.reset_pin).pack(side="left", padx=4)
         self.refresh()
 
+    def save_extra(self):
+        db = self.app.db
+        db.set_low_stock_level(self.low_level.get())
+        labels = {label: key for key, (label, _w) in receipts.PAPER.items()}
+        db.set_local("receipt_paper", labels.get(self.paper.get(), receipts.DEFAULT_PAPER))
+        db.set_local("auto_print", "1" if self.auto_print.get() else "0")
+        if self.footer.get().strip() != db.get_setting("receipt_footer"):
+            db.set_setting("receipt_footer", self.footer.get().strip())
+        if ("1" if self.staff_disc.get() else "0") != db.get_setting("staff_discounts"):
+            db.set_setting("staff_discounts", "1" if self.staff_disc.get() else "0")
+        self.app.request_sync()
+        if isinstance(getattr(self.app, "screen", None), MainScreen):
+            self.app.screen.update_low_stock()
+        messagebox.showinfo("Saved", "Receipt, stock and discount settings saved.", parent=self)
+
     def change_delivery(self):
         DeliveryOptionsDialog(self, self.app.db)
         self.deliv_info.config(text=delivery_summary(self.app.db.delivery_options()))
@@ -1818,6 +2367,15 @@ class SettingsTab(ttk.Frame):
         self.tax.insert(0, self.app.db.get_setting("tax_rate"))
         self.show_sync_status()
         self.deliv_info.config(text=delivery_summary(self.app.db.delivery_options()))
+        db = self.app.db
+        self.paper.set(receipts.PAPER.get(db.get_local("receipt_paper", receipts.DEFAULT_PAPER),
+                                          receipts.PAPER[receipts.DEFAULT_PAPER])[0])
+        self.auto_print.set(db.get_local("auto_print") == "1")
+        self.low_level.delete(0, tk.END)
+        self.low_level.insert(0, str(db.low_stock_level))
+        self.footer.delete(0, tk.END)
+        self.footer.insert(0, db.get_setting("receipt_footer"))
+        self.staff_disc.set(db.staff_discounts)
         self.table.delete(*self.table.get_children())
         self.staff = {s.id: s for s in self.app.db.list_staff()}
         for s in self.staff.values():
@@ -2102,7 +2660,8 @@ class DevicesDialog(tk.Toplevel):
 
 
 SETTING_NAMES = {"shop_name": "Shop name", "tax_rate": "Tax rate", "momo": "Website MoMo number",
-                 "delivery": "Website delivery"}
+                 "delivery": "Website delivery", "low_stock": "Low-stock warning", "receipt_footer": "Receipt message",
+                 "staff_discounts": "Staff can give discounts"}
 
 
 def change_text(h: dict) -> str:
@@ -2120,7 +2679,9 @@ def change_text(h: dict) -> str:
         return f"{kind} deleted {name}"
     if kind == "sale":
         if h.get("op") == "INSERT":
-            return f"New sale {m(n.get('total'))} ({n.get('payment', '')}) by {n.get('staff_name', '?')}"
+            extra = f", {n.get('customer')} owes {m(n.get('owed'))}" if n.get("customer") and n.get("owed") not in \
+                (None, "", "0", "0.00") else ""
+            return f"New sale {m(n.get('total'))} ({n.get('payment', '')}{extra}) by {n.get('staff_name', '?')}"
         if int(n.get("voided") or 0) and not int(o.get("voided") or 0):
             return f"Sale {m(n.get('total'))} undone: {n.get('void_reason') or 'no reason'}"
         return f"Sale {m(n.get('total'))} changed"
@@ -2156,6 +2717,8 @@ def change_text(h: dict) -> str:
             bits.append("sizes changed")
         if n.get("image") != o.get("image"):
             bits.append("photo changed")
+        if n.get("stock_at") != o.get("stock_at") and "stock" in n:
+            bits.append(f"stock set to {n.get('stock')}" if str(n.get("stock") or "") != "" else "stock no longer counted")
         return f"Product {name}: {', '.join(bits) or 'changed'}"
     if kind == "staff":
         if h.get("op") == "INSERT":
@@ -2170,6 +2733,8 @@ def change_text(h: dict) -> str:
         if n.get("name") != o.get("name"):
             bits.append(f"renamed from {o.get('name')}")
         return f"Staff {name}: {', '.join(bits) or 'changed'}"
+    if kind == "debt_payment":
+        return f"{n.get('customer', '?')} paid back {m(n.get('amount'))} ({n.get('payment', '')}) · {n.get('staff_name', '')}"
     if kind == "promo":
         state = "added" if h.get("op") == "INSERT" else "removed" if n.get("deleted") else "showing" if n.get("active") else "hidden"
         return f"Promotion {name or '(no title)'}: {state}"
