@@ -147,11 +147,11 @@ class OnlineSyncTests(unittest.TestCase):
         self.patch = mock.patch.object(sync, "_rpc", self.server)
         self.patch.start()
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)  # runs last, after every database here is closed (Windows needs that)
         self.base = Path(self.tmp.name)
 
     def tearDown(self):
         self.patch.stop()
-        self.tmp.cleanup()
 
     def pc(self, name, code="code-1234"):
         db = ShopDB(self.base / f"{name}.db")
