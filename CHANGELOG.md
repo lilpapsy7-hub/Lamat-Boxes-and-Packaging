@@ -1,5 +1,10 @@
 # Changes
 
+## 0.3.2
+- **Copyright notice:** "© 2026 Lamat Boxes and Decor. All rights reserved." on the sign-in screen and in
+  Settings, in the Windows .exe's file details (right-click > Properties > Details) and in the Mac app's
+  Get Info.
+
 ## 0.3.1
 - **New product cards on Sell.** Each product's photo fills the top of its card, edge to edge, with the name and
   price underneath, rounded corners and a soft shadow. Products without a photo show their initials on a soft

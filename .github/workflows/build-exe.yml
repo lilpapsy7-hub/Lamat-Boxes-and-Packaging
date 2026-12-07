@@ -105,6 +105,7 @@ jobs:
           plutil -replace CFBundleShortVersionString -string "$v" dist/ShopSales.app/Contents/Info.plist
           plutil -replace CFBundleVersion -string "$v" dist/ShopSales.app/Contents/Info.plist
           plutil -replace NSHighResolutionCapable -bool true dist/ShopSales.app/Contents/Info.plist
+          plutil -replace NSHumanReadableCopyright -string "© 2026 Lamat Boxes and Decor. All rights reserved." dist/ShopSales.app/Contents/Info.plist
           codesign --force --deep -s - dist/ShopSales.app
           ditto -c -k --keepParent dist/ShopSales.app "${{ matrix.asset }}"
           ls -la "${{ matrix.asset }}"

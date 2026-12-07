@@ -3,7 +3,9 @@ VSVersionInfo(
                     fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'Lamat Boxes and Decor'),
       StringStruct('FileDescription', 'Shop Sales'),
+      StringStruct('LegalCopyright', '\u00a9 2026 Lamat Boxes and Decor. All rights reserved.'),
       StringStruct('FileVersion', '0.2.3'),
       StringStruct('ProductName', 'Shop Sales'),
       StringStruct('ProductVersion', '0.2.3')])]),

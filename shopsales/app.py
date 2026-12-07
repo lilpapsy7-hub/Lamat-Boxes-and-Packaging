@@ -13,7 +13,7 @@ from .db import (CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMEN
 from . import receipt as receipts
 from . import sync as online
 from .sync import fetch_photo, photo_cache_path, prepare_photo, sync_now, upload_photo
-from . import __version__, cards, theme, updater
+from . import COPYRIGHT, __version__, cards, theme, updater
 from .theme import BLUE_DARK, MUTED, PINK_DARK, WHITE
 
 SYNC_EVERY_MS = 60_000
@@ -375,6 +375,7 @@ class SignInScreen(ttk.Frame):
         self.pin.bind("<Return>", lambda _e: self.sign_in())
         ttk.Button(self, text="Sign in", style="Pink.TButton", command=self.sign_in).pack(pady=20, ipadx=30)
         self.update_btn = None
+        ttk.Label(self, text=COPYRIGHT, foreground=MUTED, font=(theme.FONT, 8)).pack(side="bottom", pady=(0, 6))
         ttk.Button(self, text=f"Version {__version__} · Check for updates", style="Ghost.TButton",
                    command=lambda: app.check_for_update(quiet=False)).pack(side="bottom")
         if len(names) == 1:
@@ -2277,7 +2278,7 @@ class SettingsTab(ttk.Frame):
         self.tax = ttk.Entry(shop, width=8)
         self.tax.grid(row=1, column=1, sticky="w", padx=6, pady=3)
         ttk.Button(shop, text="Save", command=self.save_shop).grid(row=1, column=1, sticky="e", padx=6, pady=3)
-        ttk.Label(shop, text=f"Version {__version__}\nSales are saved on this PC in:\n{app.db.path}", foreground=MUTED).grid(
+        ttk.Label(shop, text=f"Version {__version__} · {COPYRIGHT}\nSales are saved on this PC in:\n{app.db.path}", foreground=MUTED).grid(
             row=0, column=2, rowspan=2, padx=20, sticky="w")
         ttk.Button(shop, text="Check for updates", style="Pink.TButton",
                    command=lambda: app.check_for_update(quiet=False)).grid(row=0, column=3, rowspan=2, sticky="e")
