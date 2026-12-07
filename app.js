@@ -178,7 +178,7 @@ async function loadCatalog() {
   $("#foot-name").textContent = catalog.shop_name;
   for (const k of Object.keys(basket)) if (!lineFor(k, 1)) delete basket[k]; // sold out, removed or size gone
   saveBasket();
-  renderPromos(); renderBookings(); renderAbout(); renderChips(); renderProducts(); renderCount();
+  renderHero(); renderPromos(); renderBookings(); renderAbout(); renderChips(); renderProducts(); renderCount();
 }
 function renderChips() {
   const cats = [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
@@ -667,6 +667,27 @@ function addressAssist(el) {
   showPin();
 }
 
+/* ------------------------------------------------------------ hero: real product photos and a ticker of what we sell */
+function renderHero() {
+  const withPhoto = catalog.products.filter(p => photoUrl(p.image));
+  const pick = [], cats = new Set();
+  for (const p of withPhoto) if (!cats.has(p.category || "") && pick.length < 3) { cats.add(p.category || ""); pick.push(p); }
+  for (const p of withPhoto) if (pick.length < 3 && !pick.includes(p)) pick.push(p);
+  const price = p => { const sz = sizesOf(p); return money(sz.length ? sz.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sz[0].price)) : toCents(p.price)); };
+  $("#hero-art").innerHTML = pick.length ? `<div class="ha-glow"></div><div class="ha-ring"></div>
+    ${pick.map((p, i) => `<figure class="ha ha${i + 1}"><img src="${esc(photoUrl(p.image))}" alt="" loading="${i ? "lazy" : "eager"}"><figcaption><b>${esc(p.name)}</b><span>${sizesOf(p).length > 1 ? "from " : ""}${price(p)}</span></figcaption></figure>`).join("")}
+    <div class="ha-badge"><b>Made to impress</b><span>Packed with care in Ghana</span></div>`
+    : `<div class="disc"></div><img class="boxes" src="img/boxes.webp" alt=""><img class="bag" src="img/bag.webp" alt="">`;
+  $("#hero-art").classList.toggle("photos", !!pick.length);
+  const trust = ["Custom branding", deliveryOn() ? "Delivery available" : "Gift-ready packing", "MoMo, card or cash"];
+  $("#hero-trust").innerHTML = trust.map(t => `<li>${esc(t)}</li>`).join("");
+  const names = [...new Set([...catalog.products.map(p => p.name), ...bookTypes().map(t => t.name)])];
+  const list = names.length ? names : ["Paper bags", "Gift boxes", "Hampers", "Decor setups"];
+  const run = list.map(n => `<span>${esc(n)}</span><i></i>`).join("");
+  $("#ticker").innerHTML = run + run;
+  $("#ticker").style.animationDuration = `${Math.max(24, list.length * 4)}s`;
+}
+
 /* ------------------------------------------------------------ start */
 $("#logo").innerHTML = LOGO;
 $("#year").textContent = new Date().getFullYear();
@@ -680,7 +701,7 @@ const checkOnline = DEMO ? Promise.resolve(params.has("pay"))
 checkOnline.then(v => {
   onlineAvailable = v;
   if (v) {
-    $("#hero-text").innerHTML = "Order your packaging online and we'll have it ready. Pay safely with <b>MoMo</b> or <b>card</b> now, or pay when you collect.";
+    $("#hero-text").innerHTML = "Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. Pay securely online with <b>MoMo</b> or <b>card</b>, or pay when you collect.";
   }
 });
 loadCatalog().then(() => {
