@@ -1,4 +1,4 @@
-"""Look of the app: the Lamat look (royal blue, pink and white, Outfit and Figtree fonts),
+"""Look of the app: the Lamat Luxe look (deep purple, magenta and blush, Outfit and Figtree fonts),
 with paper bags and boxes in the background. Matches the shop website and staff app."""
 from __future__ import annotations
 
@@ -9,22 +9,27 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-HEADER = "#1D3FC4"      # header and main blue
-BLUE = "#2457D6"        # Lamat blue: buttons, table headings
-BLUE_DARK = "#1D3FC4"
-BLUE_LIGHT = "#EAF0FD"  # soft blue
-PINK = "#D23A76"        # pink actions
-PINK_DARK = "#B42A62"   # pink hover / pressed
-PINK_LIGHT = "#FDEDF4"  # soft pink
+# Lamat Luxe colours, taken from the gift-box logo (same as the shop website and staff app)
+HEADER = "#4A0A6E"      # deep purple: header, headings
+BLUE = "#5A0884"        # lid purple: buttons, table headings (the old name is kept so screens need no change)
+BLUE_DARK = "#4A0A6E"
+BLUE_LIGHT = "#F3E7F8"  # soft lilac
+PINK = "#D6085E"        # magenta: main actions
+PINK_DARK = "#B0044C"
+PINK_LIGHT = "#FCE4EE"
+ORANGE = "#F6A814"      # balloon orange: highlights
 WHITE = "#FFFFFF"
-INK = "#14286B"         # dark navy text
-MUTED = "#5E6787"
-LINE = "#E3E8F3"
-BACKDROP = "#F6F8FD"    # page background
+INK = "#2A1038"         # text
+MUTED = "#6E5A78"
+LINE = "#EFDDE3"
+BACKDROP = "#FDF5F1"    # warm blush page background
+SOFT_EDGE = "#E4CDE0"   # input and card borders
+DISABLED = "#C7A9D6"
+HEADER_TEXT = "#EBD8F2"
 
 # pattern colours: soft, so the pattern never fights with text
-BAG_COLOURS = ("#D3DEFA", "#F8D2E2", "#E1E8FC", "#FADFEA")
-EDGE_COLOURS = ("#AFC2F3", "#EBA6C4")
+BAG_COLOURS = ("#EBDDF4", "#F9D9E5", "#F3E8F8", "#FBE3DA")
+EDGE_COLOURS = ("#CFB2E0", "#EDAFC6")
 
 FONT = "Figtree"        # body text
 HEAD = "Outfit"         # headings, buttons, totals
@@ -72,25 +77,33 @@ def apply_style(root: tk.Tk):
 
     style.configure("TButton", background=BLUE, foreground=WHITE, bordercolor=BLUE, lightcolor=BLUE,
                     darkcolor=BLUE_DARK, padding=(10, 5), font=(HEAD, 10, "bold"), relief="flat")
-    style.map("TButton", background=[("pressed", BLUE_DARK), ("active", HEADER), ("disabled", "#AFC4EE")],
+    style.map("TButton", background=[("pressed", BLUE_DARK), ("active", HEADER), ("disabled", DISABLED)],
               foreground=[("disabled", WHITE)])
     style.configure("Pink.TButton", background=PINK, bordercolor=PINK, lightcolor=PINK, darkcolor=PINK_DARK)
     style.map("Pink.TButton", background=[("pressed", PINK_DARK), ("active", PINK_DARK)])
     style.configure("Pay.TButton", background=PINK, bordercolor=PINK, lightcolor=PINK, darkcolor=PINK_DARK,
                     padding=(10, 14), font=(HEAD, 12, "bold"))
     style.map("Pay.TButton", background=[("pressed", PINK_DARK), ("active", PINK_DARK)])
-    style.configure("Product.TButton", background=WHITE, foreground=BLUE_DARK, bordercolor="#C9D5F3",
-                    lightcolor=WHITE, darkcolor="#C9D5F3", padding=(6, 16), font=(HEAD, 11, "bold"))
+    style.configure("Product.TButton", background=WHITE, foreground=BLUE_DARK, bordercolor=SOFT_EDGE,
+                    lightcolor=WHITE, darkcolor=SOFT_EDGE, padding=(6, 16), font=(HEAD, 11, "bold"))
     style.map("Product.TButton", background=[("pressed", PINK_LIGHT), ("active", BLUE_LIGHT)],
               bordercolor=[("active", PINK)])
+    style.configure("Size.TButton", background=PINK_LIGHT, foreground=HEADER, bordercolor="#F3B9D0",
+                    lightcolor=PINK_LIGHT, darkcolor="#F3B9D0", padding=(12, 10), font=(HEAD, 12, "bold"),
+                    justify="center")
+    style.map("Size.TButton", background=[("pressed", "#F8CFE0"), ("active", "#F8CFE0")],
+              bordercolor=[("active", PINK)])
+    style.configure("Chip.TButton", background=PINK_LIGHT, foreground=PINK_DARK, bordercolor=LINE,
+                    lightcolor=PINK_LIGHT, darkcolor=LINE, padding=(8, 2), font=(FONT, 9, "bold"))
+    style.map("Chip.TButton", background=[("active", "#F8CFE0")])
     style.configure("Ghost.TButton", background=WHITE, foreground=BLUE_DARK, bordercolor=LINE,
                     lightcolor=WHITE, darkcolor=LINE)
     style.map("Ghost.TButton", background=[("active", BLUE_LIGHT)])
 
-    style.configure("TEntry", fieldbackground=WHITE, bordercolor="#C9D5F3", lightcolor=WHITE, padding=4)
+    style.configure("TEntry", fieldbackground=WHITE, bordercolor=SOFT_EDGE, lightcolor=WHITE, padding=4)
     style.map("TEntry", bordercolor=[("focus", PINK)], lightcolor=[("focus", PINK)])
     style.configure("TCombobox", fieldbackground=WHITE, background=BLUE_LIGHT, arrowcolor=BLUE_DARK,
-                    bordercolor="#C9D5F3", padding=3)
+                    bordercolor=SOFT_EDGE, padding=3)
     style.map("TCombobox", fieldbackground=[("readonly", WHITE)], bordercolor=[("focus", PINK)])
 
     style.configure("TNotebook", background=WHITE, bordercolor=LINE, tabmargins=(6, 6, 6, 0))
@@ -109,10 +122,10 @@ def apply_style(root: tk.Tk):
 
     style.configure("Header.TFrame", background=HEADER)
     style.configure("Header.TLabel", background=HEADER, foreground=WHITE, font=(HEAD, 17, "bold"))
-    style.configure("HeaderSmall.TLabel", background=HEADER, foreground="#DCE6FB", font=(FONT, 10))
+    style.configure("HeaderSmall.TLabel", background=HEADER, foreground=HEADER_TEXT, font=(FONT, 10))
     style.configure("Header.TButton", background=PINK, bordercolor=PINK, lightcolor=PINK, darkcolor=PINK_DARK)
     style.map("Header.TButton", background=[("active", PINK_DARK)])
-    style.configure("Status.TLabel", background=INK, foreground="#DCE6FB", padding=(10, 3))
+    style.configure("Status.TLabel", background=INK, foreground=HEADER_TEXT, padding=(10, 3))
 
 
 # ---------------------------------------------------------------- background pattern
@@ -173,9 +186,20 @@ def draw_pattern(c: tk.Canvas, width: int, height: int, seed: int = 7):
     c.tag_lower("bg")
 
 
-def logo(parent, size: int = 96) -> tk.Canvas:
-    """A pink bag in front of a blue box, for the sign-in screen."""
+def logo(parent, size: int = 96):
+    """The Lamat Luxe logo for the sign-in screen (drawn bags and boxes if the picture can't load)."""
+    try:
+        from PIL import Image, ImageTk
+        with Image.open(ASSETS / "lamat-luxe.png") as im:
+            im = im.convert("RGB")
+            im.thumbnail((int(size * 3.2), int(size * 2)))
+            photo = ImageTk.PhotoImage(im)
+        lbl = tk.Label(parent, image=photo, bd=0, bg=WHITE)
+        lbl.image = photo
+        return lbl
+    except Exception:
+        pass
     c = tk.Canvas(parent, width=size * 1.6, height=size * 1.1, bg=WHITE, highlightthickness=0)
-    _box(c, size * 0.55, size * 0.68, size * 0.75, "#C9DAFA", BLUE, math.radians(-6))
+    _box(c, size * 0.55, size * 0.68, size * 0.75, "#E6D2F1", BLUE, math.radians(-6))
     _bag(c, size * 1.05, size * 0.62, size * 0.85, "#F9CFE1", PINK, math.radians(8))
     return c

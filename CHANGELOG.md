@@ -1,5 +1,14 @@
 # Changes
 
+## 0.0.4
+- **Product sizes.** In Products, add sizes to a product (like Small, Medium, Large or A4, A3), each with its
+  own price. On Sell, tapping the product asks which size; the receipt shows e.g. "Pizza box (Large)".
+  Leave the main price blank to show "from" the lowest size price.
+- **Lamat Luxe look**: the gift-box logo on the sign-in screen and the new purple, magenta and blush colours.
+- **Sturdier updates**: the new version no longer trips over the old one's temporary files when it opens,
+  half-finished downloads are thrown away, and if the swap fails the app reopens the old version instead of
+  getting stuck. Every new version is now test-updated on a Windows machine before it's published.
+
 ## 0.0.3
 - **Product photos.** In Products, click a product, then **Choose photo…**. The photo is shrunk and stored online,
   so it shows on the Sell screen of every PC, in the staff phone app and on the shop website.

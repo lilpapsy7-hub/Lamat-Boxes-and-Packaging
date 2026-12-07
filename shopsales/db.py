@@ -89,7 +89,8 @@ MIGRATIONS = {
     "staff": ["uid TEXT", "updated_at TEXT NOT NULL DEFAULT ''", "device TEXT NOT NULL DEFAULT ''",
               "lseq INTEGER NOT NULL DEFAULT 0"],
     "products": ["uid TEXT", "updated_at TEXT NOT NULL DEFAULT ''", "device TEXT NOT NULL DEFAULT ''",
-                 "lseq INTEGER NOT NULL DEFAULT 0", "image TEXT NOT NULL DEFAULT ''"],
+                 "lseq INTEGER NOT NULL DEFAULT 0", "image TEXT NOT NULL DEFAULT ''",
+                 "sizes TEXT NOT NULL DEFAULT '[]'"],
     "sales": ["uid TEXT", "staff_uid TEXT", "updated_at TEXT NOT NULL DEFAULT ''",
               "device TEXT NOT NULL DEFAULT ''", "lseq INTEGER NOT NULL DEFAULT 0"],
     "sale_items": ["product_uid TEXT"],
@@ -120,6 +121,32 @@ def parse_money(text: str, what: str = "Price") -> Decimal:
     if not value.is_finite() or value < 0:
         raise ShopError(f"{what} must be a number, like 12.50.")
     return value.quantize(CENT, ROUND_HALF_UP)
+
+
+def clean_sizes(sizes) -> list[tuple[str, Decimal]]:
+    """Check a list of (size name, price) pairs. Names must be filled in and different."""
+    out, seen = [], set()
+    for name, price in sizes or ():
+        name = str(name).strip()
+        if not name:
+            raise ShopError("Each size needs a name, like Small or A4.")
+        if name.lower() in seen:
+            raise ShopError(f"The size {name} is listed twice.")
+        seen.add(name.lower())
+        out.append((name, parse_money(price, f"The price for {name}")))
+    return out
+
+
+def sizes_to_json(sizes) -> str:
+    return json.dumps([{"name": n, "price": str(p)} for n, p in sizes])
+
+
+def sizes_from_json(text) -> tuple:
+    try:
+        items = json.loads(text) if isinstance(text, str) else (text or [])
+        return tuple((str(i["name"]), parse_money(i["price"])) for i in items)
+    except (ValueError, TypeError, KeyError, ShopError):
+        return ()
 
 
 def calculate_totals(lines, tax_rate: Decimal):
@@ -167,6 +194,16 @@ class Product:
     category: str
     hidden: bool
     image: str = ""  # public web address of the product photo, '' when there is none
+    sizes: tuple = ()  # ((size name, price), ...); empty when the product has one size
+
+    def line(self, size: str | None = None, quantity: int = 1) -> "CartLine":
+        """A cart line for this product, in the given size."""
+        if size is None:
+            return CartLine(self.id, self.name, self.price, quantity)
+        for name, price in self.sizes:
+            if name == size:
+                return CartLine(self.id, f"{self.name} ({name})", price, quantity)
+        raise ShopError(f"{self.name} doesn't come in {size}.")
 
 
 @dataclass
@@ -343,29 +380,40 @@ class ShopDB:
         return Staff(row["id"], row["name"], row["role"], True)
 
     # ---------- products ----------
-    def add_product(self, name: str, price: str, category: str = "") -> Product:
+    @staticmethod
+    def _product_fields(name: str, price: str, sizes):
         name = name.strip()
         if not name:
             raise ShopError("Please enter a product name.")
-        value = parse_money(price)
+        sizes = clean_sizes(sizes)
+        if sizes and not str(price).strip():
+            value = min(p for _n, p in sizes)  # the "from" price
+        else:
+            value = parse_money(price)
+        return name, value, sizes
+
+    def add_product(self, name: str, price: str, category: str = "", sizes=()) -> Product:
+        name, value, sizes = self._product_fields(name, price, sizes)
         try:
-            cur = self.conn.execute("INSERT INTO products(uid, name, price, category) VALUES (?, ?, ?, ?)",
-                                    (new_uid(), name, str(value), category.strip()))
+            cur = self.conn.execute(
+                "INSERT INTO products(uid, name, price, category, sizes) VALUES (?, ?, ?, ?, ?)",
+                (new_uid(), name, str(value), category.strip(), sizes_to_json(sizes)))
         except sqlite3.IntegrityError:
             raise ShopError(f"A product called {name} already exists.")
         self._touch("products", cur.lastrowid)
         self.conn.commit()
-        return Product(cur.lastrowid, name, value, category.strip(), False)
+        return Product(cur.lastrowid, name, value, category.strip(), False, "", tuple(sizes))
 
-    def update_product(self, product_id: int, name: str, price: str, category: str, hidden: bool):
-        name = name.strip()
-        if not name:
-            raise ShopError("Please enter a product name.")
-        value = parse_money(price)
+    def update_product(self, product_id: int, name: str, price: str, category: str, hidden: bool, sizes=None):
+        """sizes=None leaves the product's sizes as they are."""
+        if sizes is None:
+            row = self.conn.execute("SELECT sizes FROM products WHERE id = ?", (product_id,)).fetchone()
+            sizes = sizes_from_json(row["sizes"]) if row else ()
+        name, value, sizes = self._product_fields(name, price, sizes)
         try:
             self.conn.execute(
-                "UPDATE products SET name = ?, price = ?, category = ?, hidden = ? WHERE id = ?",
-                (name, str(value), category.strip(), int(hidden), product_id))
+                "UPDATE products SET name = ?, price = ?, category = ?, hidden = ?, sizes = ? WHERE id = ?",
+                (name, str(value), category.strip(), int(hidden), sizes_to_json(sizes), product_id))
         except sqlite3.IntegrityError:
             raise ShopError(f"A product called {name} already exists.")
         self._touch("products", product_id)
@@ -383,7 +431,8 @@ class ShopDB:
             sql += " AND category = ?"
             args.append(category)
         rows = self.conn.execute(sql + " ORDER BY category, name", args).fetchall()
-        return [Product(r["id"], r["name"], Decimal(r["price"]), r["category"], bool(r["hidden"]), r["image"])
+        return [Product(r["id"], r["name"], Decimal(r["price"]), r["category"], bool(r["hidden"]), r["image"],
+                        sizes_from_json(r["sizes"]))
                 for r in rows]
 
     def set_product_image(self, product_id: int, url: str):
@@ -534,7 +583,8 @@ class ShopDB:
                                  ("name", "role", "pin_salt", "pin_hash", "active")}))
         for r in q("SELECT * FROM products WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("product", r["uid"], r, {k: r[k] for k in
-                                 ("name", "price", "category", "hidden", "image")}))
+                                 ("name", "price", "category", "hidden", "image")} |
+                                 {"sizes": json.loads(r["sizes"] or "[]")}))
         for r in q("SELECT * FROM web_orders WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("web_order", r["uid"], r, json.loads(r["data"])))
         for r in q("""SELECT s.*, st.name AS staff_name FROM sales s JOIN staff st ON st.id = s.staff_id
@@ -618,12 +668,18 @@ class ShopDB:
         name = self._free_name("products", d["name"], uid)
         # A change from an older app version has no "image": keep the photo we already have.
         image = d["image"] if "image" in d else (row["image"] if row is not None else "")
-        if row is None:
-            self.conn.execute("INSERT INTO products(uid, name, price, category, hidden, image) VALUES (?,?,?,?,?,?)",
-                              (uid, name, d["price"], d["category"], int(d["hidden"]), image or ""))
+        if "sizes" in d:
+            sizes = sizes_to_json(sizes_from_json(d["sizes"]))
         else:
-            self.conn.execute("UPDATE products SET name=?, price=?, category=?, hidden=?, image=? WHERE uid=?",
-                              (name, d["price"], d["category"], int(d["hidden"]), image or "", uid))
+            sizes = row["sizes"] if row is not None else "[]"
+        if row is None:
+            self.conn.execute(
+                "INSERT INTO products(uid, name, price, category, hidden, image, sizes) VALUES (?,?,?,?,?,?,?)",
+                (uid, name, d["price"], d["category"], int(d["hidden"]), image or "", sizes))
+        else:
+            self.conn.execute(
+                "UPDATE products SET name=?, price=?, category=?, hidden=?, image=?, sizes=? WHERE uid=?",
+                (name, d["price"], d["category"], int(d["hidden"]), image or "", sizes, uid))
         self._stamp("products", "uid", uid, rec)
         return True
 

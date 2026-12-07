@@ -57,6 +57,7 @@ class ShopApp(tk.Tk):
         self.show_start()
         self.after(1500, self._auto_sync)
         if updater.running_as_exe():
+            updater.cleanup_old()
             self.after(4000, self.check_for_update)
 
     # ---------- background work ----------
@@ -151,7 +152,7 @@ class ShopApp(tk.Tk):
 
         def work():
             try:
-                box["path"] = updater.download(upd["url"])
+                box["path"] = updater.download(upd["url"], upd.get("size", 0))
             except Exception as e:
                 box["error"] = str(e)
 
@@ -494,7 +495,8 @@ class SellTab(ttk.Frame):
         self.product_buttons = []
         for p in products:
             img = self.app.photo(p.image, 58, when_ready=self._photo_arrived)
-            b = ttk.Button(self.pcanvas, text=f"{p.name}\n{money(p.price)}", style="Product.TButton",
+            price = f"from {money(p.price)}" if p.sizes else money(p.price)
+            b = ttk.Button(self.pcanvas, text=f"{p.name}\n{price}", style="Product.TButton",
                            command=lambda p=p: self.add(p))
             if img is not None:
                 b.configure(image=img, compound="top")
@@ -517,8 +519,9 @@ class SellTab(ttk.Frame):
         c = self.pcanvas
         w = max(c.winfo_width(), 200)
         gap = 10
-        bh = 136 if any(str(b.cget("image")) for b in self.product_buttons) else 74
+        bh = 150 if any(str(b.cget("image")) for b in self.product_buttons) else 96
         bw = (w - gap * (self.COLUMNS + 1)) / self.COLUMNS
+        ttk.Style(self).configure("Product.TButton", wraplength=max(60, int(bw - 20)))
         rows = (len(self.product_buttons) + self.COLUMNS - 1) // self.COLUMNS
         height = max(c.winfo_height(), int(gap + rows * (bh + gap)))
         c.delete("all")
@@ -533,13 +536,19 @@ class SellTab(ttk.Frame):
         c.configure(scrollregion=(0, 0, w, height))
 
     def add(self, product: Product):
+        size = None
+        if product.sizes:
+            size = SizeDialog(self, product).choice
+            if size is None:
+                return
+        new = product.line(size)
         for line in self.cart:
-            if line.product_id == product.id:
+            if line.product_id == product.id and line.name == new.name:
                 line.quantity += 1
                 break
         else:
-            self.cart.append(CartLine(product.id, product.name, product.price, 1))
-        self.draw_cart(select=product.id)
+            self.cart.append(new)
+        self.draw_cart(select=new.name)
 
     def _selected_index(self):
         sel = self.table.selection()
@@ -553,7 +562,7 @@ class SellTab(ttk.Frame):
         line.quantity += delta
         if line.quantity <= 0:
             del self.cart[i]
-        self.draw_cart(select=line.product_id)
+        self.draw_cart(select=line.name)
 
     def show_selected_qty(self):
         i = self._selected_index()
@@ -572,7 +581,7 @@ class SellTab(ttk.Frame):
         line.quantity = int(text)
         if line.quantity == 0:
             del self.cart[i]
-        self.draw_cart(select=line.product_id)
+        self.draw_cart(select=line.name)
 
     def remove_line(self):
         i = self._selected_index()
@@ -608,7 +617,7 @@ class SellTab(ttk.Frame):
         self.table.delete(*self.table.get_children())
         for line in self.cart:
             iid = self.table.insert("", tk.END, values=(line.name, line.quantity, money(line.line_total)))
-            if line.product_id == select:
+            if select is not None and select in (line.product_id, line.name):
                 self.table.selection_set(iid)
                 self.table.see(iid)
         sub, tax, total = self.totals()
@@ -635,6 +644,40 @@ class SellTab(ttk.Frame):
         self.draw_cart()
         self.app.request_sync()
         ReceiptDialog(self, self.app.db.get_sale(sale_id), self.app.db.get_setting("shop_name"))
+
+
+class SizeDialog(simpledialog.Dialog):
+    """Ask which size of a product to add to the cart."""
+    def __init__(self, master, product: Product):
+        self.product, self.choice = product, None
+        super().__init__(master, title=product.name)
+
+    def body(self, frame):
+        ttk.Label(frame, text=f"Which size of {self.product.name}?", font=BIG).pack(anchor="w", pady=(0, 8))
+        first = None
+        cols = ttk.Frame(frame)
+        cols.pack(fill="x")
+        per_row = 3 if len(self.product.sizes) > 4 else 2
+        for i, (name, price) in enumerate(self.product.sizes):
+            b = ttk.Button(cols, text=f"{name}\n{money(price)}", style="Size.TButton",
+                           command=lambda n=name: self.pick(n))
+            b.grid(row=i // per_row, column=i % per_row, sticky="ew", padx=4, pady=4, ipadx=10, ipady=6)
+            first = first or b
+        for c in range(per_row):
+            cols.columnconfigure(c, weight=1, minsize=150)
+        return first
+
+    def pick(self, name):
+        self.choice = name
+        self.withdraw()
+        self.update_idletasks()
+        self.cancel()
+
+    def buttonbox(self):
+        box = ttk.Frame(self)
+        ttk.Button(box, text="Cancel", style="Ghost.TButton", command=self.cancel).pack(pady=(0, 10))
+        self.bind("<Escape>", self.cancel)
+        box.pack()
 
 
 class PaymentDialog(simpledialog.Dialog):
@@ -908,23 +951,46 @@ class ProductsTab(ttk.Frame):
         self.editing: int | None = None
         form = ttk.LabelFrame(self, text="Add or edit a product", padding=8)
         form.pack(fill="x")
-        self.name, self.price, self.cat = ttk.Entry(form, width=28), ttk.Entry(form, width=10), ttk.Combobox(form, width=16)
+        self.name, self.price, self.cat = ttk.Entry(form, width=26), ttk.Entry(form, width=10), ttk.Combobox(form, width=16)
         self.hidden = tk.BooleanVar()
         for i, (label, w) in enumerate((("Name", self.name), (f"Price ({CURRENCY})", self.price), ("Category", self.cat))):
             ttk.Label(form, text=label).grid(row=0, column=i * 2, sticky="w", padx=(0 if i == 0 else 10, 4))
-            w.grid(row=0, column=i * 2 + 1)
-        ttk.Checkbutton(form, text="Hidden from Sell", variable=self.hidden).grid(row=0, column=6, padx=10)
-        self.save_btn = ttk.Button(form, text="Add product", command=self.save)
-        self.save_btn.grid(row=0, column=7)
-        ttk.Button(form, text="Cancel", style="Ghost.TButton", command=self.reset).grid(row=0, column=8, padx=4)
+            w.grid(row=0, column=i * 2 + 1, sticky="w")
+        ttk.Checkbutton(form, text="Hidden from Sell", variable=self.hidden).grid(row=0, column=6, padx=10, sticky="w")
         for w in (self.name, self.price, self.cat):
             w.bind("<Return>", lambda _e: self.save())
 
+        # sizes: each with its own price
+        ttk.Label(form, text="Sizes").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        size_row = ttk.Frame(form)
+        size_row.grid(row=1, column=1, columnspan=6, sticky="w", pady=(10, 0))
+        self.size_name, self.size_price = ttk.Entry(size_row, width=14), ttk.Entry(size_row, width=9)
+        ttk.Label(size_row, text="Size").pack(side="left")
+        self.size_name.pack(side="left", padx=(4, 8))
+        ttk.Label(size_row, text=f"Price ({CURRENCY})").pack(side="left")
+        self.size_price.pack(side="left", padx=4)
+        ttk.Button(size_row, text="+ Add size", command=self.add_size).pack(side="left", padx=(4, 0))
+        for w in (self.size_name, self.size_price):
+            w.bind("<Return>", lambda _e: self.add_size())
+        ttk.Label(size_row, text="Optional, e.g. Small, Medium, Large or A4, A3.", foreground=MUTED).pack(
+            side="left", padx=10)
+        self.chips = ttk.Frame(form)
+        self.chips.grid(row=2, column=1, columnspan=6, sticky="w", pady=(6, 0))
+        self.sizes: list[tuple[str, str]] = []
+        self.draw_chips()
+
+        buttons = ttk.Frame(form)
+        buttons.grid(row=3, column=0, columnspan=8, sticky="e", pady=(8, 0))
+        ttk.Button(buttons, text="Cancel", style="Ghost.TButton", command=self.reset).pack(side="right", padx=(4, 0))
+        self.save_btn = ttk.Button(buttons, text="Add product", style="Pink.TButton", command=self.save)
+        self.save_btn.pack(side="right")
+        form.columnconfigure(7, weight=1)
+
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True, pady=8)
-        self.table = ttk.Treeview(body, columns=("name", "price", "cat", "photo", "hidden"), show="headings")
-        for c, t, wd in (("name", "Product", 240), ("price", "Price", 110), ("cat", "Category", 140),
-                         ("photo", "Photo", 60), ("hidden", "Hidden", 70)):
+        self.table = ttk.Treeview(body, columns=("name", "price", "sizes", "cat", "photo", "hidden"), show="headings")
+        for c, t, wd in (("name", "Product", 200), ("price", "Price", 100), ("sizes", "Sizes", 150),
+                         ("cat", "Category", 110), ("photo", "Photo", 50), ("hidden", "Hidden", 60)):
             self.table.heading(c, text=t)
             self.table.column(c, width=wd, anchor="e" if c == "price" else "w")
         self.table.pack(side="left", fill="both", expand=True)
@@ -1029,7 +1095,8 @@ class ProductsTab(ttk.Frame):
         self.products = {p.id: p for p in self.app.db.list_products(include_hidden=True)}
         for p in self.products.values():
             self.table.insert("", tk.END, iid=str(p.id),
-                              values=(p.name, money(p.price), p.category, "Yes" if p.image else "",
+                              values=(p.name, ("from " if p.sizes else "") + money(p.price),
+                                      ", ".join(n for n, _ in p.sizes), p.category, "Yes" if p.image else "",
                                       "Yes" if p.hidden else ""))
         self.cat["values"] = sorted({p.category for p in self.products.values() if p.category})
         if keep in self.products:
@@ -1037,9 +1104,42 @@ class ProductsTab(ttk.Frame):
             self.table.see(str(keep))
         self.show_photo()
 
+    # ---------- sizes ----------
+    def add_size(self):
+        from .db import clean_sizes
+        name, price = self.size_name.get().strip(), self.size_price.get().strip()
+        if not name and not price:
+            return
+        if not price and self.price.get().strip():
+            price = self.price.get().strip()  # same as the main price unless told otherwise
+        clean_sizes(self.sizes + [(name, price)])  # shows a clear message if something is wrong
+        self.sizes.append((name, price))
+        self.size_name.delete(0, tk.END)
+        self.size_price.delete(0, tk.END)
+        self.size_name.focus_set()
+        self.draw_chips()
+
+    def remove_size(self, i):
+        del self.sizes[i]
+        self.draw_chips()
+
+    def draw_chips(self):
+        for w in self.chips.winfo_children():
+            w.destroy()
+        if not self.sizes:
+            ttk.Label(self.chips, text="No sizes: the product sells at its price.", foreground=MUTED).pack(side="left")
+            return
+        for i, (name, price) in enumerate(self.sizes):
+            ttk.Button(self.chips, text=f"{name}  {money(Decimal(str(price).replace(',', '')))}   ✕",
+                       style="Chip.TButton", command=lambda i=i: self.remove_size(i)).pack(side="left", padx=(0, 6))
+        ttk.Label(self.chips, text="Click a size to remove it. Leave the main price blank to use the lowest.",
+                  foreground=MUTED).pack(side="left", padx=6)
+
     def reset(self):
         self.editing = None
-        for w in (self.name, self.price):
+        self.sizes = []
+        self.draw_chips()
+        for w in (self.name, self.price, self.size_name, self.size_price):
             w.delete(0, tk.END)
         self.cat.set("")
         self.hidden.set(False)
@@ -1057,14 +1157,18 @@ class ProductsTab(ttk.Frame):
         self.price.insert(0, str(p.price))
         self.cat.set(p.category)
         self.hidden.set(p.hidden)
+        self.sizes = [(n, str(pr)) for n, pr in p.sizes]
+        self.draw_chips()
         self.save_btn.config(text="Save changes")
 
     def save(self):
+        if self.size_name.get().strip():
+            self.add_size()  # a size typed but not added yet
         if self.editing is None:
-            self.app.db.add_product(self.name.get(), self.price.get(), self.cat.get())
+            self.app.db.add_product(self.name.get(), self.price.get(), self.cat.get(), self.sizes)
         else:
             self.app.db.update_product(self.editing, self.name.get(), self.price.get(),
-                                       self.cat.get(), self.hidden.get())
+                                       self.cat.get(), self.hidden.get(), self.sizes)
         self.reset()
         self.refresh()
 
@@ -1375,7 +1479,37 @@ class SyncDialog(tk.Toplevel):
             self.go.config(state="normal")
 
 
+def self_test(marker: str) -> int:
+    """Used by the build machine: open the window parts, then write 'ok <version>' to marker."""
+    import os
+    import sys
+    try:
+        from PIL import ImageTk  # noqa: F401  (photos need it inside the .exe)
+        root = tk.Tk()
+        theme.load_fonts()
+        theme.apply_style(root)
+        theme.logo(root).pack()
+        root.update()
+        root.destroy()
+        result = f"ok {__version__} {os.path.basename(sys.executable)}"
+    except Exception as e:
+        result = f"failed {type(e).__name__}: {e}"
+    with open(marker, "w", encoding="utf-8") as fh:
+        fh.write(result)
+    return 0 if result.startswith("ok") else 1
+
+
 def main():
+    import os
+    import sys
+    marker = os.environ.pop("SHOPSALES_SELF_TEST", "")
+    if marker:
+        sys.exit(self_test(marker))
+    if "--test-update" in sys.argv:
+        # build machine only: swap this .exe for new.exe beside it, like a real update does
+        from pathlib import Path
+        os.environ["SHOPSALES_SELF_TEST"] = str(Path(sys.executable).with_name("after-update.txt"))
+        updater.install_and_restart(Path(sys.executable).with_name("new.exe"))
     db = ShopDB()
     try:
         ShopApp(db).mainloop()
