@@ -579,7 +579,7 @@ function renderOrders() {
     const d = o.data, c = d.customer || {};
     return `<div class="panel order"><div class="ohead"><i class="av">${initial(c.name)}</i><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
       <div class="muted">${esc(String(d.created_at).slice(0, 10) === todayStr() ? "Today " + String(d.created_at).slice(11, 16) : String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
-      ${d.delivery ? `<div class="odel"><span class="chip del">Delivery${d.delivery.area ? " · " + esc(d.delivery.area) : ""}</span><div>${esc(d.delivery.address)}</div>${d.delivery.mode === "rider" ? `<small class="muted">Delivery fee not included. Agree it by phone, then tap + Delivery when taking payment.</small>` : ""}</div>` : ""}
+      ${d.delivery ? `<div class="odel"><span class="chip del">Delivery${d.delivery.area ? " · " + esc(d.delivery.area) : ""}</span><div>${addrHtml(d.delivery.address)}</div>${d.delivery.mode === "rider" ? `<small class="muted">Delivery fee not included. Agree it by phone, then tap + Delivery when taking payment.</small>` : ""}</div>` : ""}
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
       <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">${d.momo ? "MoMo received" : "Paid online"}${d.payment && !d.momo ? " · " + esc(d.payment) : ""}</span>` : d.momo ? `<span class="chip momo">MoMo sent: check it</span>` : `<span class="chip due">${d.delivery ? "Pay on delivery" : "Pay at the shop"}${PAYMENTS.includes(d.pay_method) ? " · " + esc(d.pay_method) : ""}</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
@@ -892,6 +892,12 @@ function aboutSheet() {
     renderMain(); backgroundSync();
     toast("Saved. The website shows it within a minute.");
   };
+}
+
+// A website address may end with " · Map: https://maps.google.com/?q=lat,lng" from the customer's map pin.
+function addrHtml(a) {
+  const m = String(a || "").match(/^(.*?)\s*·\s*Map:\s*(https:\/\/maps\.google\.com\/\?q=-?[\d.]+,-?[\d.]+)$/);
+  return m ? `${esc(m[1])} <a class="maplink" href="${esc(m[2])}" target="_blank" rel="noopener">📍 Open in Maps</a>` : esc(a);
 }
 
 /* ------------------------------------------------------------ decor and picnic bookings (owner only) */

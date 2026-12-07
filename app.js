@@ -350,11 +350,13 @@ function renderCheckout() {
       ${PAY_ONLINE_NOW() ? `<div class="pay-note">🔒 Pay with MoMo (MTN, Telecel, AirtelTigo) or card, through Paystack</div>` : ""}
       <button class="btn ghost" type="button" id="back">Back to basket</button></form>`;
   $("#back").onclick = () => openPanel("basket");
+  addressAssist($("#ad"));
   const rerender = change => {
-    const keep = {};
+    const keep = {}, pin = $("#ad") ? { pin: $("#ad").dataset.pin, pinFor: $("#ad").dataset.pinFor } : null;
     for (const k of ["nm", "ph", "em", "nt", "ad", "tx", "sn"]) if ($("#" + k)) keep[k] = $("#" + k).value;
     change(); renderCheckout();
     for (const [k, v] of Object.entries(keep)) if ($("#" + k)) $("#" + k).value = v;
+    if (pin && pin.pin && $("#ad") && $("#ad").value === pin.pinFor) { Object.assign($("#ad").dataset, pin); $("#ad").dispatchEvent(new Event("pinrefresh")); }
   };
   $("#panel-body").querySelectorAll('input[name="pc"]').forEach(r => (r.onchange = () => rerender(() => (payChoice = r.value))));
   $("#panel-body").querySelectorAll('input[name="pm"]').forEach(r => (r.onchange = () => (payMethod = r.value)));
@@ -378,12 +380,12 @@ function renderCheckout() {
     let delivery = null;
     if (delivering()) {
       if (dset().mode === "areas" && deliveryFee() === null) return (err.textContent = "Please choose your delivery area.");
-      const address = $("#ad").value.trim();
-      if (address.length < 5) return (err.textContent = "Please type the delivery address, with a landmark.");
+      const address = withPin($("#ad"));
+      if ($("#ad").value.trim().length < 5) return (err.textContent = "Please type the delivery address, with a landmark.");
       delivery = { area: dset().mode === "areas" ? deliveryArea : "", address };
     }
     const saved = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
-    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: delivery ? delivery.address : saved.address || "" }));
+    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: delivery ? $("#ad").value.trim() : saved.address || "" }));
     if (DEMO) return (err.textContent = "This is the demo shop, so no order is sent.");
     const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
     try {
@@ -537,7 +539,7 @@ function renderBooking() {
     <button class="btn ghost" type="button" data-close>Back to the shop</button></form>`;
   const sum = () => { const t = list[Number($("#bt").value)]; $("#bsum").innerHTML = `<b>${setupPrice(t)}</b>${t.desc ? `<span>${esc(t.desc)}</span>` : ""}`; };
   $("#bt").onchange = () => { bookingIdx = Number($("#bt").value); sum(); };
-  sum(); wirePanel();
+  sum(); wirePanel(); addressAssist($("#bl"));
   $("#bk").onsubmit = e => {
     e.preventDefault();
     const err = $("#err"), t = list[Number($("#bt").value)], v = id => $("#" + id).value.trim();
@@ -551,7 +553,7 @@ function renderBooking() {
     localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name: v("nm"), phone: v("ph") }));
     const day = new Date(v("bd") + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     const link = waLink([`Hello ${catalog.shop_name || ""}, I would like to book a setup.`, "",
-      `Setup: ${t.name} (${t.from ? "from " : ""}${money(toCents(t.price))})`, `Date: ${day}`, `Time: ${v("btm")}`, `Location: ${v("bl")}`,
+      `Setup: ${t.name} (${t.from ? "from " : ""}${money(toCents(t.price))})`, `Date: ${day}`, `Time: ${v("btm")}`, `Location: ${v("bl")}${pinOf($("#bl")) ? `\nMap: ${pinOf($("#bl"))}` : ""}`,
       ...(v("bgs") ? [`Guests: ${v("bgs")}`] : []), ...(v("bn") ? [`Details: ${v("bn")}`] : []), "", `Name: ${v("nm")}`, `Phone: ${v("ph")}`, "",
       "Please confirm if this date is available. Thank you."].join("\n"));
     if (DEMO) return (err.textContent = "This is the demo shop, so no booking is sent.");
@@ -563,6 +565,80 @@ function renderBooking() {
       <button class="btn ghost" data-close>Back to the shop</button></div>`;
     wirePanel();
   };
+}
+
+/* ------------------------------------------------------------ address suggestions and "use my location" */
+// Suggestions come from OpenStreetMap (Photon), limited to Ghana. "Use my location" asks the phone for its position,
+// looks up the nearest address, and adds a Google Maps pin so the rider can find the exact spot.
+const GH_BOX = "-3.26,4.74,1.2,11.17";
+const pinOf = el => el.dataset.pin || "";
+const pinLink = (lat, lon) => `https://maps.google.com/?q=${Number(lat).toFixed(6)},${Number(lon).toFixed(6)}`;
+function withPin(el, max = 300) { // the address text plus its map pin, if any, within max characters
+  const pin = pinOf(el), text = el.value.trim();
+  return pin ? `${text.slice(0, max - pin.length - 8)} · Map: ${pin}` : text.slice(0, max);
+}
+function placeLabel(p) {
+  const q = p.properties || {};
+  const first = [q.name, [q.housenumber, q.street].filter(Boolean).join(" ")].filter(Boolean);
+  return [...new Set([...first, q.district, q.locality, q.city || q.county, q.state].filter(Boolean))].join(", ");
+}
+function addressAssist(el) {
+  if (!el || el.dataset.assist) return;
+  el.dataset.assist = "1"; el.setAttribute("autocomplete", "off");
+  const box = document.createElement("div"); box.className = "addr-list"; box.hidden = true;
+  const loc = document.createElement("button"); loc.type = "button"; loc.className = "addr-loc";
+  loc.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/></svg>Use my current location`;
+  const note = document.createElement("div"); note.className = "addr-pin";
+  el.after(box); box.after(loc); loc.after(note);
+  el.addEventListener("pinrefresh", () => showPin());
+  const showPin = () => { note.innerHTML = pinOf(el) ? `📍 Map pin added. <a href="${esc(pinOf(el))}" target="_blank" rel="noopener">Check it on the map</a>` : ""; };
+  let timer, seq = 0;
+  el.addEventListener("input", () => {
+    if (el.dataset.pin && el.dataset.pinFor !== el.value) { delete el.dataset.pin; showPin(); }
+    clearTimeout(timer);
+    const q = el.value.trim();
+    if (q.length < 3) { box.hidden = true; return; }
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      try {
+        const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`);
+        const out = await r.json();
+        if (mine !== seq) return;
+        const list = (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c);
+        box.innerHTML = list.map((x, i) => `<button type="button" data-i="${i}">${esc(x.label)}</button>`).join("");
+        box.hidden = !list.length;
+        box.querySelectorAll("button").forEach(b => (b.onmousedown = b.onclick = e => {
+          e.preventDefault();
+          const x = list[b.dataset.i];
+          el.value = x.label; el.dataset.pin = pinLink(x.c[1], x.c[0]); el.dataset.pinFor = el.value;
+          box.hidden = true; showPin(); el.focus();
+        }));
+      } catch (e) { box.hidden = true; }
+    }, 350);
+  });
+  el.addEventListener("blur", () => setTimeout(() => (box.hidden = true), 200));
+  loc.onclick = () => {
+    if (!navigator.geolocation) return toast("Your browser can't share its location. Please type the address.");
+    loc.disabled = true; note.textContent = "Finding your location…";
+    navigator.geolocation.getCurrentPosition(async pos => {
+      const { latitude: lat, longitude: lon } = pos.coords;
+      let label = "";
+      try {
+        const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en`);
+        const f = ((await r.json()).features || [])[0];
+        if (f) label = placeLabel(f);
+      } catch (e) {}
+      const typed = el.value.trim();
+      el.value = typed && !el.dataset.pin ? typed : label || typed || "My current location";
+      el.dataset.pin = pinLink(lat, lon); el.dataset.pinFor = el.value;
+      loc.disabled = false; showPin();
+      if (!typed) toast("Location added. Add a landmark too.");
+    }, err => {
+      loc.disabled = false;
+      note.textContent = err.code === 1 ? "Location is blocked. Allow it in your browser settings, or type the address." : "We couldn't get your location. Please type the address.";
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  };
+  showPin();
 }
 
 /* ------------------------------------------------------------ start */

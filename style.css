@@ -337,3 +337,12 @@ select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; p
 /* ---------- copyright ---------- */
 .foot .copy { border-top: 1px solid rgba(255, 255, 255, .12); padding-top: 16px; padding-bottom: 22px; font-size: 13px; color: rgba(255, 255, 255, .6); text-align: center; }
 .tk-copy { text-align: center; font-size: 12px; color: var(--muted); margin: 18px 0 0; }
+
+/* ---------- address suggestions and current location ---------- */
+.addr-list { border: 1.5px solid #CBD5EC; border-top: 0; border-radius: 0 0 10px 10px; margin-top: -6px; padding-top: 6px; background: #fff; overflow: hidden; }
+.addr-list button { display: block; width: 100%; text-align: left; background: #fff; border-radius: 0; padding: 10px 12px; font-size: 15px; border-top: 1px solid var(--line); color: var(--ink); }
+.addr-list button:hover, .addr-list button:focus { background: var(--pink-soft); }
+.addr-loc { display: inline-flex; align-items: center; gap: 8px; background: none; color: var(--pink-dark); font-weight: 700; padding: 8px 0 0; font-size: 15px; }
+.addr-loc svg { width: 18px; height: 18px; }
+.addr-pin { font-size: 14px; color: var(--muted); min-height: 0; }
+.addr-pin a { color: var(--pink-dark); font-weight: 700; }
