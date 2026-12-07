@@ -71,6 +71,9 @@ const DEMO_CATALOG = {
   momo: { number: "024 000 0000", name: "Lamat Boxes and Decor", network: "MTN" },
   about: { ceo_name: "Ama Mensah", ceo_title: "Founder & CEO", ceo_line: "Every box we make carries a little care for your business.", photo_url: "",
     social: { whatsapp: "024 000 0000", tiktok: "@lamatboxes", instagram: "@lamatboxes", facebook: "", snapchat: "", x: "" } },
+  bookings: { intro: "", types: [{ name: "Romantic picnic for two", group: "Picnic", price: "650.00", from: false, desc: "Rug, cushions, low table, flowers, candles and a picnic basket.", photo_url: "" },
+    { name: "Birthday room decor", group: "Decor", price: "800.00", from: true, desc: "Balloon garland, backdrop, neon sign and table styling in your colours.", photo_url: "" },
+    { name: "Proposal setup", group: "Decor", price: "1500.00", from: true, desc: "Rose petals, candles, Marry Me sign and a photo corner.", photo_url: "" }] },
   contact: { phone: "024 000 0000", whatsapp: "024 000 0000", thanks: "Thank you for choosing Lamat Boxes and Decor. Your order has been received and will be handled with care." },
   products: [
     ["Shipping box, small (20 pcs)", "85.00", "Boxes"], ["Shipping box, large (10 pcs)", "120.00", "Boxes"], ["Pizza box 12\" (50 pcs)", "150.00", "Boxes"], ["Cake box with window (10 pcs)", "60.00", "Boxes"],
@@ -175,7 +178,7 @@ async function loadCatalog() {
   $("#foot-name").textContent = catalog.shop_name;
   for (const k of Object.keys(basket)) if (!lineFor(k, 1)) delete basket[k]; // sold out, removed or size gone
   saveBasket();
-  renderPromos(); renderAbout(); renderChips(); renderProducts(); renderCount();
+  renderPromos(); renderBookings(); renderAbout(); renderChips(); renderProducts(); renderCount();
 }
 function renderChips() {
   const cats = [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
@@ -308,7 +311,7 @@ function renderBasket() {
   } else {
     $("#panel-body").innerHTML = ls.map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${money(l.price)} each</small></div>
       <div class="stepper"><button data-m="${esc(l.key)}">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}">+</button></div></div>`).join("")
-      + totalsHtml() + `<button class="btn" id="to-checkout">Checkout</button><button class="btn ghost" data-close>Keep shopping</button>`;
+      + totalsHtml() + `<button class="btn" id="to-checkout">Checkout</button>${waNumber() ? `<a class="btn wa" href="${esc(basketWhatsApp())}" target="_blank" rel="noopener">${WA_ICON()}Order on WhatsApp</a>` : ""}<button class="btn ghost" data-close>Keep shopping</button>`;
     $("#to-checkout").onclick = () => openPanel("checkout");
   }
   wirePanel();
@@ -473,6 +476,94 @@ async function showOrder(reference, tries = 0) {
   wirePanel();
 }
 function wirePanel() { $("#drawer").querySelectorAll("[data-close]").forEach(b => (b.onclick = closePanel)); }
+
+/* ------------------------------------------------------------ order on WhatsApp */
+// Sends the basket (or a booking) to the shop's WhatsApp with everything filled in. Uses the "contact" WhatsApp number.
+const waNumber = () => { const n = intlPhone(contact().whatsapp || ((catalog.about || {}).social || {}).whatsapp || ""); return n.length >= 11 ? n : ""; };
+const waLink = text => `https://wa.me/${waNumber()}?text=${encodeURIComponent(text)}`;
+const WA_ICON = () => `<svg class="wa-i" viewBox="0 0 24 24" aria-hidden="true"><path d="${SOCIAL_ICONS.whatsapp}"/></svg>`;
+function basketWhatsApp() {
+  const t = totals();
+  return waLink([`Hello ${catalog.shop_name || ""}, I would like to order:`, "",
+    ...lines().map(l => `• ${l.qty} × ${l.label}: ${money(l.price * BigInt(l.qty))}`), "",
+    ...(t.tax > 0n ? [`Subtotal: ${money(t.sub)}`, `Tax: ${money(t.tax)}`] : []), `Total: ${money(t.total)}`, "",
+    "Please let me know how to pay and when I can collect. Thank you."].join("\n"));
+}
+
+/* ------------------------------------------------------------ bookings: decor and picnic setups */
+// The owner lists setups and prices in the staff app ("bookings" setting). Customers pick one, a date and a time,
+// and the booking is sent to the shop on WhatsApp, where staff confirm availability.
+const bookTypes = () => ((catalog.bookings || {}).types || []).filter(t => t && t.name && toCents(t.price) !== null);
+const setupPhoto = u => typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) ? u : "";
+const setupPrice = t => `${t.from ? "<small>from</small> " : ""}${money(toCents(t.price))}`;
+function renderBookings() {
+  const list = bookTypes(), el = $("#bookings");
+  $("#book-cta").hidden = !list.length;
+  el.hidden = !list.length;
+  if (!list.length) { el.innerHTML = ""; return; }
+  const groups = {};
+  list.forEach((t, i) => (groups[t.group || "Setups"] ||= []).push([t, i]));
+  const many = Object.keys(groups).length > 1;
+  el.innerHTML = `<div class="wrap"><div class="bk-head"><span class="eyebrow">Decor &amp; picnics</span><h2>Book a setup</h2>
+      <p>${esc((catalog.bookings || {}).intro || "Birthdays, proposals, picnics and every celebration in between. Choose a setup, pick your date, and we'll take care of the rest.")}</p></div>
+    ${Object.entries(groups).map(([g, ts]) => `${many ? `<h3 class="bk-group">${esc(g)}</h3>` : ""}<div class="bk-grid">${ts.map(([t, i]) => `<article class="bk-card">
+      <div class="bk-ph${setupPhoto(t.photo_url) ? " has-photo" : ""}">${setupPhoto(t.photo_url) ? `<img src="${esc(setupPhoto(t.photo_url))}" alt="${esc(t.name)}" loading="lazy">` : `<span>${esc(t.group || "Setup")}</span>`}</div>
+      <div class="bk-body"><h4>${esc(t.name)}</h4>${t.desc ? `<p>${esc(t.desc)}</p>` : ""}
+        <div class="bk-foot"><div class="bk-price">${setupPrice(t)}</div><button class="add" data-book="${i}">Book this setup</button></div></div></article>`).join("")}</div>`).join("")}</div>`;
+  el.querySelectorAll("[data-book]").forEach(b => (b.onclick = () => openBooking(Number(b.dataset.book))));
+}
+let bookingIdx = 0;
+function openBooking(i) {
+  bookingIdx = i; view = "booking"; $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  renderBooking();
+}
+function renderBooking() {
+  const list = bookTypes(), d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
+  if (!list[bookingIdx]) return closePanel();
+  const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+  $("#panel-title").textContent = "Book a setup";
+  $("#panel-body").innerHTML = `<form id="bk" novalidate>
+    <label for="bt">Setup</label><select id="bt" class="area">${list.map((x, j) => `<option value="${j}" ${j === bookingIdx ? "selected" : ""}>${esc(x.name)} · ${x.from ? "from " : ""}${money(toCents(x.price))}</option>`).join("")}</select>
+    <div class="bk-sum" id="bsum"></div>
+    <div class="bk-row"><div><label for="bd">Date</label><input id="bd" type="date" min="${tomorrow}"></div><div><label for="btm">Time</label><input id="btm" type="time" step="900"></div></div>
+    <label for="bl">Location</label><input id="bl" maxlength="160" placeholder="e.g. Home in East Legon, a park or a venue">
+    <label for="bgs">Number of guests <small>(optional)</small></label><input id="bgs" type="number" min="1" max="999" inputmode="numeric">
+    <label for="nm">Your name</label><input id="nm" autocomplete="name" value="${esc(d.name)}">
+    <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
+    <label for="bn">Theme, colours or anything else <small>(optional)</small></label><textarea id="bn" maxlength="400" placeholder="e.g. Pink and gold, a surprise birthday for my sister"></textarea>
+    <div class="err" id="err"></div>
+    <button class="btn wa" type="submit">${WA_ICON()}Send booking on WhatsApp</button>
+    <p class="muted bk-note">We'll reply on WhatsApp to confirm the date and the final price. Your date is reserved once we confirm.</p>
+    <button class="btn ghost" type="button" data-close>Back to the shop</button></form>`;
+  const sum = () => { const t = list[Number($("#bt").value)]; $("#bsum").innerHTML = `<b>${setupPrice(t)}</b>${t.desc ? `<span>${esc(t.desc)}</span>` : ""}`; };
+  $("#bt").onchange = () => { bookingIdx = Number($("#bt").value); sum(); };
+  sum(); wirePanel();
+  $("#bk").onsubmit = e => {
+    e.preventDefault();
+    const err = $("#err"), t = list[Number($("#bt").value)], v = id => $("#" + id).value.trim();
+    err.textContent = "";
+    if (!v("bd") || v("bd") < tomorrow) return (err.textContent = "Please choose a date from tomorrow onwards.");
+    if (!v("btm")) return (err.textContent = "Please choose a time.");
+    if (v("bl").length < 3) return (err.textContent = "Please tell us where the setup will be.");
+    if (!v("nm")) return (err.textContent = "Please type your name.");
+    if (v("ph").replace(/\D/g, "").length < 9) return (err.textContent = "Please type a phone number we can reach you on.");
+    if (!waNumber()) return (err.textContent = "Online booking isn't available right now. Please call the shop to book.");
+    localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name: v("nm"), phone: v("ph") }));
+    const day = new Date(v("bd") + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const link = waLink([`Hello ${catalog.shop_name || ""}, I would like to book a setup.`, "",
+      `Setup: ${t.name} (${t.from ? "from " : ""}${money(toCents(t.price))})`, `Date: ${day}`, `Time: ${v("btm")}`, `Location: ${v("bl")}`,
+      ...(v("bgs") ? [`Guests: ${v("bgs")}`] : []), ...(v("bn") ? [`Details: ${v("bn")}`] : []), "", `Name: ${v("nm")}`, `Phone: ${v("ph")}`, "",
+      "Please confirm if this date is available. Thank you."].join("\n"));
+    if (DEMO) return (err.textContent = "This is the demo shop, so no booking is sent.");
+    if (!window.open(link, "_blank", "noopener")) location.href = link;
+    $("#panel-title").textContent = "Almost done";
+    $("#panel-body").innerHTML = `<div class="thanks"><div class="tk-top"><div class="tick">✓</div><h3>Thank you, ${esc(v("nm"))}</h3>
+      <p>Your booking request for <b>${esc(t.name)}</b> on <b>${esc(day)}</b> at <b>${esc(v("btm"))}</b> is ready in WhatsApp. Please press send there, and we'll reply to confirm.</p></div>
+      <a class="btn wa" href="${esc(link)}" target="_blank" rel="noopener">${WA_ICON()}Open WhatsApp again</a>
+      <button class="btn ghost" data-close>Back to the shop</button></div>`;
+    wirePanel();
+  };
+}
 
 /* ------------------------------------------------------------ start */
 $("#logo").innerHTML = LOGO;

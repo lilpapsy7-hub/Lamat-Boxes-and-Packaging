@@ -298,3 +298,38 @@ select.area { font: inherit; border: 1.5px solid #CBD5EC; border-radius: 10px; p
   .ceo-line::before { left: 0; transform: none; }
   .about-inner { justify-items: center; }
 }
+
+/* ---------- order on WhatsApp ---------- */
+.btn.wa { border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; background: #1F8A4C; text-decoration: none; margin-top: 8px; }
+.btn.wa:hover { background: #18703D; }
+.wa-i { width: 20px; height: 20px; fill: currentColor; flex: none; }
+
+/* ---------- bookings: decor and picnic setups ---------- */
+.cta.alt { background: transparent !important; color: #fff !important; border: 2px solid rgba(255, 255, 255, .55); box-shadow: none !important; }
+.cta.alt:hover { background: rgba(255, 255, 255, .1) !important; }
+.cta.alt[hidden] { display: none; }
+.bookings { background: var(--navy); color: #fff; padding: 72px 0 76px; margin-top: 48px; }
+.bk-head { max-width: 620px; margin: 0 auto 36px; text-align: center; }
+.bk-head .eyebrow { display: inline-flex; align-items: center; gap: 10px; font: 600 12px var(--display); letter-spacing: .22em; text-transform: uppercase; color: var(--orange); }
+.bk-head h2 { margin: 10px 0 12px; font: 400 44px/1.08 "libre-bodoni", Georgia, "Times New Roman", serif; }
+.bk-head p { margin: 0; color: rgba(255, 255, 255, .78); font-size: 17px; }
+.bk-group { font: 600 13px var(--display); letter-spacing: .2em; text-transform: uppercase; color: rgba(255, 255, 255, .7); margin: 32px 0 14px; }
+.bk-grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.bk-card { background: #fff; color: var(--ink); border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .5); }
+.bk-ph { aspect-ratio: 4 / 3; background: linear-gradient(135deg, #F7D6E4, #F3E7F8 55%, #FFE9C7); display: grid; place-items: center; }
+.bk-ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bk-ph span { font: italic 400 30px "libre-bodoni", Georgia, serif; color: var(--navy); opacity: .7; }
+.bk-body { padding: 18px 18px 20px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.bk-body h4 { margin: 0; font: 700 19px var(--display); color: var(--navy); }
+.bk-body p { margin: 0; color: var(--muted); font-size: 15px; }
+.bk-foot { margin-top: auto; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bk-price { font: 800 19px var(--display); color: var(--pink); white-space: nowrap; }
+.bk-price small { font: 500 13px var(--text); color: var(--muted); }
+.bk-foot .add { width: auto; padding: 10px 16px; background: var(--pink); color: #fff; font-weight: 700; }
+.bk-foot .add:hover { background: var(--pink-dark); }
+.bk-sum { background: var(--pink-soft); border-radius: 12px; padding: 12px 14px; margin: 10px 0 4px; display: grid; gap: 4px; font-size: 15px; }
+.bk-sum b { color: var(--pink-dark); font: 800 18px var(--display); }
+.bk-sum b small { font: 500 13px var(--text); color: var(--muted); }
+.bk-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bk-note { font-size: 14px; text-align: center; margin: 10px 0 0; }
+@media (min-width: 820px) { .bk-head h2 { font-size: 54px; } }

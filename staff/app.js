@@ -677,6 +677,8 @@ function renderToday() {
       <button class="btn ghost wide" id="momoset">${momoSetting().number ? "Change MoMo number" : "Set up MoMo payments"}</button></div>
     <div class="panel"><h3>Message after an order</h3><div class="muted" style="margin-bottom:10px">${esc(contactSummary())}</div>
       <button class="btn ghost wide" id="contactset">Edit the message and contact details</button></div>
+    <div class="panel"><h3>Decor and picnic bookings</h3><div class="muted" style="margin-bottom:10px">${esc(bookingsSummary())}</div>
+      <button class="btn ghost wide" id="bookset">${bookingsSetting().types.length ? "Edit setups and prices" : "Add decor and picnic setups"}</button></div>
     <div class="panel"><h3>About the CEO and social media</h3><div class="muted" style="margin-bottom:10px">${esc(aboutSummary())}</div>
       <button class="btn ghost wide" id="aboutset">Edit About the CEO and social links</button></div>
     <div class="panel"><h3>WhatsApp order alerts</h3><div id="walist" class="muted">Loading…</div>
@@ -688,7 +690,7 @@ function renderToday() {
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
     <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
   if (owner) {
-    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos(); waPanel(); document.getElementById("aboutset").onclick = aboutSheet;
+    document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos(); waPanel(); document.getElementById("aboutset").onclick = aboutSheet; document.getElementById("bookset").onclick = bookingsSheet;
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
   }
   document.querySelector(".cartbar")?.remove();
@@ -889,6 +891,85 @@ function aboutSheet() {
     bg.remove();
     renderMain(); backgroundSync();
     toast("Saved. The website shows it within a minute.");
+  };
+}
+
+/* ------------------------------------------------------------ decor and picnic bookings (owner only) */
+// Stored as the "bookings" setting: {intro, types: [{name, group, price, from, desc, photo_url, photo_path, hidden}]}.
+// The website lists the setups; customers pick a date and time and send the booking on WhatsApp. The shop PC ignores it.
+const SETUP_GROUPS = ["Decor", "Picnic", "Other"];
+function bookingsSetting() {
+  const v = setting("bookings", null);
+  return v && typeof v === "object" && Array.isArray(v.types) ? v : { intro: "", types: [] };
+}
+function bookingsSummary() {
+  const ts = bookingsSetting().types.filter(t => !t.hidden);
+  return ts.length ? `${ts.length} setup${ts.length === 1 ? "" : "s"} on the website: ${ts.slice(0, 3).map(t => `${t.name} ${t.from ? "from " : ""}${moneyNice(toCents(t.price) ?? 0n)}`).join(", ")}${ts.length > 3 ? "…" : ""}. Bookings arrive on the shop WhatsApp.`
+    : "Off. Add your decor and picnic setups with their prices, and customers can book a date on the website.";
+}
+function bookingsSheet() {
+  const b = bookingsSetting(), dropped = [];
+  const rowHtml = (t, i) => `<div class="bkrow" data-i="${i}">
+    ${t.photo_url ? `<img class="bkprev" src="${esc(t.photo_url)}" alt="">` : ""}
+    <label>Setup name</label><input class="f-name" maxlength="60" value="${esc(t.name || "")}" placeholder="e.g. Romantic picnic for two">
+    <div class="row2 tight"><div><label>Type</label><select class="f-group">${SETUP_GROUPS.map(g => `<option ${(t.group || "Decor") === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
+      <div><label>Price (GHS)</label><input class="f-price" inputmode="decimal" value="${esc(t.price || "")}" placeholder="500.00"></div></div>
+    <label class="chk"><input type="checkbox" class="f-from" ${t.from ? "checked" : ""}> Show as a “from” price (final price depends on the details)</label>
+    <label>What's included</label><textarea class="f-desc" rows="2" maxlength="240" placeholder="e.g. Rug, cushions, picnic basket, flowers and balloons">${esc(t.desc || "")}</textarea>
+    <label>${t.photo_url ? "Change photo" : "Photo"} (optional)</label><input class="f-photo" type="file" accept="image/jpeg,image/png,image/webp">
+    <div class="row2 tight"><label class="chk"><input type="checkbox" class="f-hidden" ${t.hidden ? "checked" : ""}> Hide for now</label><button class="btn ghost f-del" type="button">Remove</button></div></div>`;
+  const bg = sheet(`<h2>Decor and picnic bookings</h2>
+    <p class="muted">Each setup shows on the website with its price. Customers choose one, pick a date and time, and send the booking to the shop WhatsApp${contactSetting().whatsapp ? ` (${esc(contactSetting().whatsapp)})` : ""}. You confirm on WhatsApp.</p>
+    <label>Short line above the setups (optional)</label><textarea id="bintro" rows="2" maxlength="200" placeholder="Birthdays, proposals, picnics and every celebration in between.">${esc(b.intro || "")}</textarea>
+    <div id="bkrows">${b.types.map(rowHtml).join("")}</div>
+    <button class="btn ghost wide" id="badd" type="button">Add a setup</button>
+    <p class="error" id="berr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
+  const $b = q => bg.querySelector(q), err = t => ($b("#berr").textContent = t);
+  const wireDel = row => (row.querySelector(".f-del").onclick = () => { const t = b.types[row.dataset.i]; if (t && t.photo_path) dropped.push(t.photo_path); row.remove(); });
+  bg.querySelectorAll(".bkrow").forEach(wireDel);
+  $b("#badd").onclick = () => {
+    if (bg.querySelectorAll(".bkrow").length >= 30) return err("You can list up to 30 setups.");
+    $b("#bkrows").insertAdjacentHTML("beforeend", rowHtml({}, "new"));
+    const row = $b("#bkrows").lastElementChild; wireDel(row); row.querySelector(".f-name").focus();
+  };
+  if (!b.types.length) $b("#badd").onclick();
+  $b("#cancel").onclick = () => bg.remove();
+  $b("#ok").onclick = async () => {
+    err("");
+    const rows = [...bg.querySelectorAll(".bkrow")], types = [];
+    for (const row of rows) {
+      const q = c => row.querySelector(c), old = b.types[row.dataset.i] || {};
+      const name = q(".f-name").value.trim().slice(0, 60), price = q(".f-price").value.trim().replace(/^GHS\s*/i, "").replace(/,/g, "");
+      if (!name && !price && !q(".f-desc").value.trim() && !q(".f-photo").files[0]) continue; // empty row
+      if (!name) return err("Every setup needs a name.");
+      if (toCents(price) === null || toCents(price) <= 0n) return err(`Type a price for “${name}”, like 500 or 650.00.`);
+      const f = q(".f-photo").files[0];
+      if (f && f.size > 10 * 1024 * 1024) return err(`The photo for “${name}” is over 10 MB. Please choose a smaller one.`);
+      types.push({ row, f, old, t: { name, group: q(".f-group").value, price, from: q(".f-from").checked, desc: q(".f-desc").value.trim().slice(0, 240),
+        hidden: q(".f-hidden").checked, photo_url: old.photo_url || "", photo_path: old.photo_path || "" } });
+    }
+    const btn = $b("#ok"); btn.disabled = true;
+    try {
+      for (const x of types) if (x.f) {
+        btn.textContent = "Uploading…";
+        const sg = await media("sign", { type: x.f.type });
+        let put;
+        try { put = await fetch(sg.upload_url, { method: "PUT", headers: { "Content-Type": x.f.type, apikey: ONLINE_KEY }, body: x.f }); }
+        catch (e) { throw new Error("The upload stopped. Check your internet and try again."); }
+        if (!put.ok) throw new Error(`The upload failed (${put.status}). Try a smaller photo.`);
+        if (x.t.photo_path) dropped.push(x.t.photo_path);
+        x.t.photo_url = sg.public_url; x.t.photo_path = sg.path; x.f = null;
+      }
+    } catch (e) { btn.disabled = false; btn.textContent = "Save"; return err(e.message); }
+    const rec = { kind: "setting", uid: "bookings", updated_at: nowUtc(), device: S.device, data: { value: { intro: $b("#bintro").value.trim().slice(0, 200), types: types.map(x => x.t) } } };
+    S.records["setting:bookings"] = rec;
+    S.outbox.push(rec);
+    save();
+    for (const path of dropped) media("delete", { path }).catch(() => {});
+    bg.remove();
+    renderMain(); backgroundSync();
+    toast(types.length ? "Saved. The website shows your setups within a minute." : "Saved. Bookings are off on the website.");
   };
 }
 
