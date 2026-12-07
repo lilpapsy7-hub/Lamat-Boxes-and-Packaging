@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4A0A6E">
+<meta name="description" content="Lamat Market: shop from sellers across Ghana and book decor and picnic setups. Order straight on WhatsApp.">
+<title>Lamat Market</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="../fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#/"><img src="../img/lamat-mark.webp" alt="" width="36" height="36"><span>Lamat <b>Market</b></span></a>
+    <nav class="nav">
+      <a href="#/" data-nav="feed">Shop</a>
+      <a href="#/sell" data-nav="sell" class="sell-link">Sell</a>
+    </nav>
+  </div>
+</header>
+<div id="offline" class="offline" hidden>You're offline. Showing what was saved on this phone.</div>
+<main id="view" class="wrap"><p class="muted center pad">Loading…</p></main>
+<footer class="foot"><div class="wrap">
+  <b>Lamat Market</b> · Sellers across Ghana, one place to shop and book.
+  <span class="foot-links"><a href="#/sell">Sell on Lamat Market</a> · <a href="../">Lamat Boxes and Decor</a></span>
+</div></footer>
+<div id="sheet" class="sheet" hidden><div class="shade" data-close></div><div class="sheet-panel" role="dialog" aria-modal="true"><button class="x" data-close aria-label="Close">×</button><div id="sheet-body"></div></div></div>
+<div id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

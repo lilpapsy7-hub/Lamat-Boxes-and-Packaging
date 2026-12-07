@@ -5,3 +5,5 @@ netlify.toml
 README.md
 LICENSE
 node_modules
+market/sql
+market/functions
