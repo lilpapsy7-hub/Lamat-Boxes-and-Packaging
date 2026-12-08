@@ -384,3 +384,38 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
   .cartbar .toggle small { font: 500 14px "Figtree", sans-serif; color: var(--muted); }
   .cartbar .line { grid-template-columns: 1fr 34px 56px 34px; }
 }
+
+/* live chats */
+.chat-h { margin: 6px 0 4px; color: var(--navy); font-size: 22px; }
+.chatrow { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer; margin-bottom: 10px; font: inherit; color: var(--ink); }
+.chatrow.wait { border-color: var(--pink); box-shadow: 0 0 0 1px var(--pink); }
+.chatrow .av { width: 42px; height: 42px; font-size: 17px; background: var(--blue-light); }
+.chatrow.wait .av { background: var(--pink); color: #fff; }
+.cr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cr-main b { display: flex; align-items: center; gap: 8px; color: var(--navy); }
+.cr-main small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.cr-time { font-size: 12px; color: var(--muted); align-self: flex-start; }
+.chat-top { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+.chat-top .btn { padding: 9px 12px; font-size: 14px; flex: none; }
+.ct-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ct-who b { color: var(--navy); font: 700 17px "Outfit", sans-serif; }
+.ct-who span { font-size: 13px; } .ct-who a { color: var(--pink-dark); font-weight: 700; }
+.ctr summary { cursor: pointer; font-weight: 700; color: var(--royal); }
+.ctr p { margin: 8px 0 0; font-size: 14px; }
+.cthread { display: flex; flex-direction: column; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 14px; min-height: 260px; max-height: calc(100vh - 360px); overflow-y: auto; }
+.cb { align-self: flex-start; max-width: 80%; background: var(--backdrop); border-radius: 4px 16px 16px 16px; padding: 9px 12px 6px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-wrap: break-word; }
+.cb.me { align-self: flex-end; background: var(--royal); color: #fff; border-radius: 16px 4px 16px 16px; }
+.cb small { display: block; font-size: 11px; font-weight: 700; opacity: .8; margin-bottom: 1px; }
+.cb i { display: block; font-style: normal; font-size: 11px; opacity: .6; text-align: right; margin-top: 2px; }
+.creply { display: flex; gap: 8px; margin-top: 10px; }
+.creply textarea { flex: 1; font: inherit; border: 1.5px solid #EAD6E0; border-radius: 14px; padding: 12px 14px; resize: none; min-height: 48px; max-height: 120px; }
+.creply textarea:focus { outline: none; border-color: var(--royal); box-shadow: 0 0 0 3px #E6CFF0; }
+.creply .btn { flex: none; padding: 0 20px; }
+.cquick { margin-top: 8px; }
+.cquick button { font-size: 13px; }
+@media (max-width: 959px) {
+  #app[data-tab="chats"] main { padding-bottom: 40px; }
+  .cthread { max-height: calc(100vh - 380px); }
+  nav.tabs button span { font-size: 14px; }
+  nav.tabs button svg { width: 17px; height: 17px; }
+}

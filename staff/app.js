@@ -80,6 +80,11 @@ const openOrders = () => webOrders().filter(o => o.data.status === "new");
 const bookings = () => all("booking").sort((a, b) => `${a.data.date} ${a.data.time}`.localeCompare(`${b.data.date} ${b.data.time}`));
 const newBookings = () => bookings().filter(b => b.data.status === "new");
 const toDo = () => openOrders().length + newBookings().length;
+// Live chats from the website assistant: a "chat" record per conversation and a "chat_msg" record per message.
+const chatList = () => all("chat").sort((a, b) => String(b.data.last_at || b.updated_at).localeCompare(String(a.data.last_at || a.updated_at)));
+const chatMsgs = id => all("chat_msg").filter(m => m.data.chat === id).sort((a, b) => String(a.data.at || a.updated_at).localeCompare(String(b.data.at || b.updated_at)));
+const chatWaiting = c => c.data.status !== "closed" && ((chatMsgs(c.uid).slice(-1)[0] || {}).data || {}).from === "customer";
+const chatsWaiting = () => chatList().filter(chatWaiting);
 
 /* ------------------------------------------------------------ online sync */
 async function rpc(name, body) {
@@ -337,6 +342,7 @@ const NAV_IC = {
   sell: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.2l2.3 11.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L21 8H6.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="20" r="1.4" fill="currentColor"/><circle cx="17" cy="20" r="1.4" fill="currentColor"/></svg>`,
   orders: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
   today: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  chats: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
 };
 const WIDE = () => matchMedia("(min-width: 960px)").matches;
 matchMedia("(min-width: 960px)").addEventListener("change", () => { if (document.querySelector(".cartbar")) renderCart(); });
@@ -351,6 +357,7 @@ function renderMain() {
       <div class="who"><i>${initial(user.data.name)}</i>${esc(user.data.name)}</div><button id="out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">${NAV_IC.sell}<span>Sell</span></button>
       <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">${NAV_IC.orders}<span>Orders</span>${toDo() ? ` <b class="count">${toDo()}</b>` : ""}</button>
+      <button data-t="chats" class="${view.tab === "chats" ? "on" : ""}">${NAV_IC.chats}<span>Chats</span>${chatsWaiting().length ? ` <b class="count">${chatsWaiting().length}</b>` : ""}</button>
       <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${NAV_IC.today}<span>${owner ? "Today" : "My sales"}</span></button></nav></header>
     <div class="sync" id="syncline"></div><main id="main"></main>`;
   document.getElementById("out").onclick = () => {
@@ -362,9 +369,10 @@ function renderMain() {
   app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
   app.dataset.tab = view.tab;
   renderSyncLine();
-  if (view.tab === "sell") renderSell(); else if (view.tab === "orders") renderOrders(); else renderToday();
+  if (view.tab === "sell") renderSell(); else if (view.tab === "orders") renderOrders(); else if (view.tab === "chats") renderChats(); else renderToday();
 }
 function renderSyncLine() {
+  if (user) chatAlert();
   const el = document.getElementById("syncline");
   if (!el) return;
   const waiting = S.outbox.length ? ` · ${S.outbox.length} change${S.outbox.length > 1 ? "s" : ""} waiting to send${S.held ? " (the owner must sign in to send some)" : ""}` : "";
@@ -639,6 +647,87 @@ function renderOrders() {
     try { await syncNow(); toast("Up to date"); } catch (e) { toast(e.message); }
     renderMain();
   };
+}
+
+/* ------------------------------------------------------------ live chats with website customers */
+function chatWhen(c) {
+  const t = String(c || ""); if (!t) return "";
+  const d = new Date(t); if (isNaN(d)) return t.slice(11, 16);
+  const today = new Date().toDateString() === d.toDateString();
+  return today ? d.toTimeString().slice(0, 5) : `${d.getDate()} ${MON[d.getMonth()]} ${d.toTimeString().slice(0, 5)}`;
+}
+function renderChats() {
+  const main = document.getElementById("main");
+  const open = view.chat && S.records["chat:" + view.chat];
+  if (open) return renderChatThread(open);
+  const list = chatList();
+  main.innerHTML = `<h2 class="chat-h">Website chats</h2><p class="muted" style="margin:0 0 12px">When the website assistant can't help, customers chat with you here. Reply quickly: they're waiting on the site.</p>
+    ${list.length ? list.map(c => { const last = (chatMsgs(c.uid).slice(-1)[0] || {}).data || {}; const wait = chatWaiting(c); return `<button class="panel chatrow${wait ? " wait" : ""}" data-chat="${esc(c.uid)}">
+        <span class="av">${initial(c.data.name)}</span><span class="cr-main"><b>${esc(c.data.name)}${c.data.status === "closed" ? ` <span class="chip gone">Closed</span>` : wait ? ` <span class="chip due">Waiting for you</span>` : ""}</b>
+        <small>${last.from === "staff" ? `${esc(last.staff_name || "You")}: ` : ""}${esc(String(last.text || "").slice(0, 90))}</small></span><span class="cr-time">${esc(chatWhen(last.at || c.data.last_at))}</span></button>`; }).join("")
+      : `<div class="empty">No chats yet. When a customer asks to talk to a person on the website, the chat shows up here.</div>`}`;
+  main.querySelectorAll("[data-chat]").forEach(b => (b.onclick = () => { view.chat = b.dataset.chat; renderChats(); }));
+}
+function chatBubbles(c) {
+  return chatMsgs(c.uid).map(m => `<div class="cb ${m.data.from === "staff" ? "me" : ""}">${m.data.from === "staff" ? `<small>${esc(m.data.staff_name || "Staff")}</small>` : ""}${esc(m.data.text)}<i>${esc(chatWhen(m.data.at || m.updated_at))}</i></div>`).join("");
+}
+function renderChatThread(c) {
+  const main = document.getElementById("main");
+  const tr = Array.isArray(c.data.transcript) ? c.data.transcript : [];
+  main.innerHTML = `<div class="chat-top"><button class="btn ghost" id="cback">‹ Chats</button>
+      <div class="ct-who"><b>${esc(c.data.name)}</b><span><a href="tel:${esc(c.data.phone)}">${esc(c.data.phone)}</a> · <a href="${esc(waTo(c.data.phone))}" target="_blank" rel="noopener">WhatsApp</a></span></div>
+      <button class="btn ${c.data.status === "closed" ? "" : "ghost"}" id="cstat">${c.data.status === "closed" ? "Reopen" : "Close chat"}</button></div>
+    ${tr.length ? `<details class="panel ctr"><summary>What they asked the assistant first</summary>${tr.map(m => `<p><b>${m.from === "customer" ? "Customer" : "Assistant"}:</b> ${esc(m.text)}</p>`).join("")}</details>` : ""}
+    <div class="cthread" id="cthread">${chatBubbles(c)}</div>
+    <form class="creply" id="creply"><textarea id="ctext" rows="1" maxlength="600" placeholder="Type your reply…"></textarea><button class="btn pink" aria-label="Send">Send</button></form>
+    <div class="quick cquick">${["Hello! How can I help you?", "Let me check that for you.", "Please send your order number.", "Thank you! Anything else?"].map(q => `<button type="button">${esc(q)}</button>`).join("")}</div>`;
+  const th = document.getElementById("cthread"); th.scrollTop = th.scrollHeight;
+  document.getElementById("cback").onclick = () => { view.chat = ""; renderMain(); };
+  document.getElementById("cstat").onclick = () => { saveChat(c, c.data.status === "closed" ? { status: "open" } : { status: "closed", closed_at: nowUtc() }); renderMain(); backgroundSync(); };
+  const ta = document.getElementById("ctext");
+  ta.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("creply").requestSubmit(); } };
+  main.querySelectorAll(".cquick button").forEach(b => (b.onclick = () => { ta.value = b.textContent; ta.focus(); }));
+  document.getElementById("creply").onsubmit = e => {
+    e.preventDefault();
+    const text = ta.value.trim(); if (!text) return;
+    const at = nowUtc(), uid = "cm" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
+    const rec = { kind: "chat_msg", uid, updated_at: at, device: S.device, data: { chat: c.uid, from: "staff", staff_name: user.data.name, text: text.slice(0, 600), at } };
+    S.records["chat_msg:" + uid] = rec; S.outbox.push(rec);
+    if (!c.data.handled_by || c.data.status === "closed") saveChat(c, { handled_by: c.data.handled_by || user.data.name, status: "open" }); else save();
+    renderMain(); const t2 = document.getElementById("ctext"); if (t2) t2.focus();
+    syncNow().then(refreshThread, refreshThread);
+  };
+}
+function refreshThread() {
+  const th = document.getElementById("cthread"), c = view.chat && S.records["chat:" + view.chat];
+  if (!th || !c) return;
+  const atEnd = th.scrollHeight - th.scrollTop - th.clientHeight < 60;
+  th.innerHTML = chatBubbles(c);
+  if (atEnd) th.scrollTop = th.scrollHeight;
+}
+function saveChat(c, changes) {
+  const rec = { kind: "chat", uid: c.uid, updated_at: nowUtc(), device: S.device, data: { ...c.data, ...changes } };
+  S.records["chat:" + c.uid] = rec; S.outbox.push(rec); save();
+  return rec;
+}
+// While someone is on the Chats tab, check for new messages every few seconds.
+let chatsSeen = -1;
+setInterval(() => {
+  if (!user || view.tab !== "chats" || !(S.key || S.code) || document.querySelector(".sheet-bg")) return;
+  syncNow().then(() => {
+    if (view.tab !== "chats") return;
+    if (view.chat && document.getElementById("cthread")) { refreshThread(); renderSyncLine(); }
+    else if (!(document.activeElement && document.activeElement.tagName === "INPUT")) renderMain();
+  }, () => {});
+}, 6000);
+// A new customer message anywhere in the app: a short sound and a toast.
+function chatAlert() {
+  const n = all("chat_msg").filter(m => m.data.from === "customer").length;
+  if (chatsSeen >= 0 && n > chatsSeen && chatsWaiting().length) {
+    toast("New website chat message");
+    try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = .08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + .18); } catch (e) {}
+  }
+  chatsSeen = n;
 }
 
 /* ------------------------------------------------------------ decor and picnic bookings */
@@ -1335,7 +1424,7 @@ async function devicesSheet() {
   };
   draw();
 }
-const KIND_NAMES = { setting: "Setting", staff: "Staff", product: "Product", sale: "Sale", web_order: "Website order", promo: "Promotion", booking: "Booking" };
+const KIND_NAMES = { setting: "Setting", staff: "Staff", product: "Product", sale: "Sale", web_order: "Website order", promo: "Promotion", booking: "Booking", chat: "Website chat", chat_msg: "Chat message" };
 const SETTING_NAMES = { shop_name: "Shop name", tax_rate: "Tax rate", momo: "Website MoMo number", delivery: "Website delivery" };
 function changeText(h) {
   const o = h.old || {}, n = h.new || {}, name = n.name || o.name || n.title || o.title || "";
