@@ -958,7 +958,7 @@ $("#open-basket").onclick = () => openPanel("basket");
 // Answers common questions from the live catalogue (products, prices, setups, delivery, payment)
 // and hands the customer over to the shop's WhatsApp, with their question already typed, for anything else.
 const BOT_STOP = new Set("a an the i im i'm me my we you your u do does did can could would will is are was be have has of for to in on at with and or any some what whats what's which how much many price prices cost costs sell selling sold get want need looking look please pls hi hello hey there about it its it's this that these those available have got show tell".split(" "));
-let botLog = [], botOpen = false;
+let botLog = [], botOpen = false, botMisses = 0;
 function botWa(text) { return waNumber() ? waLink(text) : ""; }
 function botFind(q) {
   const words = norm(q).split(" ").filter(w => w.length > 2 && !BOT_STOP.has(w));
@@ -973,12 +973,12 @@ function botAnswer(raw) {
   if (has(" hi ", " hello ", " hey ", "good morning", "good afternoon", "good evening") && q.trim().split(" ").length <= 3)
     return { text: "Hello! 👋 How can I help you today? You can ask me about prices, delivery, payment, custom branding or booking a decor or picnic setup." };
   if (has("thank", "thanks", " ok ", "okay", "great")) return { text: "You're welcome! Is there anything else I can help you with?" };
-  if (has("human", "person", "agent", "someone", "talk to", "speak", "call you", "whatsapp", "phone number", "contact"))
-    return { text: `Of course. ${c.phone ? `You can call us on <b>${esc(c.phone)}</b>, or ` : ""}tap below to chat with our team on WhatsApp. We reply as quickly as we can.`, wa: raw };
+  if (has("human", "person", "agent", "someone", "talk to", "speak", "call you", "whatsapp", "phone number", "contact", "staff", "manager", "real "))
+    return { text: `Of course. ${c.phone ? `You can call us on <b>${esc(c.phone)}</b>, or ` : ""}choose how you'd like to reach our team:`, handoff: true };
   if (has("track", "status", "my order", "where is", "order number", "reference", "not received", "late", "delay"))
-    return { text: "Sorry for any wait. Please send us your order number on WhatsApp and our team will check it for you straight away.", wa: `Hello, I'd like to check on my order. My order number is: ` };
+    return { text: "Sorry for any wait. Our team can check your order straight away. Have your order number ready:", handoff: true, wa: `Hello, I'd like to check on my order. My order number is: ` };
   if (has("refund", "complain", "damaged", "broken", "wrong item", "problem", "issue", "return"))
-    return { text: "I'm sorry to hear that. Please message our team on WhatsApp with your order number and a photo if you can, and we'll sort it out quickly.", wa: `Hello, I have a problem with my order. ` };
+    return { text: "I'm sorry to hear that. Let me get you to a member of our team so we can sort it out quickly. Have your order number ready, and a photo if you can.", handoff: true, wa: `Hello, I have a problem with my order. ` };
   if (has("deliver", "delivery", "shipping", "ship ", "dispatch", "send it", "rider", "come to", "bring")) {
     const d = dset();
     const t = d.mode === "free" ? "Yes, we deliver, and delivery is <b>free</b>."
@@ -1007,26 +1007,120 @@ function botAnswer(raw) {
   if (found.length) return { text: found.length === 1 ? "Here's what I found:" : "Here are some items that match:", items: found };
   if (has("price", "cost", "how much", "catalog", "products", "what do you sell", "sell"))
     return { text: `We sell ${categories().slice(0, 6).map(esc).join(", ").toLowerCase()}${bt.length ? ", plus decor and picnic setups" : ""}. Tell me what you're looking for, like “gift box” or “paper bag”, and I'll show you prices.` };
-  return { text: "I'm not sure about that one, but our team can help. Tap below to send your question to us on WhatsApp.", wa: raw };
+  return { text: "I'm not sure about that one, but our team can help. Tap below to send your question to us on WhatsApp.", wa: raw, miss: true };
 }
+/* ---------- live chat with the team (staff reply from the staff app's Chats tab) ---------- */
+const CHAT_KEY = "shopweb.chat.v1";
+const LIVE_IC = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M15.5 5.5a3 3 0 0 1 0 5.5M17.5 14.2A5.5 5.5 0 0 1 20.5 19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+let live = null, liveForm = false, liveSeen = new Set(), liveTimer = null, liveWaitNote = false, liveSentAt = 0;
+try { live = JSON.parse(localStorage.getItem(CHAT_KEY) || "null"); } catch (e) { live = null; }
+const botSummary = () => "Hello, I was chatting on your website. " + botLog.filter(m => m.me).slice(-3).map(m => m.text).join(" / ");
+function liveFormHtml() {
+  const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
+  return `<form class="bm lv-form" id="lv-f"><b>Chat with our team</b><span class="muted">So we can reach you if the chat drops.</span>
+    <input id="lv-nm" maxlength="80" placeholder="Your name" autocomplete="name" value="${esc(d.name)}">
+    <input id="lv-ph" type="tel" inputmode="tel" maxlength="20" placeholder="Phone number" autocomplete="tel" value="${esc(d.phone)}">
+    <div class="err" id="lv-err"></div><button class="btn" id="lv-go">Start chat</button></form>`;
+}
+async function liveStart() {
+  const name = $("#lv-nm").value.trim(), phone = $("#lv-ph").value.trim(), err = $("#lv-err");
+  if (!name) return (err.textContent = "Please type your name.");
+  if (phone.replace(/\D/g, "").length < 9) return (err.textContent = "Please type a phone number we can reach you on.");
+  const mine = botLog.filter(m => m.me).map(m => m.text);
+  const message = mine.slice(-3).join("\n") || "Hello, I'd like to talk to someone.";
+  $("#lv-go").disabled = true; err.textContent = "";
+  try {
+    const out = await call("functions/v1/shop-orders/chat-start", { name, phone, message, page: location.pathname,
+      transcript: botLog.filter(m => !m.typing && !m.sys).slice(-12).map(m => ({ from: m.me ? "customer" : "assistant", text: String(m.text).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() })) });
+    live = { id: out.id, token: out.token, name };
+    localStorage.setItem(CHAT_KEY, JSON.stringify(live));
+    const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}"); localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name, phone }));
+    liveForm = false; liveSentAt = Date.now(); liveWaitNote = false;
+    botLog.push({ sys: true, text: `You're now chatting with the Lamat team. We've passed on your messages, and someone will reply here shortly.` });
+    liveSeen = new Set(); botRender(); livePoll(true); liveSchedule();
+  } catch (e) { err.textContent = e.message; $("#lv-go").disabled = false; }
+}
+async function liveSend(text) {
+  botRender();
+  liveSentAt = Date.now();
+  try { await call("functions/v1/shop-orders/chat-send", { id: live.id, token: live.token, text }); livePoll(); }
+  catch (e) { botLog.push({ sys: true, text: esc(e.message) }); if (/ended/.test(e.message)) liveEnd(true); botRender(); }
+}
+async function livePoll(first = false) {
+  if (!live) return;
+  let out;
+  try { out = await call("functions/v1/shop-orders/chat-poll", { id: live.id, token: live.token }); }
+  catch (e) { if (/ended/.test(e.message)) liveEnd(true); return; }
+  let fresh = 0;
+  for (const m of out.messages || []) {
+    if (liveSeen.has(m.id)) continue;
+    liveSeen.add(m.id);
+    if (first) continue; // already shown before the chat started, or on an earlier visit
+    if (m.from === "staff") { botLog.push({ staff: m.name, text: m.text }); fresh++; }
+  }
+  if (first && botLog.length <= 1) { // a returning visitor: show the whole conversation again
+    botLog = [{ sys: true, text: "You're chatting with the Lamat team." }]; liveSentAt = Date.now();
+    for (const m of out.messages || []) botLog.push(m.from === "staff" ? { staff: m.name, text: m.text } : { me: true, text: m.text });
+    fresh = 0;
+  }
+  if (out.status === "closed" && !live.closedShown) { live.closedShown = true; botLog.push({ sys: true, text: "Our team has closed this chat. Send a message any time to open it again." }); fresh++; }
+  const waited = Date.now() - liveSentAt > 3 * 60000 && !(out.messages || []).slice(-1).some(m => m.from === "staff");
+  if (waited && !liveWaitNote && waNumber()) { liveWaitNote = true; botLog.push({ text: "Our team may be busy right now. You can wait here, or continue on WhatsApp:", handoff: true, wa: botSummary() }); fresh++; }
+  if (fresh || first) botRender();
+  if (fresh && !botOpen) $("#bot-fab").classList.add("ping");
+}
+function liveSchedule() { clearTimeout(liveTimer); if (!live) return; liveTimer = setTimeout(async () => { await livePoll(); liveSchedule(); }, botOpen ? 4000 : 20000); }
+function liveEnd(silent = false) {
+  live = null; localStorage.removeItem(CHAT_KEY); clearTimeout(liveTimer);
+  if (!silent) botLog.push({ sys: true, text: "Chat ended. I'm the shop assistant again: ask me anything." });
+  botRender(); botHead();
+}
+function botHead() {
+  $("#bot").classList.toggle("live", !!live);
+  $("#bot-sub").innerHTML = live ? `<i></i>Live with our team <button id="bot-end">End chat</button>` : `<i></i>Online · replies instantly`;
+  if ($("#bot-end")) $("#bot-end").onclick = () => liveEnd();
+  $("#bot-title").textContent = live ? "Lamat team" : "Lamat assistant";
+  $("#bot-in").placeholder = live ? "Type a message…" : "Type your question…";
+}
+
 function botRender() {
   const box = $("#bot-msgs");
-  box.innerHTML = botLog.map(m => m.me ? `<div class="bm me">${esc(m.text)}</div>` : `<div class="bm">${m.text}
+  box.innerHTML = botLog.map(m => m.me ? `<div class="bm me">${esc(m.text)}</div>` : m.sys ? `<div class="bm-sys">${m.text}</div>` : m.staff != null ? `<div class="bm staff"><small>${esc(m.staff || "Lamat team")}</small>${esc(m.text)}</div>` : `<div class="bm">${m.text}
     ${(m.items || []).map(p => `<button class="bm-item" data-uid="${esc(p.uid)}">${photoUrl(p.image) ? `<img src="${esc(photoUrl(p.image))}" alt="">` : `<span class="ic">${iconFor(p.name, p.category)}</span>`}<span><b>${esc(p.name)}</b><small>${sizesOf(p).length > 1 ? "from " : ""}${money(minPrice(p))}</small></span><i>View</i></button>`).join("")}
     ${(m.setups || []).map(i => { const t = bookTypes()[i]; return t ? `<button class="bm-item" data-book="${i}"><span class="ic bk">✦</span><span><b>${esc(t.name)}</b><small>${setupPrice(t).replace(/<[^>]+>/g, "")}</small></span><i>Book</i></button>` : ""; }).join("")}
-    ${m.wa != null && m.wa !== "" && waNumber() ? `<a class="bm-wa" href="${esc(botWa(m.wa))}" target="_blank" rel="noopener">${WA_ICON()}Chat with us on WhatsApp</a>` : ""}</div>`).join("");
+    ${m.wa != null && m.wa !== "" && waNumber() && !m.handoff ? `<a class="bm-wa" href="${esc(botWa(m.wa))}" target="_blank" rel="noopener">${WA_ICON()}Chat with us on WhatsApp</a>` : ""}
+    ${m.handoff ? `<div class="bm-hand">${live ? "" : `<button class="bm-live" data-live>${LIVE_IC}Chat live with our team here</button>`}${waNumber() ? `<a class="bm-wa" href="${esc(botWa(m.wa || botSummary()))}" target="_blank" rel="noopener">${WA_ICON()}Continue on WhatsApp</a>` : ""}</div>` : ""}</div>`).join("")
+    + (liveForm ? liveFormHtml() : "");
   box.querySelectorAll("[data-uid]").forEach(b => (b.onclick = () => { const p = catalog.products.find(x => x.uid === b.dataset.uid); if (!p) return; toggleBot(false); sgItems = [{ kind: "p", p }]; pickSuggest(0); }));
   box.querySelectorAll("[data-book]").forEach(b => (b.onclick = () => { toggleBot(false); openBooking(Number(b.dataset.book)); }));
+  box.querySelectorAll("[data-live]").forEach(b => (b.onclick = () => { liveForm = true; botRender(); const f = $("#lv-nm"); if (f) f.focus(); }));
+  if ($("#lv-f")) $("#lv-f").onsubmit = e => { e.preventDefault(); liveStart(); };
   box.scrollTop = box.scrollHeight;
+  botHead();
 }
 function botSay(text) {
   if (!text.trim()) return;
   botLog.push({ me: true, text: text.trim() });
   botLog.push({ typing: true, text: `<span class="dots"><i></i><i></i><i></i></span>` }); botRender();
-  setTimeout(() => { botLog.pop(); botLog.push(botAnswer(text)); botRender(); }, 550);
+  if (live) { botLog.pop(); return liveSend(text.trim()); }
+  setTimeout(() => {
+    botLog.pop();
+    const a = botAnswer(text);
+    if (a.miss) botMisses++;
+    const upset = /not help|useless|annoy|angry|frustrat|urgent|asap|still waiting|nobody|no one|terrible|bad service|disappoint|scam|cheat|!!/i.test(text);
+    const lots = text.trim().length > 220 || (text.match(/\?/g) || []).length >= 3;
+    if (!a.handoff && (botMisses >= 2 || upset || lots)) {
+      a.text += `<p class="bm-esc">${upset ? "I'm sorry about this." : "It sounds like there's a lot to sort out."} A member of our team can help you directly:</p>`;
+      a.handoff = true; delete a.wa;
+    }
+    botLog.push(a); botRender();
+  }, 550);
 }
 function toggleBot(open = !botOpen) {
   botOpen = open; $("#bot").classList.toggle("open", open); $("#bot-fab").setAttribute("aria-expanded", open);
+  if (open) $("#bot-fab").classList.remove("ping");
+  if (live) liveSchedule();
+  if (open && !botLog.length && live) { botLog.push({ sys: true, text: "Loading your chat…" }); livePoll(true); }
   if (open && !botLog.length) { botLog.push({ text: `Hi! 👋 I'm the ${esc(catalog.shop_name || "shop")} assistant. Ask me about prices, delivery, payment, custom branding or booking a setup.` }); botRender(); }
   if (open) setTimeout(() => $("#bot-in").focus(), 50);
 }
@@ -1034,7 +1128,7 @@ function wireBot() {
   document.body.insertAdjacentHTML("beforeend", `<button id="bot-fab" class="bot-fab" aria-label="Chat with us" aria-expanded="false" aria-controls="bot">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="12" cy="9.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="9.5" r="1.2" fill="currentColor"/></svg><span>Ask us</span></button>
     <section id="bot" class="bot" role="dialog" aria-label="Shop assistant">
-      <header><span class="bot-av"><img src="img/lamat-mark.webp" alt=""></span><span><b>Lamat assistant</b><small><i></i>Online · replies instantly</small></span><button class="x" id="bot-x" aria-label="Close chat">×</button></header>
+      <header><span class="bot-av"><img src="img/lamat-mark.webp" alt=""></span><span><b id="bot-title">Lamat assistant</b><small id="bot-sub"><i></i>Online · replies instantly</small></span><button class="x" id="bot-x" aria-label="Close chat">×</button></header>
       <div id="bot-msgs" class="bot-msgs" aria-live="polite"></div>
       <div class="bot-quick">${["Prices", "Delivery", "Payment", "Book a setup", "Custom logo", "Talk to a person"].map(t => `<button>${t}</button>`).join("")}</div>
       <form id="bot-f" class="bot-f"><input id="bot-in" maxlength="300" placeholder="Type your question…" autocomplete="off" aria-label="Your question"><button aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z" fill="currentColor"/></svg></button></form>
@@ -1042,6 +1136,7 @@ function wireBot() {
   $("#bot-fab").onclick = () => toggleBot();
   $("#bot-x").onclick = () => toggleBot(false);
   $("#bot").querySelectorAll(".bot-quick button").forEach(b => (b.onclick = () => botSay({ "Prices": "What are your prices?", "Delivery": "Do you deliver?", "Payment": "How can I pay?", "Book a setup": "I want to book a decor setup", "Custom logo": "Can you print my logo on bags?", "Talk to a person": "I want to talk to a person" }[b.textContent])));
+  if (live) { botRender(); livePoll(true); liveSchedule(); }
   $("#bot-f").onsubmit = e => { e.preventDefault(); const v = $("#bot-in").value; $("#bot-in").value = ""; botSay(v); };
 }
 
