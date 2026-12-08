@@ -76,6 +76,10 @@ const products = () => all("product").filter(r => !r.data.hidden)
 const sales = () => all("sale").sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
 const webOrders = () => all("web_order").sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
 const openOrders = () => webOrders().filter(o => o.data.status === "new");
+// Decor and picnic bookings ("booking" records): from the website, this app or the shop PC.
+const bookings = () => all("booking").sort((a, b) => `${a.data.date} ${a.data.time}`.localeCompare(`${b.data.date} ${b.data.time}`));
+const newBookings = () => bookings().filter(b => b.data.status === "new");
+const toDo = () => openOrders().length + newBookings().length;
 
 /* ------------------------------------------------------------ online sync */
 async function rpc(name, body) {
@@ -339,7 +343,7 @@ function renderMain() {
   app.innerHTML = `<header class="top"><span class="mark">${LOGO}</span><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
       <div class="who"><i>${initial(user.data.name)}</i>${esc(user.data.name)}</div><button id="out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">Sell</button>
-      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">Orders${openOrders().length ? ` <b class="count">${openOrders().length}</b>` : ""}</button>
+      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">Orders${toDo() ? ` <b class="count">${toDo()}</b>` : ""}</button>
       <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${owner ? "Today" : "My sales"}</button></nav></header>
     <div class="sync" id="syncline"></div><main id="main"></main>`;
   document.getElementById("out").onclick = () => {
@@ -390,7 +394,7 @@ function totals() {
   const sub = cart.reduce((a, l) => a + l.price * BigInt(l.qty), 0n);
   const rate = setting("tax_rate", "10");
   // a website order's delivery fee line is not taxed, same as on the website
-  const tax = taxCents(cart.filter(l => l.uid !== "delivery").reduce((a, l) => a + l.price * BigInt(l.qty), 0n), rate);
+  const tax = taxCents(cart.filter(l => l.uid !== "delivery" && l.uid !== "booking").reduce((a, l) => a + l.price * BigInt(l.qty), 0n), rate);
   return { sub, tax, total: sub + tax, rate };
 }
 function renderCart() {
@@ -573,6 +577,7 @@ function finishOrder(o, status, saleUid = "") {
 }
 function renderOrders() {
   document.querySelector(".cartbar")?.remove();
+  if (view.otab === "bookings") return renderBookings();
   const open = openOrders();
   const done = webOrders().filter(o => o.data.status !== "new").slice(0, 15);
   const card = o => {
@@ -589,10 +594,11 @@ function renderOrders() {
         : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">${d.momo ? "MoMo received: confirm" : d.delivery ? "Delivered: take payment" : "Collected: take payment"}</button></div>`)
         : `<div class="muted">${d.status === "collected" ? (d.delivery ? "Delivered" : "Collected") : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
   };
-  document.getElementById("main").innerHTML = `
+  document.getElementById("main").innerHTML = `${ordersSwitch()}
     ${open.length ? open.map(card).join("") : `<div class="empty">No new website orders. New orders show here within a minute.</div>`}
     ${done.length ? `<h3 class="olater">Earlier orders</h3>${done.map(card).join("")}` : ""}
     <button class="btn ghost wide" id="syncbtn" style="margin-top:10px">Check for new orders</button>`;
+  wireOrdersSwitch();
   const find = uid => S.records["web_order:" + uid];
   document.querySelectorAll("[data-ring]").forEach(b => (b.onclick = () => {
     const o = find(b.dataset.ring);
@@ -623,6 +629,146 @@ function renderOrders() {
   document.getElementById("syncbtn").onclick = async () => {
     try { await syncNow(); toast("Up to date"); } catch (e) { toast(e.message); }
     renderMain();
+  };
+}
+
+/* ------------------------------------------------------------ decor and picnic bookings */
+// Record shape (shared with the shop PC): {reference, created_at, source, status new|confirmed|completed|cancelled,
+// setup, group, price, from, deposit, date, time, location, landmark, map, guests, customer {name, phone, note},
+// deposit_paid, deposit_method, deposit_sale_uid, balance_sale_uid, handled_by, handled_at}.
+// Money taken for a booking is a normal sale with one line, product_uid "booking", so it shows in every report.
+function ordersSwitch() {
+  return `<div class="oswitch"><button data-o="orders" class="${view.otab !== "bookings" ? "on" : ""}">Website orders${openOrders().length ? ` <b class="count">${openOrders().length}</b>` : ""}</button>
+    <button data-o="bookings" class="${view.otab === "bookings" ? "on" : ""}">Bookings${newBookings().length ? ` <b class="count">${newBookings().length}</b>` : ""}</button></div>`;
+}
+function wireOrdersSwitch() { document.querySelectorAll(".oswitch button").forEach(b => (b.onclick = () => { view.otab = b.dataset.o; renderOrders(); })); }
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function bookDay(date) { const [y, m, d] = String(date).split("-").map(Number); if (!y) return date; const w = new Date(y, m - 1, d).getDay(); return `${WD[w]} ${d} ${MON[m - 1]}`; }
+const waTo = phone => { const n = String(phone || "").replace(/\D/g, ""); return `https://wa.me/${n.startsWith("0") ? "233" + n.slice(1) : n}`; };
+function saveBooking(o, changes) {
+  const rec = { kind: "booking", uid: o.uid, updated_at: nowUtc(), device: S.device, data: { ...o.data, ...changes } };
+  S.records["booking:" + o.uid] = rec;
+  S.outbox.push(rec);
+  save();
+  return rec;
+}
+const BK_STATUS = { new: ["New: confirm it", "due"], confirmed: ["Confirmed", "momo"], completed: ["Completed", "paid"], cancelled: ["Cancelled", "gone"] };
+function renderBookings() {
+  const today = todayStr();
+  const list = bookings();
+  const open = list.filter(b => ["new", "confirmed"].includes(b.data.status));
+  const done = list.filter(b => !["new", "confirmed"].includes(b.data.status)).reverse().slice(0, 15);
+  const card = o => {
+    const d = o.data, c = d.customer || {}, dep = toCents(d.deposit || ""), price = toCents(d.price || "") ?? 0n;
+    const [label, tone] = BK_STATUS[d.status] || [d.status, "due"];
+    const soon = d.date === today ? "Today" : "";
+    return `<div class="panel order booking"><div class="ohead"><i class="av">${initial(c.name)}</i><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
+      <div class="bkwhen"><b>${soon ? `<span class="chip due">Today</span> ` : ""}${esc(bookDay(d.date))} · ${esc(d.time)}</b><span class="chip ${tone}">${label}</span></div>
+      <div class="bkset"><span>${esc(d.setup)}${d.group ? ` <small class="muted">· ${esc(d.group)}</small>` : ""}</span><b>${d.from ? "<small>from</small> " : ""}${moneyNice(price)}</b></div>
+      <div class="odel"><span class="chip del">Location</span><div>${esc(d.location)}${d.landmark ? ` · near ${esc(d.landmark)}` : ""}</div>${d.map ? `<a class="maplink" href="${esc(d.map)}" target="_blank" rel="noopener">📍 Open in Maps</a>` : ""}</div>
+      ${d.guests ? `<div class="muted">Guests: ${esc(d.guests)}</div>` : ""}
+      ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
+      <div class="bkcontact"><a href="tel:${esc(c.phone)}">Call ${esc(c.phone)}</a><a href="${esc(waTo(c.phone))}" target="_blank" rel="noopener">WhatsApp</a>${d.source && d.source !== "website" ? `<span class="muted">Booked on ${d.source === "pc" ? "the shop PC" : "a phone"}</span>` : ""}</div>
+      ${dep ? `<div class="sale"><span>Deposit ${moneyNice(dep)}</span>${d.deposit_paid ? `<span class="chip paid">Paid${d.deposit_method ? " · " + esc(d.deposit_method) : ""}</span>` : `<span class="chip due">Not paid yet</span>`}</div>` : ""}
+      ${d.status === "new" ? `<div class="row2"><button class="btn ghost" data-bcancel="${o.uid}">Cancel</button><button class="btn pink" data-bconfirm="${o.uid}">Confirm booking</button></div>`
+        : d.status === "confirmed" ? `${dep && !d.deposit_paid ? `<button class="btn pink wide" data-bdep="${o.uid}" style="margin-top:10px">Take deposit (${moneyNice(dep)})</button>` : ""}
+          <div class="row2"><button class="btn ghost" data-bcancel="${o.uid}">Cancel</button><button class="btn ${dep && !d.deposit_paid ? "ghost" : "pink"}" data-bdone="${o.uid}">Setup done: take balance</button></div>`
+        : `<div class="muted">${esc(label)} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
+  };
+  document.getElementById("main").innerHTML = `${ordersSwitch()}
+    <button class="btn ghost wide" id="bnew" style="margin-bottom:10px">+ New booking (phone or walk-in)</button>
+    ${open.length ? open.map(card).join("") : `<div class="empty">No upcoming bookings. Website bookings show here within a minute.</div>`}
+    ${done.length ? `<h3 class="olater">Earlier bookings</h3>${done.map(card).join("")}` : ""}
+    <button class="btn ghost wide" id="syncbtn" style="margin-top:10px">Check for new bookings</button>`;
+  wireOrdersSwitch();
+  const find = uid => S.records["booking:" + uid];
+  const done_ = () => { renderMain(); backgroundSync(); };
+  document.getElementById("bnew").onclick = newBookingSheet;
+  document.querySelectorAll("[data-bconfirm]").forEach(b => (b.onclick = () => {
+    saveBooking(find(b.dataset.bconfirm), { status: "confirmed", handled_by: user.data.name, handled_at: localStamp() });
+    done_(); toast("Confirmed. Let the customer know on WhatsApp.");
+  }));
+  document.querySelectorAll("[data-bcancel]").forEach(b => (b.onclick = () => {
+    const o = find(b.dataset.bcancel);
+    if (!confirm(o.data.deposit_paid ? "Cancel this booking? A deposit was paid: agree a refund with the customer first." : "Cancel this booking?")) return;
+    saveBooking(o, { status: "cancelled", handled_by: user.data.name, handled_at: localStamp() });
+    done_();
+  }));
+  document.querySelectorAll("[data-bdep]").forEach(b => (b.onclick = () => bookingPaySheet(find(b.dataset.bdep), "deposit")));
+  document.querySelectorAll("[data-bdone]").forEach(b => (b.onclick = () => bookingPaySheet(find(b.dataset.bdone), "balance")));
+  document.getElementById("syncbtn").onclick = async () => {
+    try { await syncNow(); toast("Up to date"); } catch (e) { toast(e.message); }
+    renderMain();
+  };
+}
+// Take the deposit or the balance for a booking: records a normal sale (one "booking" line) and updates the booking.
+function bookingPaySheet(o, part) {
+  const d = o.data, dep = toCents(d.deposit || "") ?? 0n, price = toCents(d.price || "") ?? 0n;
+  const paidBefore = d.deposit_paid ? dep : 0n;
+  const suggest = part === "deposit" ? dep : (price > paidBefore ? price - paidBefore : 0n);
+  let method = "Cash";
+  const bg = sheet(`<h2>${part === "deposit" ? "Booking deposit" : "Balance for the setup"}</h2>
+    <p class="muted" style="margin:0 0 8px">${esc(d.setup)} · ${esc(bookDay(d.date))} · ${esc(d.customer?.name || "")}</p>
+    ${part === "balance" ? `<p class="muted" style="margin:0 0 8px">Price ${d.from ? "from " : ""}${moneyNice(price)}${paidBefore ? `, deposit paid ${moneyNice(paidBefore)}` : ""}. Change the amount if the final price was different.</p>` : ""}
+    <label>Amount received (${CURRENCY})</label><input id="bamt" inputmode="decimal" value="${suggest > 0n ? fixed(suggest) : ""}">
+    <label>Paid by</label><div class="pay bkpay">${PAYMENTS.map(m => `<button data-m="${m}" class="pm-${m.toLowerCase()}${m === method ? " chosen" : ""}">${ICON_PAY[m] || ""}${m}</button>`).join("")}</div>
+    <label>Reference (optional)</label><input id="bref" autocomplete="off" placeholder="e.g. MoMo transaction ID">
+    <p class="error" id="berr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>
+    ${part === "balance" ? `<button class="btn ghost wide" id="nobal" style="margin-top:8px">Nothing more to pay: just mark it done</button>` : ""}`);
+  const $b = q => bg.querySelector(q);
+  bg.querySelectorAll("[data-m]").forEach(b => (b.onclick = () => { method = b.dataset.m; bg.querySelectorAll("[data-m]").forEach(x => x.classList.toggle("chosen", x === b)); }));
+  $b("#cancel").onclick = () => bg.remove();
+  const finish = changes => { saveBooking(o, { ...changes, handled_by: user.data.name, handled_at: localStamp() }); bg.remove(); renderMain(); backgroundSync(); };
+  if ($b("#nobal")) $b("#nobal").onclick = () => { finish({ status: "completed" }); toast("Booking marked as done."); };
+  $b("#ok").onclick = () => {
+    const amt = toCents($b("#bamt").value);
+    if (amt === null || amt <= 0n) return ($b("#berr").textContent = "Type the amount received, like 300.");
+    const line = `${part === "deposit" ? "Deposit" : "Balance"}: ${d.setup} (${bookDay(d.date)})`;
+    const keep = cart; cart = [{ uid: "booking", name: line, price: amt, qty: 1 }];
+    const rec = recordSale(method, { sub: amt, tax: 0n, total: amt, rate: "0" }, method === "Cash" ? amt : null, method === "Cash" ? 0n : null,
+      [`Booking ${d.reference}`, $b("#bref").value.trim()].filter(Boolean).join(" · ").slice(0, 400));
+    cart = keep;
+    finish(part === "deposit" ? { deposit_paid: true, deposit_method: method, deposit_sale_uid: rec.uid } : { status: "completed", balance_sale_uid: rec.uid });
+    receiptSheet(rec);
+  };
+}
+// A booking taken by phone or in the shop.
+function newBookingSheet() {
+  const types = (bookingsSetting().types || []).filter(t => !t.hidden && t.name);
+  if (!types.length) return toast(user.data.role === "owner" ? "Add your setups first: Today, then Decor and picnic bookings." : "No setups yet. Ask the owner to add them.");
+  const tomorrow = localStamp(new Date(Date.now() + 864e5)).slice(0, 10);
+  const bg = sheet(`<h2>New booking</h2>
+    <label>Setup</label><select id="nt">${types.map((t, i) => `<option value="${i}">${esc(t.name)} · ${t.from ? "from " : ""}${moneyNice(toCents(t.price) ?? 0n)}</option>`).join("")}</select>
+    <div class="row2 tight"><div><label>Date</label><input id="nd" type="date" min="${localStamp().slice(0, 10)}" value="${tomorrow}"></div><div><label>Time</label><input id="nti" type="time" step="900"></div></div>
+    <label>Location</label><input id="nl" maxlength="160" placeholder="Area, street or venue">
+    <label>Landmark</label><input id="nlm" maxlength="80" placeholder="e.g. Near the Total filling station">
+    <label>Customer name</label><input id="nn" maxlength="80">
+    <label>Customer phone</label><input id="np" type="tel" inputmode="tel" placeholder="024 000 0000">
+    <label>Guests (optional)</label><input id="ng" inputmode="numeric">
+    <label>Theme or notes (optional)</label><textarea id="nno" rows="2" maxlength="400"></textarea>
+    <p class="error" id="nerr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save booking</button></div>`);
+  const $b = q => bg.querySelector(q), v = q => $b(q).value.trim(), err = t => ($b("#nerr").textContent = t);
+  $b("#cancel").onclick = () => bg.remove();
+  $b("#ok").onclick = () => {
+    const t = types[Number(v("#nt"))];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v("#nd"))) return err("Choose a date.");
+    if (!/^\d{2}:\d{2}$/.test(v("#nti"))) return err("Choose a time.");
+    if (v("#nl").length < 3) return err("Type where the setup will be.");
+    if (!v("#nn")) return err("Type the customer's name.");
+    if (v("#np").replace(/\D/g, "").length < 9) return err("Type the customer's phone number.");
+    const ref = "BK" + (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : Date.now().toString(16) + Math.random().toString(16).slice(2)).slice(0, 10).toUpperCase();
+    const rec = { kind: "booking", uid: ref.toLowerCase(), updated_at: nowUtc(), device: S.device, data: {
+      reference: ref, created_at: localStamp(), source: "phone", status: "confirmed",
+      setup: t.name, group: t.group || "", price: t.price, from: !!t.from, deposit: t.deposit || "",
+      date: v("#nd"), time: v("#nti"), location: v("#nl"), landmark: v("#nlm"), map: "", guests: Math.max(0, Math.floor(Number(v("#ng")) || 0)),
+      customer: { name: v("#nn"), phone: v("#np").replace(/[^\d+]/g, ""), note: v("#nno") },
+      deposit_paid: false, deposit_method: "", deposit_sale_uid: "", balance_sale_uid: "", handled_by: user.data.name, handled_at: localStamp(),
+    } };
+    S.records["booking:" + rec.uid] = rec; S.outbox.push(rec); save();
+    bg.remove(); view.otab = "bookings"; renderMain(); backgroundSync();
+    toast("Booking saved.");
   };
 }
 
@@ -1179,7 +1325,7 @@ async function devicesSheet() {
   };
   draw();
 }
-const KIND_NAMES = { setting: "Setting", staff: "Staff", product: "Product", sale: "Sale", web_order: "Website order", promo: "Promotion" };
+const KIND_NAMES = { setting: "Setting", staff: "Staff", product: "Product", sale: "Sale", web_order: "Website order", promo: "Promotion", booking: "Booking" };
 const SETTING_NAMES = { shop_name: "Shop name", tax_rate: "Tax rate", momo: "Website MoMo number", delivery: "Website delivery" };
 function changeText(h) {
   const o = h.old || {}, n = h.new || {}, name = n.name || o.name || n.title || o.title || "";

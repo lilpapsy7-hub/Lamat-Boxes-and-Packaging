@@ -563,13 +563,13 @@ function renderBooking() {
     <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
     <label for="bn">Theme, colours or anything else <small>(optional)</small></label><textarea id="bn" maxlength="400" placeholder="e.g. Pink and gold, a surprise birthday for my sister"></textarea>
     <div class="err" id="err"></div>
-    <button class="btn wa" type="submit">${WA_ICON()}Send booking on WhatsApp</button>
-    <p class="muted bk-note">We'll reply on WhatsApp to confirm the date and the final price. Your date is reserved once we confirm.</p>
+    <button class="btn" type="submit">Send booking</button>
+    <p class="muted bk-note">We'll call or WhatsApp you to confirm the date and the final price. Your date is reserved once the deposit is paid.</p>
     <button class="btn ghost" type="button" data-close>Back to the shop</button></form>`;
   const sum = () => { const t = list[Number($("#bt").value)]; $("#bsum").innerHTML = `<b>${setupPrice(t)}</b>${t.desc ? `<span>${esc(t.desc)}</span>` : ""}${depOf(t) ? `<span class="bk-dep">Booking deposit: <b>${money(depOf(t))}</b>, paid to secure your date once we confirm. The rest is paid before the setup.</span>` : ""}`; };
   $("#bt").onchange = () => { bookingIdx = Number($("#bt").value); sum(); };
   sum(); wirePanel(); addressAssist($("#bl"));
-  $("#bk").onsubmit = e => {
+  $("#bk").onsubmit = async e => {
     e.preventDefault();
     const err = $("#err"), t = list[Number($("#bt").value)], v = id => $("#" + id).value.trim();
     err.textContent = "";
@@ -579,20 +579,24 @@ function renderBooking() {
     if (v("blm").length < 3) return (err.textContent = "Please add a landmark near the location.");
     if (!v("nm")) return (err.textContent = "Please type your name.");
     if (v("ph").replace(/\D/g, "").length < 9) return (err.textContent = "Please type a phone number we can reach you on.");
-    if (!waNumber()) return (err.textContent = "Online booking isn't available right now. Please call the shop to book.");
     localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name: v("nm"), phone: v("ph") }));
     const day = new Date(v("bd") + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-    const link = waLink([`Hello ${catalog.shop_name || ""}, I would like to book a setup.`, "",
-      `Setup: ${t.name} (${t.from ? "from " : ""}${money(toCents(t.price))})`, ...(depOf(t) ? [`Booking deposit: ${money(depOf(t))}`] : []), `Date: ${day}`, `Time: ${v("btm")}`, `Location: ${v("bl")}`, `Landmark: ${v("blm")}${pinOf($("#bl")) ? `\nMap: ${pinOf($("#bl"))}` : ""}`,
-      ...(v("bgs") ? [`Guests: ${v("bgs")}`] : []), ...(v("bn") ? [`Details: ${v("bn")}`] : []), "", `Name: ${v("nm")}`, `Phone: ${v("ph")}`, "",
-      "Please confirm if this date is available. Thank you."].join("\n"));
     if (DEMO) return (err.textContent = "This is the demo shop, so no booking is sent.");
-    if (!window.open(link, "_blank", "noopener")) location.href = link;
-    $("#panel-title").textContent = "Almost done";
+    const btn = $("#bk button[type=submit]"); btn.disabled = true; btn.textContent = "Sending your booking…";
+    let out;
+    try {
+      out = await call("functions/v1/shop-orders/book", { setup: t.name, date: v("bd"), time: v("btm"), location: v("bl"), landmark: v("blm"), map: pinOf($("#bl")),
+        guests: v("bgs"), customer: { name: v("nm"), phone: v("ph"), note: v("bn") } });
+    } catch (ex) { err.textContent = ex.message; btn.disabled = false; btn.textContent = "Send booking"; return; }
+    const link = waNumber() ? waLink([`Hello ${catalog.shop_name || ""}, I just booked ${t.name} on the website.`, `Booking number: ${out.reference}`,
+      `Date: ${day}, ${v("btm")}`, `Location: ${v("bl")} (near ${v("blm")})`, "", "Please let me know how to pay the deposit. Thank you."].join("\n")) : "";
+    $("#panel-title").textContent = "Booking received";
     $("#panel-body").innerHTML = `<div class="thanks"><div class="tk-top"><div class="tick">✓</div><h3>Thank you, ${esc(v("nm"))}</h3>
-      <p>Your booking request for <b>${esc(t.name)}</b> on <b>${esc(day)}</b> at <b>${esc(v("btm"))}</b> is ready in WhatsApp. Please press send there, and we'll reply to confirm.</p></div>
-      <a class="btn wa" href="${esc(link)}" target="_blank" rel="noopener">${WA_ICON()}Open WhatsApp again</a>
-      <button class="btn ghost" data-close>Back to the shop</button></div>`;
+      <p>We've received your booking for <b>${esc(t.name)}</b> on <b>${esc(day)}</b> at <b>${esc(v("btm"))}</b>. We'll call or WhatsApp you shortly to confirm the date${depOf(t) ? ` and arrange the <b>${money(depOf(t))}</b> deposit that secures it` : ""}.</p>
+      <div class="tk-ref"><small>Your booking number</small><b>${esc(out.reference)}</b><small>Please keep this for your reference.</small></div></div>
+      ${link ? `<a class="btn wa" href="${esc(link)}" target="_blank" rel="noopener">${WA_ICON()}Message us on WhatsApp</a>` : ""}
+      <button class="btn ghost" data-close>Back to the shop</button><p class="tk-copy">© ${new Date().getFullYear()} Lamat Boxes and Decor. All rights reserved.</p></div>`;
+    $("#panel-body").scrollTop = 0;
     wirePanel();
   };
 }
