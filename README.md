@@ -1,6 +1,8 @@
-# Lamat Boxes and Packaging – Netlify site
+# Lamat Boxes and Decor – website
 
-This branch is what Netlify publishes at lamatboxes.netlify.app.
+Plain static site, no build step. Cloudflare Workers serves this folder
+(lamat-boxes-and-packaging.lamatboxes.workers.dev); `netlify.toml` is kept for the older Netlify copy.
 
 - `/` – customer shop
 - `/staff/` – staff phone app
+- `/market/` – Lamat Market, on hold and not published

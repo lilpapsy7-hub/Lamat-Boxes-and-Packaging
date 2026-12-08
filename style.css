@@ -1039,3 +1039,21 @@ body:has(#drawer:not([hidden])) .bot-fab, body:has(#drawer:not([hidden])) .bot {
 .lamin .lm-hat { display: none; }
 .festive .lamin .lm-hat { display: inline; }
 @media (prefers-reduced-motion: reduce) { .fest-snow, .fest-lights i, .fest-bar .fb-star { animation: none !important; } .fest-snow { display: none; } }
+
+/* ---------- phones: show products sooner ----------
+   On a phone the greeting bar, header and banner used to fill the whole first screen, so nobody saw a
+   product without scrolling. A shorter banner and a one-line greeting bring the first products up. */
+@media (max-width: 600px) {
+  .fest-bar .fb-more { display: none; }
+  .fest-bar .wrap { padding: 6px 12px; gap: 8px; flex-wrap: nowrap; }
+  .look-luxe .hero-b .hero-grid { padding-top: 18px; padding-bottom: 22px; }
+  .hero-b .hero-eyebrow { display: none; }
+  .hero-b h1 { font-size: 32px !important; margin-bottom: 10px; }
+  .hero-b p { font-size: 15px; line-height: 1.45; margin: 0 0 14px; }
+  .hero-b .hero-trust { display: none; }
+  .hero-b .hero-actions { gap: 8px; }
+  .hero-b .cta { padding-top: 12px; padding-bottom: 12px; }
+  .trust > div { padding: 9px 10px; gap: 9px; }
+  .trust small { display: none; }
+  .trust svg { width: 24px; height: 24px; }
+}

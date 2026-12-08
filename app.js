@@ -164,9 +164,31 @@ function setQty(uid, qty) {
 }
 
 /* ------------------------------------------------------------ catalogue */
+// The last price list is kept on this device, so a returning visitor sees the shop at once while the
+// latest one loads. The page is only redrawn if something changed.
+const CATALOG_KEY = "shopweb.catalog.v1";
+// "LAMAT BOXES AND DECOR" -> "Lamat Boxes and Decor": capitals get cut off on phones and read as shouting.
+const niceName = n => { n = String(n || "").trim(); if (!n || n !== n.toUpperCase() || !/[A-Z]/.test(n)) return n;
+  return n.toLowerCase().replace(/\S+/g, (w, i) => i && /^(and|of|the|for|in|at)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)); };
 async function loadCatalog() {
+  let cached = null;
+  if (!DEMO) try { cached = localStorage.getItem(CATALOG_KEY); if (cached) showCatalog(JSON.parse(cached), true); } catch (e) { cached = null; }
+  let fresh;
+  try { fresh = DEMO ? DEMO_CATALOG : await call("rest/v1/rpc/shop_catalog"); }
+  catch (e) {
+    if (cached) return; // keep showing the saved copy
+    $("#products").innerHTML = `<div class="empty"><h3>We couldn't load the products</h3><p class="muted">${esc(e.message)}</p>
+      <button class="btn" style="max-width:220px" onclick="location.reload()">Try again</button></div>`;
+    return;
+  }
+  const text = JSON.stringify(fresh);
+  if (!DEMO) try { localStorage.setItem(CATALOG_KEY, text); } catch (e) { /* storage full: fine */ }
+  if (text !== cached) showCatalog(fresh, false);
+}
+function showCatalog(data, fromCache) {
   try {
-    catalog = DEMO ? DEMO_CATALOG : await call("rest/v1/rpc/shop_catalog");
+    catalog = data;
+    catalog.shop_name = niceName(catalog.shop_name);
     catalog.products = (catalog.products || []).filter(p => toCents(p.price) !== null);
     // "boxes", "Boxes", "Paper bag" and "Paper Bags" are one category: show it once, in the plural, like "Paper bags"
     const catKey = c => String(c || "").trim().toLowerCase().replace(/\s+/g, " ").replace(/(es|s)$/, "");
@@ -174,16 +196,14 @@ async function loadCatalog() {
     for (const p of catalog.products) { const c = String(p.category || "").trim().replace(/\s+/g, " "), k = catKey(c); if (k && (!catName[k] || score(c) > score(catName[k]))) catName[k] = c; }
     const tidy = c => { c = c.replace(/^./, x => x.toUpperCase()); return c === c.toUpperCase() ? c : c[0] + c.slice(1).replace(/ [A-Z](?=[a-z])/g, x => x.toLowerCase()); };
     for (const p of catalog.products) p.category = catName[catKey(p.category)] ? tidy(catName[catKey(p.category)]) : "";
-  } catch (e) {
-    $("#products").innerHTML = `<div class="empty"><h3>We couldn't load the products</h3><p class="muted">${esc(e.message)}</p>
-      <button class="btn" style="max-width:220px" onclick="location.reload()">Try again</button></div>`;
-    return;
-  }
-  document.title = `${catalog.shop_name} · Shop online`;
+  } catch (e) { return; }
+  document.title = `${catalog.shop_name} · Paper bags, gift boxes, hampers & decor`;
   $("#shop-name").textContent = catalog.shop_name;
   $("#foot-name").textContent = catalog.shop_name;
-  for (const k of Object.keys(basket)) if (!lineFor(k, 1)) delete basket[k]; // sold out, removed or size gone
-  saveBasket();
+  if (!fromCache) { // only the latest list decides what is sold out or gone
+    for (const k of Object.keys(basket)) if (!lineFor(k, 1)) delete basket[k];
+    saveBasket();
+  }
   renderHero(); renderPromos(); renderBookings(); renderAbout(); renderChips(); renderDeals(); renderFooter(); renderProducts(); renderCount();
 }
 const categories = () => [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
@@ -1321,7 +1341,7 @@ function festive() {
   document.body.classList.add("festive");
   const xmas = m === 11 && day <= 25;
   const bar = document.createElement("div"); bar.className = "fest-bar";
-  bar.innerHTML = `<div class="wrap"><span class="fb-star" aria-hidden="true">✦</span><span>${xmas ? "Merry Christmas from Lamat! Festive hampers, gift boxes and party decor are ready for the season." : "Happy New Year from Lamat! Start the year with gifts and decor that impress."}</span><a href="#products">Shop the season →</a></div>`;
+  bar.innerHTML = `<div class="wrap"><span class="fb-star" aria-hidden="true">✦</span><span>${xmas ? "Merry Christmas from Lamat!<span class=\"fb-more\"> Festive hampers, gift boxes and party decor are ready for the season.</span>" : "Happy New Year from Lamat!<span class=\"fb-more\"> Start the year with gifts and decor that impress.</span>"}</span><a href="#products">Shop the season →</a></div>`;
   document.body.prepend(bar);
   const lights = document.createElement("div"); lights.className = "fest-lights"; lights.setAttribute("aria-hidden", "true");
   lights.innerHTML = Array.from({ length: 40 }, (_, i) => `<i style="--d:${(i % 5) * .35}s"></i>`).join("");

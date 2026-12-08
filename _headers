@@ -5,3 +5,11 @@
   Cache-Control: public, max-age=2592000
 /img/*
   Cache-Control: public, max-age=604800
+
+# Standard browser protections for every page.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(self), camera=(), microphone=(), payment=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
