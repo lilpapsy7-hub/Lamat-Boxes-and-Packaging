@@ -253,6 +253,23 @@ let user = null;          // signed-in staff record
 let cart = [];            // [{uid, name, price (cents), qty}]; a sized product's name is "Product (Size)"
 let ringing = null;       // the website order being rung up, if any
 
+function signOut(note = "") {
+  const tok = ownerToken();
+  if (tok) rpc("sign_out", { p_key: S.key, p_session: tok }).catch(() => {});
+  S.session = null; save();
+  document.querySelectorAll(".sheet-bg").forEach(x => x.remove());
+  user = null; cart = []; ringing = null; view.pin = "";
+  if (note) renderSignIn(note); else render();
+}
+// Signs the person out after 5 minutes without a tap, click or key press, so nobody can use someone else's
+// sign-in on a phone or till left open. Also checked when the app comes back from the background.
+const IDLE_MS = 5 * 60 * 1000;
+let lastActive = Date.now();
+["pointerdown", "keydown", "touchstart", "wheel"].forEach(ev => addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true, capture: true }));
+const idleCheck = () => { if (user && Date.now() - lastActive >= IDLE_MS) signOut("Signed out after 5 minutes without use. Enter your PIN to continue."); };
+setInterval(idleCheck, 10000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) idleCheck(); });
+addEventListener("pageshow", idleCheck);
 function render() {
   if ((!S.key && !S.code) || !staffList().length) return renderJoin();
   if (!user) return renderSignIn();
@@ -362,12 +379,7 @@ function renderMain() {
       <button data-t="chats" class="${view.tab === "chats" ? "on" : ""}">${NAV_IC.chats}<span>Chats</span>${chatsWaiting().length ? ` <b class="count">${chatsWaiting().length}</b>` : ""}</button>
       <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${NAV_IC.today}<span>${owner ? "Today" : "My sales"}</span></button></nav></header>
     <div class="sync" id="syncline"></div><main id="main"></main>`;
-  document.getElementById("out").onclick = () => {
-    const tok = ownerToken();
-    if (tok) rpc("sign_out", { p_key: S.key, p_session: tok }).catch(() => {});
-    S.session = null; save();
-    user = null; cart = []; ringing = null; render();
-  };
+  document.getElementById("out").onclick = () => signOut();
   app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
   app.dataset.tab = view.tab;
   app.querySelector("nav.tabs button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
