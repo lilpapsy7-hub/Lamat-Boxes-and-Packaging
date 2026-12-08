@@ -529,12 +529,17 @@ function refreshHelp(reference) {
 }
 function placed(o, name, delivery, momo) {
   const fee = totals(true).fee;
+  const waText = [`Hello ${catalog.shop_name || ""}, I just placed order ${o.reference} on your website.`, "",
+    ...lines().map(l => `${l.qty} × ${l.label}  ${money(l.price * BigInt(l.qty))}`), ...(delivery && fee > 0n ? [`Delivery: ${money(fee)}`] : []),
+    `Total: ${CURRENCY} ${o.total}`, "", `Name: ${name}`, delivery ? `Deliver to: ${delivery.address}` : "Pickup at the shop",
+    momo ? `MoMo sent, transaction ID ${momo.txid}` : payMethod ? `I'll pay by ${payMethod}` : ""].filter(x => x !== undefined).join("\n");
   const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")
     + (delivery && fee > 0n ? `<div class="line"><div class="nm">Delivery${delivery.area ? ` (${esc(delivery.area)})` : ""}</div><b>${money(fee)}</b></div>` : "");
   basket = {}; saveBasket(); renderProducts(); renderCount();
   view = "order"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#panel-title").textContent = "Order received";
   $("#panel-body").innerHTML = thanksHtml({ name, reference: o.reference, total: o.total, items, mode: momo ? "momo" : "later", delivery, momo,
     method: ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[payMethod] });
+  if (waNumber()) $("#panel-body .tk-top").insertAdjacentHTML("afterend", `<a class="tk-wa" href="${esc(waLink(waText))}" target="_blank" rel="noopener">${WA_ICON()}<span><b>Send your order to us on WhatsApp</b><small>Tap to send a copy, so our team sees it straight away</small></span></a>`);
   $("#panel-body").scrollTop = 0;
   refreshHelp(o.reference);
   wirePanel();
@@ -788,16 +793,23 @@ function addressAssist(el) {
     clearTimeout(timer);
     const q = el.value.trim();
     if (q.length < 3) { box.hidden = true; return; }
+    box.innerHTML = `<div class="addr-none">Searching…</div>`; box.hidden = false;
     timer = setTimeout(async () => {
       const mine = ++seq;
       try {
         let list, google = false;
         try { list = await googleSuggest(q); google = true; } catch (e) {
-          const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`);
-          const out = await r.json();
-          list = (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c);
+          try { // through the shop's server first (a second map source, and browser blockers can't stop it)
+            const out = await call("functions/v1/shop-orders/places", { q });
+            list = (out.results || []).map(x => ({ label: x.label, c: [x.lon, x.lat] }));
+          } catch (e2) {
+            const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`);
+            const out = await r.json();
+            list = (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c);
+          }
         }
         if (mine !== seq) return;
+        if (!list.length) { box.innerHTML = `<div class="addr-none">No matches for “${esc(q)}”. Try your area or a nearby landmark, or use your current location below.</div>`; box.hidden = false; return; }
         box.innerHTML = list.map((x, i) => `<button type="button" data-i="${i}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="9.5" r="2.5" fill="currentColor"/></svg>${esc(x.label)}</button>`).join("")
           + (google && list.length ? `<div class="addr-by">Powered by Google</div>` : "");
         box.hidden = !list.length;
@@ -822,11 +834,12 @@ function addressAssist(el) {
       const { latitude: lat, longitude: lon } = pos.coords;
       let label = "";
       try { label = await googleReverse(lat, lon); } catch (e) {
-        try {
+        try { label = (await call("functions/v1/shop-orders/places", { lat, lon, reverse: true })).label || ""; } catch (e3) {}
+        if (!label) try {
           const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en`);
           const f = ((await r.json()).features || [])[0];
           if (f) label = placeLabel(f);
-        } catch (e2) {}
+        } catch (e2) { /* keep the pin even without a name */ }
       }
       const typed = el.value.trim();
       el.value = typed && !el.dataset.pin ? typed : label || typed || "My current location";

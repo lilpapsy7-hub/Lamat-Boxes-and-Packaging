@@ -821,3 +821,8 @@ body:has(#drawer:not([hidden])) .bot-fab, body:has(#drawer:not([hidden])) .bot {
 .bot-fab.ping::after { background: var(--pink); animation: ping 1.2s infinite; }
 @keyframes ping { 50% { transform: scale(1.5); } }
 #bot-end { white-space: nowrap; }
+.addr-none { padding: 10px 12px; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); }
+.tk-wa { display: flex; align-items: center; gap: 12px; margin: 14px 0 4px; background: #25D366; color: #fff; text-decoration: none; border-radius: 16px; padding: 14px 16px; box-shadow: 0 12px 24px -14px rgba(18,140,60,.7); }
+.tk-wa svg { width: 30px; height: 30px; flex: none; }
+.tk-wa b { display: block; font: 700 16px var(--display); }
+.tk-wa small { display: block; font-size: 13px; opacity: .9; }
