@@ -266,7 +266,7 @@ function signOut(note = "") {
 const IDLE_MS = 5 * 60 * 1000;
 let lastActive = Date.now();
 ["pointerdown", "keydown", "touchstart", "wheel"].forEach(ev => addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true, capture: true }));
-const idleCheck = () => { if (user && Date.now() - lastActive >= IDLE_MS) signOut("Signed out after 5 minutes without use. Enter your PIN to continue."); };
+const idleCheck = () => { if (user && Date.now() - lastActive >= IDLE_MS) signOut("Signed out after 5 minutes without use. Sign in again to continue."); };
 setInterval(idleCheck, 10000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) idleCheck(); });
 addEventListener("pageshow", idleCheck);
@@ -315,14 +315,22 @@ function renderJoin(err = "") {
 function renderSignIn(err = "") {
   const people = staffList();
   if (!people.some(p => p.data.name === view.signName)) view.signName = people.length === 1 ? people[0].data.name : "";
+  const cur = people.find(p => p.data.name === view.signName);
+  const hasBio = !!(cur && S.bio && S.bio[cur.uid] && bioOK());
   app.innerHTML = `<div class="signin"><div class="brandband"><div class="logoband"><img src="img/lamat-logo.webp" alt="LAMAT Boxes and Decor" width="800" height="628"></div><h1>${esc(setting("shop_name", "My Shop"))}</h1><p>Staff sign in</p></div>
     <div class="card"><h2 class="who-q">Who's selling?</h2>
     <div class="names">${people.map(p => `<button data-n="${esc(p.data.name)}" class="${p.data.name === view.signName ? "on" : ""}"><i>${initial(p.data.name)}</i>${esc(p.data.name)}</button>`).join("")}</div>
     <div class="pin-dots" aria-label="PIN">${Array.from({ length: Math.max(4, view.pin.length) }, (_, i) => `<span class="${i < view.pin.length ? "on" : ""}"></span>`).join("")}</div><p class="error">${esc(err)}</p>
     <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join("")}
       <button data-k="del">⌫</button><button data-k="0">0</button><button class="go" data-k="go">Sign in</button></div>
+    ${hasBio ? `<button class="btn ghost wide bio-go" id="bio-go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v4M8.5 8.6A4.5 4.5 0 0 1 16.5 11v2.5c0 2.3-.6 4.4-1.6 6.2M7.5 12.5v1a9 9 0 0 1-1.3 4.7M12 15c0 2.6-.6 4.6-1.6 6M5 9.5A7.5 7.5 0 0 1 19 8.6M3.5 6.6A10 10 0 0 1 20.6 5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Sign in with ${bioName()}</button>
+      <button class="linkish" id="bio-off">Turn off ${bioName()} for ${esc(view.signName)} on this device</button>` : ""}
     <p class="muted" style="margin-top:16px">${esc(S.lastSync || "")}</p></div></div>`;
-  app.querySelectorAll(".names button").forEach(b => (b.onclick = () => { view.signName = b.dataset.n; view.pin = ""; renderSignIn(); }));
+  app.querySelectorAll(".names button").forEach(b => (b.onclick = () => {
+    view.signName = b.dataset.n; view.pin = ""; renderSignIn();
+    const r = people.find(p => p.data.name === b.dataset.n); // tapping your name brings up the fingerprint / face check straight away
+    if (r && S.bio && S.bio[r.uid] && bioOK()) bioSignIn(r);
+  }));
   app.querySelectorAll(".keypad button").forEach(b => (b.onclick = async () => {
     const k = b.dataset.k;
     if (k === "del") view.pin = view.pin.slice(0, -1);
@@ -334,24 +342,145 @@ function renderSignIn(err = "") {
       const pin = view.pin;
       view.pin = "";
       if (!rec || pin.length < 4) return renderSignIn("Name or PIN is wrong.");
-      if (rec.data.role === "owner") { // checked on the server, which locks the owner out after wrong PINs
-        try {
-          const out = await serverSignIn(rec.uid, pin);
-          S.session = { token: out.token, expires_at: out.expires_at, uid: rec.uid }; save();
-          if (out.short_pin) setTimeout(() => toast("Tip: change your PIN to 6 digits on the shop PC (Settings, Staff)."), 900);
-        } catch (e) { return S.key ? renderSignIn(e.message) : render(); }
-      } else {
-        const fails = (S.pinFails = S.pinFails || {})[rec.uid] = (S.pinFails[rec.uid] || []).filter(t => t > Date.now() - 15 * 60000);
-        if (fails.length >= 5) { save(); return renderSignIn("Too many wrong PINs. Wait 15 minutes, then try again."); }
-        if (!(await pinMatches(pin, rec.data.pin_salt, rec.data.pin_hash))) { fails.push(Date.now()); save(); return renderSignIn("Name or PIN is wrong."); }
-        delete S.pinFails[rec.uid]; save();
-      }
-      user = rec; view.tab = "sell"; cart = [];
-      if (S.outbox.length) backgroundSync(); // send owner changes that were waiting
-      return render();
+      const err = await checkPin(rec, pin);
+      if (err !== null) return err === false ? render() : renderSignIn(err);
+      return finishSignIn(rec, pin);
     }
     renderSignIn();
   }));
+  const bioBtn = document.getElementById("bio-go");
+  if (bioBtn) bioBtn.onclick = () => bioSignIn(people.find(p => p.data.name === view.signName));
+  const bioOff = document.getElementById("bio-off");
+  if (bioOff) bioOff.onclick = () => { const r = people.find(p => p.data.name === view.signName); bioForget(r.uid); renderSignIn(); toast("Fingerprint / face sign-in turned off for " + r.data.name + " on this device."); };
+}
+// Checks a PIN the same way for typed PINs and fingerprint / face sign-in. Returns null when it is right,
+// an error message when it is wrong, or false when the phone was removed from the shop.
+async function checkPin(rec, pin) {
+  if (rec.data.role === "owner") { // checked on the server, which locks the owner out after wrong PINs
+    try {
+      const out = await serverSignIn(rec.uid, pin);
+      S.session = { token: out.token, expires_at: out.expires_at, uid: rec.uid }; save();
+      if (out.short_pin) setTimeout(() => toast("Tip: change your PIN to 6 digits on the shop PC (Settings, Staff)."), 900);
+      return null;
+    } catch (e) { return S.key ? e.message : false; }
+  }
+  const fails = (S.pinFails = S.pinFails || {})[rec.uid] = (S.pinFails[rec.uid] || []).filter(t => t > Date.now() - 15 * 60000);
+  if (fails.length >= 5) { save(); return "Too many wrong PINs. Wait 15 minutes, then try again."; }
+  if (!(await pinMatches(pin, rec.data.pin_salt, rec.data.pin_hash))) { fails.push(Date.now()); save(); return "Name or PIN is wrong."; }
+  delete S.pinFails[rec.uid]; save();
+  return null;
+}
+function finishSignIn(rec, pin) {
+  user = rec; view.tab = "sell"; cart = [];
+  if (S.outbox.length) backgroundSync(); // send owner changes that were waiting
+  render();
+  if (pin) bioOffer(rec, pin);
+}
+
+/* ------------------------------------------------------------ fingerprint / Face ID sign-in
+   Uses the phone's or laptop's own screen lock (fingerprint, face, Windows Hello) through a passkey made for
+   this device only. The person's PIN is kept on this device, encrypted with a key that only unlocks after the
+   fingerprint or face check, and is then checked exactly like a typed PIN (the owner's still on the server). So a
+   PIN change on the PC, the 5-minute sign-out and the server lock-out all still apply, and nothing new is stored
+   online. Where the device supports the passkey "PRF" feature the key comes from the passkey itself; otherwise it
+   is a key the browser keeps and will not export. */
+const bioOK = () => !!(window.PublicKeyCredential && crypto.subtle && isSecureContext);
+let bioAvail = null;
+async function bioAvailable() {
+  if (bioAvail !== null) return bioAvail;
+  try { bioAvail = bioOK() && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { bioAvail = false; }
+  return bioAvail;
+}
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const bioName = () => /iPhone|iPad|Mac/.test(navigator.userAgent) ? "Face ID / Touch ID" : /Windows/.test(navigator.userAgent) ? "Windows Hello" : "fingerprint";
+function idb(mode, fn) {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open("shopsales-bio", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("keys");
+    r.onerror = () => no(r.error);
+    r.onsuccess = () => { const tx = r.result.transaction("keys", mode), q = fn(tx.objectStore("keys")); tx.oncomplete = () => ok(q && q.result); tx.onerror = () => no(tx.error); };
+  });
+}
+async function prfKey(bytes) {
+  const base = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode("shopsales pin") }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function bioAssert(cid, salt) {
+  const cred = await navigator.credentials.get({ publicKey: {
+    challenge: rnd(32), userVerification: "required", timeout: 60000,
+    allowCredentials: [{ type: "public-key", id: unb64(cid) }],
+    extensions: salt ? { prf: { eval: { first: unb64(salt) } } } : {},
+  } });
+  const prf = cred.getClientExtensionResults().prf;
+  return prf && prf.results && prf.results.first;
+}
+async function bioEnrol(rec, pin) {
+  const salt = rnd(32);
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { name: setting("shop_name", "Shop Sales") },
+    user: { id: rnd(16), name: rec.data.name + " · " + setting("shop_name", "Shop Sales"), displayName: rec.data.name },
+    challenge: rnd(32), timeout: 60000,
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+    extensions: { prf: { eval: { first: salt } } },
+  } });
+  const cid = b64(cred.rawId), ext = cred.getClientExtensionResults().prf || {};
+  let key, mode = "prf";
+  let out = ext.results && ext.results.first;
+  if (!out && ext.enabled !== false) { try { out = await bioAssert(cid, b64(salt)); } catch { out = null; } }
+  if (out) key = await prfKey(out);
+  else {
+    mode = "local";
+    key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    await idb("readwrite", st => st.put(key, rec.uid));
+  }
+  const iv = rnd(12), ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(pin));
+  (S.bio = S.bio || {})[rec.uid] = { cid, salt: mode === "prf" ? b64(salt) : "", iv: b64(iv), ct: b64(ct), mode, hash: rec.data.pin_hash || "" };
+  save();
+}
+function bioForget(uid) {
+  if (S.bio && S.bio[uid]) { delete S.bio[uid]; save(); }
+  idb("readwrite", st => st.delete(uid)).catch(() => {});
+}
+async function bioSignIn(rec) {
+  if (!rec || !S.bio || !S.bio[rec.uid]) return;
+  const b = S.bio[rec.uid];
+  let pin;
+  try {
+    const out = await bioAssert(b.cid, b.mode === "prf" ? b.salt : "");
+    const key = b.mode === "prf" ? (out ? await prfKey(out) : null) : await idb("readonly", st => st.get(rec.uid));
+    if (!key) throw new Error("nokey");
+    pin = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(b.iv) }, key, unb64(b.ct)));
+  } catch (e) {
+    if (e && (e.name === "NotAllowedError" || e.name === "AbortError")) return renderSignIn("Fingerprint / face check cancelled. Try again or type your PIN.");
+    bioForget(rec.uid);
+    return renderSignIn("Fingerprint / face sign-in needs setting up again. Type your PIN.");
+  }
+  const err = await checkPin(rec, pin);
+  if (err === false) return render();
+  if (err !== null) {
+    if (/wrong/i.test(err)) { bioForget(rec.uid); return renderSignIn("Your PIN was changed. Type the new PIN, then turn fingerprint / face sign-in on again."); }
+    return renderSignIn(err);
+  }
+  finishSignIn(rec, "");
+}
+// After a typed PIN, offers to turn it on (once per person on this device, unless they say yes later).
+async function bioOffer(rec, pin) {
+  if (!(await bioAvailable())) return;
+  const have = S.bio && S.bio[rec.uid];
+  if (have && have.hash === (rec.data.pin_hash || "")) return;
+  if (have) bioForget(rec.uid);
+  if ((S.bioNo = S.bioNo || {})[rec.uid]) return;
+  const bg = sheet(`<h2>Sign in faster next time?</h2>
+    <p class="muted">Use ${bioName()} on this device instead of typing your PIN. Your PIN still works, and the app still signs you out after 5 minutes.</p>
+    <div class="row2"><button class="btn ghost" id="bio-no">Not now</button><button class="btn pink" id="bio-yes">Turn on</button></div>`);
+  bg.querySelector("#bio-no").onclick = () => { S.bioNo[rec.uid] = 1; save(); bg.remove(); };
+  bg.querySelector("#bio-yes").onclick = async () => {
+    try { await bioEnrol(rec, pin); bg.remove(); toast(`Done. Next time tap your name and use ${bioName()}.`); }
+    catch (e) { bg.remove(); toast(e && e.name === "NotAllowedError" ? "Not turned on. You can turn it on after your next sign-in." : "This device couldn't set it up. Keep using your PIN."); }
+  };
 }
 
 /* ------------------------------------------------------------ main */
