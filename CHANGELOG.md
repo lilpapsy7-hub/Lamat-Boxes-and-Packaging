@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.0
+- **Setups tab** (owner): all your decor and picnic setups in one list, like Products. Add a setup, change its
+  name, group (Picnic or Decor), price, booking fee and description, hide it from the website, or delete it.
+  Changes reach the website and the phone app with the next sync.
+- **Setup photos**: pick a picture for each setup. It is uploaded once and shows on the website and in the app.
+- **A classier look**: rounded buttons and boxes, cleaner white tabs with the open tab in purple, softer table
+  headings, a thin gold line under the header, and matching OK and Cancel buttons in every small window.
+
 ## 0.4.1
 - **Fix: some Windows PCs said "couldn't reach GitHub" or "no internet" while the internet worked.** Windows
   only gives programs the security certificates it has already downloaded, and a PC that hadn't visited sites

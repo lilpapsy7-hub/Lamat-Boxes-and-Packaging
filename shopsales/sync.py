@@ -311,6 +311,58 @@ def upload_photo(key: str, session: str | None, product_uid: str, file_path: str
     return url
 
 
+def _media(action: str, key: str, session: str | None, body: dict) -> dict:
+    """The shop-media function: pictures for the website (setups, promotions). Owner only."""
+    if not key:
+        raise ShopError("Switch on Online sharing in Settings first. Photos are stored online "
+                        "so every PC, phone and the website can show them.")
+    if not session:
+        raise ShopError("Saving a photo needs the owner signed in with internet on. Sign out, then sign in again.")
+    req = urllib.request.Request(
+        f"{ONLINE_URL}/functions/v1/shop-media/{action}", data=json.dumps(dict(body, device_key=key, session=session)).encode(),
+        method="POST", headers={"apikey": ONLINE_KEY, "Authorization": f"Bearer {ONLINE_KEY}",
+                                "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read() or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read()).get("error", "")
+        except ValueError:
+            msg = ""
+        raise ShopError(msg or f"The photo couldn't be saved ({e.code}). Try again.")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise _offline(e, "No internet connection. Connect and try the photo again.")
+
+
+def upload_setup_photo(key: str, session: str | None, file_path: str) -> tuple[str, str]:
+    """Send a setup photo to the website's picture store. Returns (web address, storage path)."""
+    data = prepare_photo(file_path)
+    signed = _media("sign", key, session, {"type": "image/jpeg"})
+    url = signed.get("upload_url", "")
+    if not url.startswith("https://"):
+        raise ShopError("The photo couldn't be saved. Try again.")
+    req = urllib.request.Request(url, data=data, method="PUT",
+                                 headers={"Content-Type": "image/jpeg", "apikey": ONLINE_KEY})
+    try:
+        with urllib.request.urlopen(req, timeout=60):
+            pass
+    except urllib.error.HTTPError as e:
+        raise ShopError(f"The upload failed ({e.code}). Try a smaller photo.")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise _offline(e, "The upload stopped. Check the internet and try again.")
+    return signed["public_url"], signed["path"]
+
+
+def delete_setup_photo(key: str, session: str | None, path: str):
+    """Remove an old setup photo from the store. Failures don't matter: it's only tidying up."""
+    try:
+        if path:
+            _media("delete", key, session, {"path": path})
+    except ShopError:
+        pass
+
+
 def photo_cache_path(db_path: str, url: str) -> Path:
     import hashlib
     return Path(db_path).parent / "photos" / (hashlib.sha256(url.encode()).hexdigest()[:24] + ".img")

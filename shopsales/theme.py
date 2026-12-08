@@ -26,6 +26,8 @@ BACKDROP = "#FDF5F1"    # warm blush page background
 SOFT_EDGE = "#E4CDE0"   # input and card borders
 DISABLED = "#C7A9D6"
 HEADER_TEXT = "#EBD8F2"
+GOLD = "#C9A24A"        # a fine gold line: the classy touch under the header
+STRIPE = "#FBF7FC"      # every other row in a table
 
 # pattern colours: soft, so the pattern never fights with text
 BAG_COLOURS = ("#EBDDF4", "#F9D9E5", "#F3E8F8", "#FBE3DA")
@@ -84,7 +86,7 @@ def apply_style(root: tk.Tk):
     root.configure(bg=BACKDROP)
     # Plain Tk boxes (text areas, lists) follow the Mac's dark mode unless told otherwise,
     # which gave white text on a white box. Give them the Lamat colours everywhere.
-    for cls in ("Text", "Listbox", "Entry", "Label", "Frame", "Canvas"):
+    for cls in ("Text", "Listbox", "Entry", "Label", "Frame", "Canvas", "Toplevel"):
         root.option_add(f"*{cls}.background", WHITE)
     for cls in ("Text", "Listbox", "Entry", "Label"):
         root.option_add(f"*{cls}.foreground", INK)
@@ -142,25 +144,99 @@ def apply_style(root: tk.Tk):
     style.map("TCombobox", fieldbackground=[("readonly", WHITE)], bordercolor=[("focus", PINK)])
 
     style.configure("TNotebook", background=WHITE, bordercolor=LINE, tabmargins=(6, 6, 6, 0))
-    style.configure("TNotebook.Tab", background=BLUE_LIGHT, foreground=BLUE_DARK, padding=(14, 7),
-                    font=(HEAD, 10, "bold"), bordercolor=LINE, lightcolor=BLUE_LIGHT)
-    style.map("TNotebook.Tab", background=[("selected", PINK)], foreground=[("selected", WHITE)],
-              lightcolor=[("selected", PINK)])
+    style.configure("TNotebook.Tab", background=WHITE, foreground=MUTED, padding=(16, 8),
+                    font=(HEAD, 10, "bold"), bordercolor=WHITE, lightcolor=WHITE)
+    style.map("TNotebook.Tab", background=[("selected", HEADER), ("active", BLUE_LIGHT)],
+              foreground=[("selected", WHITE), ("active", HEADER)],
+              lightcolor=[("selected", HEADER)], bordercolor=[("selected", HEADER)])
 
-    style.configure("Treeview", background=WHITE, fieldbackground=WHITE, foreground=INK, rowheight=26,
-                    bordercolor=LINE)
-    style.map("Treeview", background=[("selected", PINK_LIGHT)], foreground=[("selected", INK)])
-    style.configure("Treeview.Heading", background=BLUE, foreground=WHITE, font=(HEAD, 10, "bold"),
-                    bordercolor=BLUE, lightcolor=BLUE, darkcolor=BLUE_DARK, relief="flat")
-    style.map("Treeview.Heading", background=[("active", BLUE_DARK)])
+    style.configure("Treeview", background=WHITE, fieldbackground=WHITE, foreground=INK, rowheight=30,
+                    bordercolor=LINE, lightcolor=WHITE, darkcolor=LINE)
+    style.map("Treeview", background=[("selected", PINK_LIGHT)], foreground=[("selected", HEADER)])
+    style.configure("Treeview.Heading", background=BLUE_LIGHT, foreground=HEADER, font=(HEAD, 10, "bold"),
+                    bordercolor=LINE, lightcolor=BLUE_LIGHT, darkcolor=LINE, relief="flat", padding=(8, 7))
+    style.map("Treeview.Heading", background=[("active", "#EADCF2")])
     style.configure("Vertical.TScrollbar", background=BLUE_LIGHT, arrowcolor=BLUE_DARK, bordercolor=LINE)
 
     style.configure("Header.TFrame", background=HEADER)
+    style.configure("Gold.TFrame", background=GOLD)
     style.configure("Header.TLabel", background=HEADER, foreground=WHITE, font=(HEAD, 17, "bold"))
     style.configure("HeaderSmall.TLabel", background=HEADER, foreground=HEADER_TEXT, font=(FONT, 10))
     style.configure("Header.TButton", background=PINK, bordercolor=PINK, lightcolor=PINK, darkcolor=PINK_DARK)
     style.map("Header.TButton", background=[("active", PINK_DARK)])
     style.configure("Status.TLabel", background=INK, foreground=HEADER_TEXT, padding=(10, 3))
+    style.configure("TLabelframe.Label", background=WHITE, foreground=HEADER, font=(HEAD, 11, "bold"))
+    try:
+        _rounded(root, style)
+    except Exception:
+        pass  # square corners if Pillow can't draw them
+
+
+# ---------------------------------------------------------------- rounded buttons and boxes
+def _rgba(colour: str, alpha: int = 255) -> tuple:
+    h = colour.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) + (alpha,)
+
+
+def _pill(fill: str, edge: str | None = None, radius: int = 8, edge_w: int = 1, size: int = 40):
+    """A rounded rectangle picture that Tk stretches to any button or box size (the corners stay round)."""
+    from PIL import Image, ImageDraw
+    k = 4  # draw big, shrink: smooth corners
+    im = Image.new("RGBA", (size * k, size * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0, 0, size * k - 1, size * k - 1), radius * k, fill=_rgba(fill),
+                        outline=_rgba(edge) if edge else None, width=edge_w * k if edge else 0)
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def _rounded(root, style):
+    """Rounded buttons (solid purple and magenta, soft lilac, outlined) and rounded text boxes."""
+    from PIL import ImageTk
+    keep = root.__dict__.setdefault("_rounded_images", [])
+
+    def img(*a, **k):
+        p = ImageTk.PhotoImage(_pill(*a, **k), master=root)
+        keep.append(p)
+        return p
+
+    r = 8
+    buttons = {
+        # style: (normal, hover, pressed, edge, text colour); the corners show the background behind
+        # (white, or the purple header for Header.TButton)
+        "TButton": (BLUE_LIGHT, "#EADCF2", "#E0CDEC", None, HEADER),
+        "Pink.TButton": (PINK, PINK_DARK, "#96033F", None, WHITE),
+        "Pay.TButton": (PINK, PINK_DARK, "#96033F", None, WHITE),
+        "Header.TButton": (PINK, PINK_DARK, "#96033F", None, WHITE),
+        "Ghost.TButton": (WHITE, BLUE_LIGHT, "#EADCF2", SOFT_EDGE, HEADER),
+        "Tool.TButton": (WHITE, BLUE_LIGHT, "#EADCF2", SOFT_EDGE, HEADER),
+        "Chip.TButton": (PINK_LIGHT, "#F8CFE0", "#F3B9D0", None, PINK_DARK),
+        "Size.TButton": (PINK_LIGHT, "#F8CFE0", "#F3B9D0", "#F3B9D0", HEADER),
+    }
+    for name, (normal, hover, pressed, edge, fg) in buttons.items():
+        el = name.replace(".", "_") + ".rounded"
+        style.element_create(el, "image", img(normal, edge, r),
+                             ("disabled", img("#EFE6F3", None, r)),
+                             ("pressed", img(pressed, edge, r)),
+                             ("active", img(hover, edge, r)),
+                             border=r, padding=(2, 2), sticky="nsew")
+        style.layout(name, [(el, {"sticky": "nsew", "children": [
+            ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})]})])
+        style.configure(name, foreground=fg, background=HEADER if name == "Header.TButton" else WHITE)
+        style.map(name, foreground=[("disabled", "#A890B5")], background=[], bordercolor=[])
+    style.configure("TButton", padding=(10, 4))
+    style.configure("Header.TButton", padding=(14, 4))
+    style.configure("Tool.TButton", padding=(4, 2))
+    # text boxes: rounded, with a magenta edge when you type in them
+    style.element_create("Rounded.field", "image", img(WHITE, SOFT_EDGE, 6),
+                         ("focus", img(WHITE, PINK, 6, 2)), ("disabled", img("#F6F1F8", LINE, 6)),
+                         border=6, padding=(2, 2), sticky="nsew")
+    style.layout("TEntry", [("Rounded.field", {"sticky": "nsew", "children": [
+        ("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
+    style.configure("TEntry", padding=(6, 2), background=WHITE)
+    style.layout("TCombobox", [("Rounded.field", {"sticky": "nsew", "children": [
+        ("Combobox.downarrow", {"side": "right", "sticky": "ns"}),
+        ("Combobox.padding", {"sticky": "nsew", "children": [("Combobox.textarea", {"sticky": "nsew"})]})]})])
+    style.configure("TCombobox", padding=(6, 2), background=WHITE, arrowsize=14)
 
 
 # ---------------------------------------------------------------- background pattern

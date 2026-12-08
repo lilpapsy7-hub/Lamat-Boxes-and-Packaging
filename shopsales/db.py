@@ -1172,12 +1172,23 @@ class ShopDB:
         value["types"] = types
         self.set_setting("bookings", json.dumps(value))
 
+    def set_setup_photo(self, index: int, url: str, path: str) -> str:
+        """Give a setup a new photo (or none). Returns the old photo's storage path, to tidy up."""
+        value = json.loads(self.get_setting("bookings") or "{}")
+        t = value["types"][index]
+        old = t.get("photo_path", "")
+        t.update(photo_url=url or "", photo_path=path or "")
+        self.set_setting("bookings", json.dumps(value))
+        return old
+
     def remove_setup(self, index: int):
         value = json.loads(self.get_setting("bookings") or "{}")
         types = value.get("types") or []
+        old = types[index].get("photo_path", "")
         del types[index]
         value["types"] = types
         self.set_setting("bookings", json.dumps(value))
+        return old
 
     def _merge_booking(self, rec) -> bool:
         row = self.conn.execute("SELECT * FROM bookings WHERE uid = ?", (rec["uid"],)).fetchone()

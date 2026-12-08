@@ -23,6 +23,19 @@ BIG = (theme.HEAD, 15, "bold")
 TITLE = (theme.HEAD, 22, "bold")
 
 
+def _dialog_buttons(self):
+    """OK and Cancel in the Lamat style for every small dialog (simpledialog's are plain grey)."""
+    box = ttk.Frame(self, padding=(12, 4, 12, 12))
+    ttk.Button(box, text="Cancel", style="Ghost.TButton", command=self.cancel).pack(side="right")
+    ttk.Button(box, text="OK", style="Pink.TButton", command=self.ok, default="active").pack(side="right", padx=(0, 8))
+    self.bind("<Return>", self.ok)
+    self.bind("<Escape>", self.cancel)
+    box.pack(fill="x")
+
+
+simpledialog.Dialog.buttonbox = _dialog_buttons
+
+
 def parse_day(text: str) -> date:
     try:
         return datetime.strptime(text.strip(), "%Y-%m-%d").date()
@@ -441,6 +454,7 @@ class MainScreen(ttk.Frame):
         self.app = app
         top = ttk.Frame(self, padding=(14, 10), style="Header.TFrame")
         top.pack(fill="x")
+        ttk.Frame(self, height=2, style="Gold.TFrame").pack(fill="x")  # fine gold line under the header
         mark = theme.mark(top, 34)
         if mark is not None:
             mark.pack(side="left", padx=(0, 10))
@@ -466,6 +480,8 @@ class MainScreen(ttk.Frame):
         self.customers = CustomersTab(tabs, app)
         tabs.add(self.customers, text="  Customers who owe  ")
         if app.user.is_owner:
+            self.setups = SetupsTab(tabs, app)
+            tabs.insert(tabs.index(self.bookings) + 1, self.setups, text="  Setups  ")
             self.products = ProductsTab(tabs, app)
             self.reports = ReportsTab(tabs, app)
             tabs.add(self.products, text="  Products  ")
@@ -1600,7 +1616,7 @@ class BookingsTab(ttk.Frame):
         ttk.Button(line, text="+ New booking", style="Pink.TButton", command=self.new_booking).pack(side="right")
         if app.user.is_owner:
             ttk.Button(line, text="Setups and prices…", style="Ghost.TButton",
-                       command=lambda: (SetupsDialog(self, app), self.refresh())).pack(side="right", padx=6)
+                       command=lambda: main.tabs.select(main.setups)).pack(side="right", padx=6)
         self.show_all = tk.BooleanVar(value=False)
         ttk.Checkbutton(line, text="Show past, done and cancelled", variable=self.show_all,
                         command=self.refresh).pack(side="right", padx=12)
@@ -1639,7 +1655,7 @@ class BookingsTab(ttk.Frame):
         self.table.delete(*self.table.get_children())
         for b in shown:
             c = b.get("customer", {}) or {}
-            price, paid = Decimal(str(b.get("price") or "0")), db.booking_paid(b)
+            paid = db.booking_paid(b)
             status = b.get("status", "new")
             paid_txt = "Paid in full" if b.get("balance_sale_uid") else \
                 f"{money(paid)} paid" if paid else "Nothing yet"
@@ -1859,107 +1875,219 @@ class NewBookingDialog(simpledialog.Dialog):
                            **f)
 
 
-class SetupsDialog(tk.Toplevel):
-    """Owner only: the decor and picnic setups, their prices and booking fees (shared with the website)."""
+class SetupsTab(ttk.Frame):
+    """Owner only: the decor and picnic setups, like the Products screen. Shared with the website's booking
+    page and the phone app: name, type, price ('from' prices too), booking fee, what's included and a photo."""
     def __init__(self, master, app: ShopApp):
-        super().__init__(master)
+        super().__init__(master, padding=8)
         self.app = app
-        self.title("Setups and prices")
-        self.transient(master)
-        theme.set_icon(self)
-        frame = ttk.Frame(self, padding=14)
-        frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Decor and picnic setups", font=BIG, foreground=BLUE_DARK).pack(anchor="w")
-        ttk.Label(frame, text="These show on your website's booking page and in the phone app. "
-                              "Photos are added in the phone app.", foreground=MUTED).pack(anchor="w", pady=(0, 6))
-        self.table = ttk.Treeview(frame, columns=("name", "group", "price", "fee", "hidden"), show="headings", height=9)
-        for c, t, w, a in (("name", "Setup", 260, "w"), ("group", "Type", 70, "w"), ("price", "Price", 110, "e"),
-                           ("fee", "Booking fee", 100, "e"), ("hidden", "Hidden", 60, "w")):
-            self.table.heading(c, text=t, anchor=a)
-            self.table.column(c, width=w, anchor=a)
-        self.table.pack(fill="both", expand=True)
-        self.table.bind("<<TreeviewSelect>>", lambda _e: self.load())
-        form = ttk.LabelFrame(frame, text="Add or change a setup", padding=8)
-        form.pack(fill="x", pady=(8, 0))
+        self.index: int | None = None
+        form = ttk.LabelFrame(self, text="Add or edit a setup", padding=8)
+        form.pack(fill="x")
         self.name, self.price, self.fee = ttk.Entry(form, width=34), ttk.Entry(form, width=10), ttk.Entry(form, width=10)
         self.group = ttk.Combobox(form, values=["Decor", "Picnic"], width=10)
-        self.desc = ttk.Entry(form, width=70)
+        self.desc = ttk.Entry(form, width=80)
         self.from_price, self.hidden = tk.BooleanVar(), tk.BooleanVar()
         ttk.Label(form, text="Name").grid(row=0, column=0, sticky="w")
         self.name.grid(row=0, column=1, columnspan=3, sticky="w", padx=6, pady=3)
-        ttk.Label(form, text="Type").grid(row=0, column=4, sticky="w")
+        ttk.Label(form, text="Type").grid(row=0, column=4, sticky="e", padx=(10, 0))
         self.group.grid(row=0, column=5, sticky="w", padx=6)
+        ttk.Checkbutton(form, text="Hidden from the website", variable=self.hidden).grid(row=0, column=6, sticky="w",
+                                                                                     padx=10)
         ttk.Label(form, text=f"Price ({CURRENCY})").grid(row=1, column=0, sticky="w")
         self.price.grid(row=1, column=1, sticky="w", padx=6, pady=3)
-        ttk.Checkbutton(form, text="'from' price", variable=self.from_price).grid(row=1, column=2, sticky="w")
-        ttk.Label(form, text=f"Booking fee ({CURRENCY})").grid(row=1, column=3, sticky="e")
+        ttk.Checkbutton(form, text="Show as a 'from' price", variable=self.from_price).grid(row=1, column=2,
+                                                                                         sticky="w")
+        ttk.Label(form, text=f"Booking fee ({CURRENCY})").grid(row=1, column=3, sticky="e", padx=(10, 0))
         self.fee.grid(row=1, column=4, sticky="w", padx=6)
-        ttk.Checkbutton(form, text="Hidden", variable=self.hidden).grid(row=1, column=5, sticky="w")
+        ttk.Label(form, text="Paid to secure the date", foreground=MUTED).grid(row=1, column=5, columnspan=2,
+                                                                                sticky="w")
         ttk.Label(form, text="What's included").grid(row=2, column=0, sticky="w")
-        self.desc.grid(row=2, column=1, columnspan=5, sticky="we", padx=6, pady=3)
-        btns = ttk.Frame(frame)
-        btns.pack(fill="x", pady=(8, 0))
-        ttk.Button(btns, text="Save setup", style="Pink.TButton", command=self.save).pack(side="right")
-        ttk.Button(btns, text="New setup", style="Ghost.TButton", command=self.clear).pack(side="right", padx=6)
-        ttk.Button(btns, text="Remove", style="Ghost.TButton", command=self.remove).pack(side="left")
-        ttk.Button(btns, text="Close", style="Ghost.TButton", command=self.destroy).pack(side="left", padx=6)
-        self.index = None
-        self.fill()
-        self.clear()
-        self.grab_set()
+        self.desc.grid(row=2, column=1, columnspan=6, sticky="we", padx=6, pady=3)
+        for w in (self.name, self.price, self.fee, self.desc):
+            w.bind("<Return>", lambda _e: self.save())
+        buttons = ttk.Frame(form)
+        buttons.grid(row=3, column=0, columnspan=8, sticky="e", pady=(8, 0))
+        ttk.Button(buttons, text="Cancel", style="Ghost.TButton", command=self.clear).pack(side="right", padx=(4, 0))
+        self.delete_btn = ttk.Button(buttons, text="Delete selected setup", style="Ghost.TButton", command=self.remove)
+        self.delete_btn.pack(side="right", padx=(0, 16))
+        self.save_btn = ttk.Button(buttons, text="Add setup", style="Pink.TButton", command=self.save)
+        self.save_btn.pack(side="right", before=self.delete_btn)
+        form.columnconfigure(7, weight=1)
 
-    def fill(self):
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, pady=8)
+        self.table = ttk.Treeview(body, columns=("name", "group", "price", "fee", "photo", "hidden"), show="headings")
+        for c, t, w, a in (("name", "Setup", 260, "w"), ("group", "Type", 80, "w"), ("price", "Price", 120, "e"),
+                           ("fee", "Booking fee", 100, "e"), ("photo", "Photo", 60, "w"), ("hidden", "Hidden", 60, "w")):
+            self.table.heading(c, text=t, anchor=a)
+            self.table.column(c, width=w, anchor=a)
+        self.table.pack(side="left", fill="both", expand=True)
+        self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_photo())
+        self.table.bind("<Double-1>", lambda _e: self.load())
+
+        side = ttk.LabelFrame(body, text="Setup photo", padding=8)
+        side.pack(side="right", fill="y", padx=(8, 0))
+        self.PHOTO = 210
+        self.photo_box = tk.Canvas(side, width=self.PHOTO, height=int(self.PHOTO * 0.75), bg=theme.BLUE_LIGHT,
+                                   highlightthickness=0)
+        self.photo_box.pack()
+        self.photo_name = ttk.Label(side, text="", font=(theme.HEAD, 11, "bold"), wraplength=self.PHOTO)
+        self.photo_name.pack(anchor="w", pady=(6, 2))
+        self.choose_btn = ttk.Button(side, text="Choose photo…", style="Pink.TButton", command=self.choose_photo)
+        self.choose_btn.pack(fill="x", pady=(4, 2))
+        self.remove_photo_btn = ttk.Button(side, text="Remove photo", style="Ghost.TButton", command=self.remove_photo)
+        self.remove_photo_btn.pack(fill="x")
+        ttk.Label(side, text="Photos show on your website's booking page and in the phone app. Needs Online sharing.",
+                  wraplength=self.PHOTO, foreground=MUTED, justify="left").pack(anchor="w", pady=(8, 0))
+        ttk.Label(self, text="Click a setup to see or change its photo. Double-click to change its name, price or "
+                             "booking fee. Hide setups you're not offering for now.", foreground=MUTED).pack(anchor="w")
+        self.busy = False
+        self.refresh()
+        self.clear()
+
+    def refresh(self, keep: int | None = None):
+        if keep is None:
+            sel = self.table.selection()
+            keep = int(sel[0]) if sel else None
+        self.setups = self.app.db.setups()
         self.table.delete(*self.table.get_children())
-        for i, t in enumerate(self.app.db.setups()):
+        for i, t in enumerate(self.setups):
             self.table.insert("", tk.END, iid=str(i), values=(
                 t["name"], t.get("group", ""), _fee(t), money(Decimal(str(t.get("deposit") or "0"))),
-                "Yes" if t.get("hidden") else ""))
+                "Yes" if t.get("photo_url") else "", "Yes" if t.get("hidden") else ""))
+        if keep is not None and keep < len(self.setups):
+            self.table.selection_set(str(keep))
+            self.table.see(str(keep))
+        self.show_photo()
+
+    def selected(self) -> int | None:
+        sel = self.table.selection()
+        return int(sel[0]) if sel else None
+
+    def show_photo(self, message: str = ""):
+        c, w, h = self.photo_box, self.PHOTO, int(self.PHOTO * 0.75)
+        c.delete("all")
+        i = self.selected()
+        t = self.setups[i] if i is not None and i < len(self.setups) else None
+        self.photo_name.config(text=t["name"] if t else "")
+        on = "!disabled" if t and not self.busy else "disabled"
+        for b in (self.choose_btn, self.delete_btn):
+            b.state([on])
+        self.remove_photo_btn.state([on if t and t.get("photo_url") else "disabled"])
+        if t:
+            self.choose_btn.config(text="Change photo…" if t.get("photo_url") else "Choose photo…")
+        url = t.get("photo_url", "") if t else ""
+        path = photo_cache_path(self.app.db.path, url) if url else None
+        if path is not None and path.exists() and not message:
+            try:
+                from PIL import Image, ImageOps, ImageTk
+                with Image.open(path) as im:
+                    self._img = ImageTk.PhotoImage(ImageOps.fit(im.convert("RGB"), (w, h)))
+                c.create_image(0, 0, image=self._img, anchor="nw")
+                return
+            except Exception:
+                pass
+        elif url and not message:
+            self.app.photo(url, 1, when_ready=lambda: self.winfo_exists() and self.show_photo())
+        text = message or ("Pick a setup on the left" if t is None else "Loading photo…" if url else "No photo yet")
+        c.create_text(w / 2, h / 2, text=text, fill=MUTED, font=(theme.FONT, 10), width=w - 30, justify="center")
+
+    def choose_photo(self):
+        i = self.selected()
+        if i is None or self.busy:
+            return
+        t = self.setups[i]
+        path = filedialog.askopenfilename(parent=self, title=f"Photo for {t['name']}",
+                                          filetypes=[("Pictures", "*.jpg *.jpeg *.png *.webp *.bmp *.gif"),
+                                                     ("All files", "*.*")])
+        if not path:
+            return
+        key, db_path, session = self.app.db.get_local("device_key"), self.app.db.path, online.owner_session(self.app.db)
+
+        def work():
+            url, store_path = online.upload_setup_photo(key, session, path)
+            cache = photo_cache_path(db_path, url)
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_bytes(prepare_photo(path))
+            return url, store_path
+
+        def done(got):
+            self.busy = False
+            old = self.app.db.set_setup_photo(i, *got)
+            self.app.request_sync()
+            if old:
+                self.app.in_background(lambda: online.delete_setup_photo(key, session, old), lambda _r: None)
+            self.refresh(keep=i)
+
+        def failed(e):
+            self.busy = False
+            self.show_photo()
+            messagebox.showerror("Photo not saved", str(e), parent=self)
+
+        self.busy = True
+        self.show_photo("Saving photo…")
+        self.app.in_background(work, done, failed)
+
+    def remove_photo(self):
+        i = self.selected()
+        if i is None or self.busy or not messagebox.askyesno(
+                "Remove photo", f"Remove the photo of {self.setups[i]['name']}?", parent=self):
+            return
+        old = self.app.db.set_setup_photo(i, "", "")
+        self._tidy(old)
+        self.refresh(keep=i)
+
+    def _tidy(self, old_path: str):
+        self.app.request_sync()
+        if old_path:
+            key, session = self.app.db.get_local("device_key"), online.owner_session(self.app.db)
+            self.app.in_background(lambda: online.delete_setup_photo(key, session, old_path), lambda _r: None)
 
     def clear(self):
         self.index = None
-        self.table.selection_remove(self.table.selection())
         for e in (self.name, self.price, self.fee, self.desc):
             e.delete(0, tk.END)
         self.group.set("Decor")
         self.from_price.set(False)
         self.hidden.set(False)
+        self.save_btn.config(text="Add setup")
         self.name.focus_set()
 
     def load(self):
-        sel = self.table.selection()
-        if not sel:
+        i = self.selected()
+        if i is None:
             return
-        self.index = int(sel[0])
-        t = self.app.db.setups()[self.index]
+        self.clear()
+        self.index = i
+        t = self.setups[i]
         for e, v in ((self.name, t["name"]), (self.price, t.get("price", "")), (self.fee, t.get("deposit", "")),
                      (self.desc, t.get("desc", ""))):
-            e.delete(0, tk.END)
             e.insert(0, str(v or ""))
         self.group.set(t.get("group", "Decor"))
         self.from_price.set(bool(t.get("from")))
         self.hidden.set(bool(t.get("hidden")))
+        self.save_btn.config(text="Save changes")
 
     def save(self):
-        try:
-            self.app.db.save_setup(self.index, self.name.get(), self.group.get(), self.price.get(),
-                                   self.from_price.get(), self.fee.get(), self.desc.get(), self.hidden.get())
-        except ShopError as e:
-            messagebox.showerror("Check this", str(e), parent=self)
-            return
+        self.app.db.save_setup(self.index, self.name.get(), self.group.get(), self.price.get(),
+                               self.from_price.get(), self.fee.get(), self.desc.get(), self.hidden.get())
         self.app.request_sync()
-        self.fill()
+        keep = self.index if self.index is not None else len(self.app.db.setups()) - 1
         self.clear()
+        self.refresh(keep=keep)
 
     def remove(self):
-        if self.index is None:
+        i = self.selected()
+        if i is None:
             return
-        name = self.app.db.setups()[self.index]["name"]
-        if messagebox.askyesno("Remove setup", f"Remove {name}? Bookings already made keep it. "
-                                               "(To stop showing it for a while, tick Hidden instead.)", parent=self):
-            self.app.db.remove_setup(self.index)
-            self.app.request_sync()
-            self.fill()
+        name = self.setups[i]["name"]
+        if messagebox.askyesno("Delete setup", f"Delete {name}? Bookings already made keep it.\n\n"
+                                               "To stop showing it for a while, tick 'Hidden from the website' "
+                                               "instead.", parent=self):
+            self._tidy(self.app.db.remove_setup(i))
             self.clear()
+            self.refresh()
 
 
 class BookingPopup(tk.Toplevel):
