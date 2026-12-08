@@ -333,6 +333,13 @@ function renderSignIn(err = "") {
 }
 
 /* ------------------------------------------------------------ main */
+const NAV_IC = {
+  sell: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.2l2.3 11.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L21 8H6.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="20" r="1.4" fill="currentColor"/><circle cx="17" cy="20" r="1.4" fill="currentColor"/></svg>`,
+  orders: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
+  today: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+};
+const WIDE = () => matchMedia("(min-width: 960px)").matches;
+matchMedia("(min-width: 960px)").addEventListener("change", () => { if (document.querySelector(".cartbar")) renderCart(); });
 function renderMain() {
   // a PIN change or removal on the PC signs this person out
   const fresh = S.records["staff:" + user.uid];
@@ -342,9 +349,9 @@ function renderMain() {
   if (owner && !ownerToken()) { user = null; return renderSignIn("Your owner sign-in ran out after 12 hours. Please sign in again."); }
   app.innerHTML = `<header class="top"><span class="mark">${LOGO}</span><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
       <div class="who"><i>${initial(user.data.name)}</i>${esc(user.data.name)}</div><button id="out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">Sell</button>
-      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">Orders${toDo() ? ` <b class="count">${toDo()}</b>` : ""}</button>
-      <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${owner ? "Today" : "My sales"}</button></nav></header>
+    <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">${NAV_IC.sell}<span>Sell</span></button>
+      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">${NAV_IC.orders}<span>Orders</span>${toDo() ? ` <b class="count">${toDo()}</b>` : ""}</button>
+      <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${NAV_IC.today}<span>${owner ? "Today" : "My sales"}</span></button></nav></header>
     <div class="sync" id="syncline"></div><main id="main"></main>`;
   document.getElementById("out").onclick = () => {
     const tok = ownerToken();
@@ -353,6 +360,7 @@ function renderMain() {
     user = null; cart = []; ringing = null; render();
   };
   app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
+  app.dataset.tab = view.tab;
   renderSyncLine();
   if (view.tab === "sell") renderSell(); else if (view.tab === "orders") renderOrders(); else renderToday();
 }
@@ -400,10 +408,11 @@ function totals() {
 function renderCart() {
   let bar = document.querySelector(".cartbar");
   if (!bar) { bar = document.createElement("div"); bar.className = "cartbar"; app.appendChild(bar); }
-  if (!cart.length) { bar.innerHTML = `<div class="sum"><span class="muted">Tap a product to start a sale</span><b>${moneyNice(0n)}</b></div>`; return; }
+  if (!cart.length) { bar.innerHTML = `<div class="cart-empty">${NAV_IC.sell}<b>No items yet</b><span class="muted">Tap a product to start a sale</span></div><div class="sum"><span class="muted">Total</span><b>${moneyNice(0n)}</b></div>`; return; }
   const t = totals(), items = cart.reduce((a, l) => a + l.qty, 0);
-  bar.innerHTML = `<div class="sum"><button class="toggle" id="tog">${view.cartOpen ? "▾ Hide" : "▸ Show"} cart (${items} item${items > 1 ? "s" : ""})</button><b>${moneyNice(t.total)}</b></div>
-    ${view.cartOpen ? `<div class="lines">${cart.map((l, i) => `<div class="line"><div class="nm">${esc(l.name)}<small>${moneyNice(l.price)} each</small></div>
+  const open = view.cartOpen || WIDE();
+  bar.innerHTML = `<div class="sum"><button class="toggle" id="tog">${WIDE() ? `Total <small>(${items} item${items > 1 ? "s" : ""})</small>` : `${open ? "▾ Hide" : "▸ Show"} cart (${items} item${items > 1 ? "s" : ""})`}</button><b>${moneyNice(t.total)}</b></div>
+    ${WIDE() ? `<h3 class="cart-h">Current sale</h3>` : ""}${open ? `<div class="lines">${cart.map((l, i) => `<div class="line"><div class="nm">${esc(l.name)}<small>${moneyNice(l.price)} each</small></div>
         <button data-m="${i}">−</button><input inputmode="numeric" data-q="${i}" value="${l.qty}"><button data-p="${i}">+</button>
         </div><div class="line" style="grid-template-columns:1fr auto;border:0;padding-top:0"><span></span><span class="tot">${moneyNice(l.price * BigInt(l.qty))}</span></div>`).join("")}
       <div class="sale muted"><span>Subtotal ${moneyNice(t.sub)} · Tax (${esc(t.rate)}%) ${moneyNice(t.tax)}</span><button class="btn ghost" id="clear" style="padding:6px 10px">Clear</button></div></div>` : ""}
