@@ -759,7 +759,7 @@ async function findPlaces(q) {
   const wait = 1100 - (Date.now() - lastNomi); // at most one OpenStreetMap search a second
   if (wait > 0) await new Promise(r => setTimeout(r, wait));
   lastNomi = Date.now();
-  const nomi = fetch(`${NOMI}/search?format=jsonv2&countrycodes=gh&limit=6&accept-language=en&q=${encodeURIComponent(q)}`, withTimeout(8000))
+  const nomi = fetch(`${NOMI}/search?format=jsonv2&countrycodes=gh&limit=6&accept-language=en&q=${encodeURIComponent(q)}`, withTimeout(12000))
     .then(r => r.json()).then(out => (out || []).map(x => ({ label: nomiLabel(x), c: [Number(x.lon), Number(x.lat)] })).filter(x => x.label && Number.isFinite(x.c[1]))).catch(() => []);
   const photon = fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`, withTimeout(4000))
     .then(r => r.json()).then(out => (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c)).catch(() => []);
