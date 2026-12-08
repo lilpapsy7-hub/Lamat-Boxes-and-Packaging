@@ -564,6 +564,29 @@ class ShopDB:
             raise ShopError("That person can't sign in here.")
         return Staff(row["id"], row["name"], row["role"], True)
 
+    # ---------- fingerprint / face sign-in (this PC only: fingers are enrolled per computer) ----------
+    def fingerprint_uids(self) -> set:
+        try:
+            return set(json.loads(self.get_local("fingerprint_uids", "[]") or "[]"))
+        except ValueError:
+            return set()
+
+    def fingerprint_on(self, staff_id: int) -> bool:
+        return self.staff_uid(staff_id) in self.fingerprint_uids()
+
+    def set_fingerprint(self, staff_id: int, on: bool):
+        uids = self.fingerprint_uids()
+        uid = self.staff_uid(staff_id)
+        uids.add(uid) if on else uids.discard(uid)
+        self.set_local("fingerprint_uids", json.dumps(sorted(uids)))
+
+    def fingerprint_staff(self, name: str) -> Staff | None:
+        """The active person with this name, if they may sign in with a fingerprint on this PC."""
+        row = self.conn.execute("SELECT * FROM staff WHERE name = ? AND active = 1", (name.strip(),)).fetchone()
+        if row is None or row["uid"] not in self.fingerprint_uids():
+            return None
+        return Staff(row["id"], row["name"], row["role"], True)
+
     def staff_uid(self, staff_id: int) -> str:
         return self.conn.execute("SELECT uid FROM staff WHERE id = ?", (staff_id,)).fetchone()["uid"]
 

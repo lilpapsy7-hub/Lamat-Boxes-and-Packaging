@@ -1,5 +1,15 @@
 # Changes
 
+## 0.6.0
+- **Sign in with a fingerprint or face**: Windows Hello on Windows, Touch ID on a Mac. In Settings, Staff, the
+  owner selects a person and clicks **Fingerprint on/off**. That person touches the reader once to check it
+  works. From then on they pick their name on the sign-in page and click **Sign in with Windows Hello** (or
+  Touch ID). Their PIN still works too.
+- It is switched on per PC, because fingers are set up on each computer. Windows and Mac can't tell whose
+  finger it is, so anyone whose finger is set up on that computer can sign in under a name that has it on.
+- When the owner signs in by fingerprint, owner changes reach the other PCs and the website after the
+  owner signs in once with the PIN.
+
 ## 0.5.2
 - **Signs out by itself after 5 minutes without use.** If nobody types, clicks or moves the mouse for
   5 minutes, Shop Sales closes any open windows and goes back to the sign-in page, so the next person

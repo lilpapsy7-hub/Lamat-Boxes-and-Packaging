@@ -95,13 +95,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Pillow and PyInstaller
-        run: python -m pip install --upgrade pillow pyinstaller certifi
+        run: python -m pip install --upgrade pillow pyinstaller certifi pyobjc-framework-LocalAuthentication
       - name: Test
         run: python -m unittest discover -s tests -v
       - name: Build ShopSales.app
         run: |
           v=$(python -c "import shopsales; print(shopsales.__version__)")
-          python -m PyInstaller --noconfirm --windowed --name ShopSales --icon shopsales/assets/ShopSales.icns --osx-bundle-identifier com.lamat.shopsales --add-data "shopsales/assets:shopsales/assets" --hidden-import PIL.ImageTk main.py
+          python -m PyInstaller --noconfirm --windowed --name ShopSales --icon shopsales/assets/ShopSales.icns --osx-bundle-identifier com.lamat.shopsales --add-data "shopsales/assets:shopsales/assets" --hidden-import PIL.ImageTk --hidden-import LocalAuthentication main.py
           plutil -replace CFBundleShortVersionString -string "$v" dist/ShopSales.app/Contents/Info.plist
           plutil -replace CFBundleVersion -string "$v" dist/ShopSales.app/Contents/Info.plist
           plutil -replace NSHighResolutionCapable -bool true dist/ShopSales.app/Contents/Info.plist

@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from .db import (BOOKING_STATUSES, CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMENT_METHODS, CartLine, NeedsOnlineSignIn,
                  Product, ShopDB, ShopError, Staff, cart_totals, delivery_line, money, parse_discount, parse_money,
                  period_range)
+from . import biometrics
 from . import receipt as receipts
 from . import sync as online
 from .sync import fetch_photo, photo_cache_path, prepare_photo, sync_now, upload_photo
@@ -426,7 +427,16 @@ class SignInScreen(ttk.Frame):
         self.pin = ttk.Entry(form, width=30, show="•")
         self.pin.grid(row=1, column=1, pady=6)
         self.pin.bind("<Return>", lambda _e: self.sign_in())
-        ttk.Button(self, text="Sign in", style="Pink.TButton", command=self.sign_in).pack(pady=20, ipadx=30)
+        ttk.Button(self, text="Sign in", style="Pink.TButton", command=self.sign_in).pack(pady=(20, 6), ipadx=30)
+        # fingerprint / face: only for names the owner switched it on for on this PC
+        self.finger_slot = ttk.Frame(self, height=1)
+        self.finger_slot.pack(pady=(0, 10))
+        self.finger_btn = ttk.Button(self.finger_slot, text=f"Sign in with {biometrics.kind()}",
+                                     style="Ghost.TButton", command=self.sign_in_finger)
+        self.finger_ready = False
+        self.name.bind("<<ComboboxSelected>>", lambda _e: self._show_finger(), add="+")
+        if app.db.fingerprint_uids():
+            app.in_background(biometrics.available, self._finger_checked, lambda _e: None)
         self.update_btn = None
         ttk.Label(self, text=COPYRIGHT, foreground=MUTED, font=(theme.FONT, 8)).pack(side="bottom", pady=(0, 6))
         ttk.Button(self, text=f"Version {__version__} · Check for updates", style="Ghost.TButton",
@@ -436,6 +446,38 @@ class SignInScreen(ttk.Frame):
             self.pin.focus_set()
         else:
             self.name.focus_set()
+
+    def _finger_checked(self, ok):
+        self.finger_ready = bool(ok)
+        self._show_finger()
+
+    def _show_finger(self):
+        try:
+            show = self.finger_ready and self.app.db.fingerprint_staff(self.name.get()) is not None
+            if show:
+                self.finger_btn.pack(ipadx=10)
+            else:
+                self.finger_btn.pack_forget()
+        except tk.TclError:  # the screen was closed meanwhile
+            pass
+
+    def sign_in_finger(self):
+        app, name = self.app, self.name.get()
+        user = app.db.fingerprint_staff(name)
+        if user is None:
+            raise ShopError("Fingerprint sign-in isn't on for this name. Use your PIN.")
+
+        def done(ok):
+            if not ok:
+                return  # cancelled: the PIN is still there to use
+            if app.user is None and self.winfo_exists():
+                app.signed_in(user)
+                if user.is_owner and app.db.get_local("device_key"):
+                    app.status.set("Signed in by fingerprint. Owner changes (prices, staff, setups) reach the "
+                                   "other PCs and the website after you sign in once with your PIN.")
+
+        app.in_background(lambda: biometrics.verify(f"Sign in to Shop Sales as {name}"), done,
+                          lambda e: messagebox.showerror("Sign in", str(e), parent=self))
 
     def show_update(self):
         if self.app.pending_update and self.update_btn is None:
@@ -3053,14 +3095,16 @@ class SettingsTab(ttk.Frame):
         self.s_role.pack(side="left", padx=4)
         ttk.Button(add, text="Add person", command=self.add_staff).pack(side="left", padx=4)
 
-        self.table = ttk.Treeview(staff, columns=("name", "role", "active"), show="headings", height=4)
-        for c, t in (("name", "Name"), ("role", "Role"), ("active", "Can sign in")):
+        self.table = ttk.Treeview(staff, columns=("name", "role", "active", "finger"), show="headings", height=4)
+        for c, t in (("name", "Name"), ("role", "Role"), ("active", "Can sign in"),
+                     ("finger", "Fingerprint on this PC")):
             self.table.heading(c, text=t)
         self.table.pack(fill="both", expand=True, pady=6)
         row = ttk.Frame(staff)
         row.pack(fill="x", side="bottom", before=self.table)
         ttk.Button(row, text="Turn sign-in on/off", command=self.toggle).pack(side="left")
         ttk.Button(row, text="Reset PIN", command=self.reset_pin).pack(side="left", padx=4)
+        ttk.Button(row, text="Fingerprint on/off", command=self.toggle_finger).pack(side="left", padx=4)
         self.refresh()
 
     def save_extra(self):
@@ -3102,7 +3146,8 @@ class SettingsTab(ttk.Frame):
         self.table.delete(*self.table.get_children())
         self.staff = {s.id: s for s in self.app.db.list_staff()}
         for s in self.staff.values():
-            self.table.insert("", tk.END, iid=str(s.id), values=(s.name, s.role, "Yes" if s.active else "No"))
+            self.table.insert("", tk.END, iid=str(s.id), values=(
+                s.name, s.role, "Yes" if s.active else "No", "On" if self.app.db.fingerprint_on(s.id) else "Off"))
 
     def show_sync_status(self):
         db = self.app.db
@@ -3152,6 +3197,29 @@ class SettingsTab(ttk.Frame):
         s = self._selected()
         self.app.db.set_staff_active(s.id, not s.active)
         self.refresh()
+
+    def toggle_finger(self):
+        s, db = self._selected(), self.app.db
+        if db.fingerprint_on(s.id):
+            db.set_fingerprint(s.id, False)
+            return self.refresh()
+        what = biometrics.kind()
+        if not messagebox.askokcancel(
+                f"{what} for {s.name}",
+                f"{s.name} will be able to pick their name and sign in with a fingerprint or face on this PC "
+                f"instead of the PIN. Their PIN still works too.\n\n"
+                f"Windows and Mac can't tell whose finger it is: anyone whose finger or face is set up on this "
+                f"computer could sign in under this name. Only switch it on for people you trust.\n\n"
+                f"Next, {s.name} touches the reader (or looks at the camera) once to check it works.", parent=self):
+            return
+
+        def done(ok):
+            if ok:
+                db.set_fingerprint(s.id, True)
+                self.refresh()
+                messagebox.showinfo(what, f"{s.name} can now sign in with {what} on this PC.", parent=self)
+
+        self.app.in_background(lambda: biometrics.verify(f"Check {what} for {s.name}"), done)
 
     def reset_pin(self):
         s = self._selected()
@@ -3564,6 +3632,10 @@ def self_test(marker: str) -> int:
         except urllib.error.HTTPError:
             pass
         result += " online=ok"
+        finger = biometrics.availability()
+        if finger.startswith("error"):  # the Windows Hello / Touch ID check itself must work inside the app
+            raise RuntimeError(f"fingerprint check: {finger}")
+        result += f" fingerprint={finger.split(':')[0]}"
     except Exception as e:
         result = f"failed {type(e).__name__}: {e}"
     with open(marker, "w", encoding="utf-8") as fh:
