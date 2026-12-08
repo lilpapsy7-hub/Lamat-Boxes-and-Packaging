@@ -954,7 +954,98 @@ $("#logo").innerHTML = LOGO;
 $("#year").textContent = new Date().getFullYear();
 $("#logo-foot").innerHTML = LOGO;
 $("#open-basket").onclick = () => openPanel("basket");
-wireSearch();
+/* ------------------------------------------------------------ shop assistant */
+// Answers common questions from the live catalogue (products, prices, setups, delivery, payment)
+// and hands the customer over to the shop's WhatsApp, with their question already typed, for anything else.
+const BOT_STOP = new Set("a an the i im i'm me my we you your u do does did can could would will is are was be have has of for to in on at with and or any some what whats what's which how much many price prices cost costs sell selling sold get want need looking look please pls hi hello hey there about it its it's this that these those available have got show tell".split(" "));
+let botLog = [], botOpen = false;
+function botWa(text) { return waNumber() ? waLink(text) : ""; }
+function botFind(q) {
+  const words = norm(q).split(" ").filter(w => w.length > 2 && !BOT_STOP.has(w));
+  if (!words.length) return [];
+  return catalog.products.map(p => ({ p, s: words.reduce((a, w) => a + matchScore(productText(p), w), 0) }))
+    .filter(x => x.s >= 3).sort((a, b) => b.s - a.s).filter((x, i, all) => x.s >= all[0].s * .7).slice(0, 4).map(x => x.p);
+}
+function botAnswer(raw) {
+  const q = ` ${norm(raw)} `, has = (...w) => w.some(x => q.includes(x)), c = contact();
+  const handoff = `Chat with us on WhatsApp`;
+  const out = { text: "", items: [], setups: [], wa: "" };
+  if (has(" hi ", " hello ", " hey ", "good morning", "good afternoon", "good evening") && q.trim().split(" ").length <= 3)
+    return { text: "Hello! 👋 How can I help you today? You can ask me about prices, delivery, payment, custom branding or booking a decor or picnic setup." };
+  if (has("thank", "thanks", " ok ", "okay", "great")) return { text: "You're welcome! Is there anything else I can help you with?" };
+  if (has("human", "person", "agent", "someone", "talk to", "speak", "call you", "whatsapp", "phone number", "contact"))
+    return { text: `Of course. ${c.phone ? `You can call us on <b>${esc(c.phone)}</b>, or ` : ""}tap below to chat with our team on WhatsApp. We reply as quickly as we can.`, wa: raw };
+  if (has("track", "status", "my order", "where is", "order number", "reference", "not received", "late", "delay"))
+    return { text: "Sorry for any wait. Please send us your order number on WhatsApp and our team will check it for you straight away.", wa: `Hello, I'd like to check on my order. My order number is: ` };
+  if (has("refund", "complain", "damaged", "broken", "wrong item", "problem", "issue", "return"))
+    return { text: "I'm sorry to hear that. Please message our team on WhatsApp with your order number and a photo if you can, and we'll sort it out quickly.", wa: `Hello, I have a problem with my order. ` };
+  if (has("deliver", "delivery", "shipping", "ship ", "dispatch", "send it", "rider", "come to", "bring")) {
+    const d = dset();
+    const t = d.mode === "free" ? "Yes, we deliver, and delivery is <b>free</b>."
+      : d.mode === "flat" ? `Yes, we deliver. Delivery is <b>${money(toCents(d.flat_fee))}</b>.`
+      : d.mode === "areas" ? `Yes, we deliver. Fees depend on your area:<ul>${(d.areas || []).slice(0, 12).map(a => `<li>${esc(a.name)}: <b>${money(toCents(a.fee))}</b></li>`).join("")}</ul>`
+      : d.mode === "rider" ? "Yes, we deliver by rider. The fee depends on where you are: we confirm it when we call, and you pay it on delivery."
+      : "Right now orders are for pickup at the shop. Message us on WhatsApp if you need help getting your order to you.";
+    return { text: `${t} At checkout, add your address and a landmark, or tap “Use my current location” so the rider finds you easily.`, wa: deliveryOn() ? "" : raw };
+  }
+  if (has("pay", "momo", "mobile money", "card", "cash", "visa", "mastercard", "paystack", "bank")) {
+    const ways = [onlineAvailable ? "pay online now with MoMo or card" : "", momoSet() ? `send MoMo to <b>${esc(momoSet().number)}</b> (${esc(momoSet().name || "")})` : "", `pay with cash, MoMo or card when you ${deliveryOn() ? "collect or on delivery" : "collect"}`].filter(Boolean);
+    return { text: `You can ${ways.join(", or ")}. Choose what suits you at checkout.` };
+  }
+  const bt = bookTypes();
+  if (bt.length && has("book", "decor", "picnic", "setup", "set up", "birthday", "proposal", "anniversary", "party", "event", "balloon", "surprise", "baby shower", "celebrat")) {
+    const words = norm(raw).split(" ").filter(w => w.length > 3 && !BOT_STOP.has(w) && !["book", "booking", "setup", "decor", "picnic"].includes(w));
+    let pick = bt.map((t, i) => ({ t, i, s: words.reduce((a, w) => a + matchScore(`${t.name} ${t.group} ${t.desc || ""}`, w), 0) }));
+    if (pick.some(x => x.s > 0)) pick = pick.filter(x => x.s > 0).sort((a, b) => b.s - a.s);
+    return { text: "We'd love to set that up for you! Here are our setups. Tap one to pick your date, time and place:", setups: pick.slice(0, 4).map(x => x.i) };
+  }
+  if (has("custom", "logo", "brand", "print", "personali", "my name", "design", "bulk", "wholesale", "large order", "quantity"))
+    return { text: "Yes, we do custom branded bags and boxes with your logo, and bulk orders for businesses. Send us your logo, the item, size and quantity on WhatsApp and we'll send you a quote.", wa: `Hello, I'd like a quote for custom branded packaging. ` };
+  if (has("open", "hours", "close", "time", "located", "location", "address", "where are you", "shop at", "visit"))
+    return { text: `${c.address ? `We're at <b>${esc(c.address)}</b>. ` : ""}${c.hours ? `Our hours: <b>${esc(c.hours)}</b>. ` : ""}You can order online any time. For directions or opening hours, message us on WhatsApp.`, wa: raw };
+  const found = botFind(raw);
+  if (found.length) return { text: found.length === 1 ? "Here's what I found:" : "Here are some items that match:", items: found };
+  if (has("price", "cost", "how much", "catalog", "products", "what do you sell", "sell"))
+    return { text: `We sell ${categories().slice(0, 6).map(esc).join(", ").toLowerCase()}${bt.length ? ", plus decor and picnic setups" : ""}. Tell me what you're looking for, like “gift box” or “paper bag”, and I'll show you prices.` };
+  return { text: "I'm not sure about that one, but our team can help. Tap below to send your question to us on WhatsApp.", wa: raw };
+}
+function botRender() {
+  const box = $("#bot-msgs");
+  box.innerHTML = botLog.map(m => m.me ? `<div class="bm me">${esc(m.text)}</div>` : `<div class="bm">${m.text}
+    ${(m.items || []).map(p => `<button class="bm-item" data-uid="${esc(p.uid)}">${photoUrl(p.image) ? `<img src="${esc(photoUrl(p.image))}" alt="">` : `<span class="ic">${iconFor(p.name, p.category)}</span>`}<span><b>${esc(p.name)}</b><small>${sizesOf(p).length > 1 ? "from " : ""}${money(minPrice(p))}</small></span><i>View</i></button>`).join("")}
+    ${(m.setups || []).map(i => { const t = bookTypes()[i]; return t ? `<button class="bm-item" data-book="${i}"><span class="ic bk">✦</span><span><b>${esc(t.name)}</b><small>${setupPrice(t).replace(/<[^>]+>/g, "")}</small></span><i>Book</i></button>` : ""; }).join("")}
+    ${m.wa != null && m.wa !== "" && waNumber() ? `<a class="bm-wa" href="${esc(botWa(m.wa))}" target="_blank" rel="noopener">${WA_ICON()}Chat with us on WhatsApp</a>` : ""}</div>`).join("");
+  box.querySelectorAll("[data-uid]").forEach(b => (b.onclick = () => { const p = catalog.products.find(x => x.uid === b.dataset.uid); if (!p) return; toggleBot(false); sgItems = [{ kind: "p", p }]; pickSuggest(0); }));
+  box.querySelectorAll("[data-book]").forEach(b => (b.onclick = () => { toggleBot(false); openBooking(Number(b.dataset.book)); }));
+  box.scrollTop = box.scrollHeight;
+}
+function botSay(text) {
+  if (!text.trim()) return;
+  botLog.push({ me: true, text: text.trim() });
+  botLog.push({ typing: true, text: `<span class="dots"><i></i><i></i><i></i></span>` }); botRender();
+  setTimeout(() => { botLog.pop(); botLog.push(botAnswer(text)); botRender(); }, 550);
+}
+function toggleBot(open = !botOpen) {
+  botOpen = open; $("#bot").classList.toggle("open", open); $("#bot-fab").setAttribute("aria-expanded", open);
+  if (open && !botLog.length) { botLog.push({ text: `Hi! 👋 I'm the ${esc(catalog.shop_name || "shop")} assistant. Ask me about prices, delivery, payment, custom branding or booking a setup.` }); botRender(); }
+  if (open) setTimeout(() => $("#bot-in").focus(), 50);
+}
+function wireBot() {
+  document.body.insertAdjacentHTML("beforeend", `<button id="bot-fab" class="bot-fab" aria-label="Chat with us" aria-expanded="false" aria-controls="bot">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="12" cy="9.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="9.5" r="1.2" fill="currentColor"/></svg><span>Ask us</span></button>
+    <section id="bot" class="bot" role="dialog" aria-label="Shop assistant">
+      <header><span class="bot-av"><img src="img/lamat-mark.webp" alt=""></span><span><b>Lamat assistant</b><small><i></i>Online · replies instantly</small></span><button class="x" id="bot-x" aria-label="Close chat">×</button></header>
+      <div id="bot-msgs" class="bot-msgs" aria-live="polite"></div>
+      <div class="bot-quick">${["Prices", "Delivery", "Payment", "Book a setup", "Custom logo", "Talk to a person"].map(t => `<button>${t}</button>`).join("")}</div>
+      <form id="bot-f" class="bot-f"><input id="bot-in" maxlength="300" placeholder="Type your question…" autocomplete="off" aria-label="Your question"><button aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z" fill="currentColor"/></svg></button></form>
+    </section>`);
+  $("#bot-fab").onclick = () => toggleBot();
+  $("#bot-x").onclick = () => toggleBot(false);
+  $("#bot").querySelectorAll(".bot-quick button").forEach(b => (b.onclick = () => botSay({ "Prices": "What are your prices?", "Delivery": "Do you deliver?", "Payment": "How can I pay?", "Book a setup": "I want to book a decor setup", "Custom logo": "Can you print my logo on bags?", "Talk to a person": "I want to talk to a person" }[b.textContent])));
+  $("#bot-f").onsubmit = e => { e.preventDefault(); const v = $("#bot-in").value; $("#bot-in").value = ""; botSay(v); };
+}
+
+wireSearch(); wireBot();
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
 wirePanel();
 const checkOnline = DEMO ? Promise.resolve(params.has("pay"))
