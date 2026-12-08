@@ -285,9 +285,16 @@ function renderPromos() {
   const el = $("#promos");
   el.hidden = !list.length;
   if (!list.length) { el.innerHTML = ""; return; }
-  el.innerHTML = `<h2 class="cat-title">Offers &amp; news<small>${list.length} ${list.length === 1 ? "promotion" : "promotions"}</small></h2>
-    <div class="promo-row">${list.map(({ p, media }) => `<article class="promo ${p.type === "image" ? "is-flyer" : "is-video"}"><div class="pm">${media}</div>
-      ${p.title || p.text || safeLink(p.link) ? `<div class="pb">${p.title ? `<h3>${esc(p.title)}</h3>` : ""}${p.text ? `<p>${esc(p.text)}</p>` : ""}${safeLink(p.link) ? `<a class="add" href="${esc(safeLink(p.link))}" target="_blank" rel="noopener">Learn more</a>` : ""}</div>` : ""}</article>`).join("")}</div>`;
+  const tag = p => p.type === "image" ? "Offer" : "Watch";
+  const one = list.length === 1;
+  el.innerHTML = `<div class="pr-head"><div><span class="pr-eyebrow">This season at Lamat</span><h2>Offers &amp; news</h2></div>
+      ${one ? "" : `<span class="pr-ctl"><button class="row-nav" data-pdir="-1" aria-label="Previous">‹</button><button class="row-nav" data-pdir="1" aria-label="Next">›</button></span>`}</div>
+    <div class="promo-row${one ? " one" : ""}">${list.map(({ p, media }) => { const img = p.type === "image" && promoFile(p.url); return `<article class="promo ${p.type === "image" ? "is-flyer" : "is-video"}">
+      <div class="pm">${img ? `<span class="pm-bg" style="background-image:url('${esc(img)}')"></span>` : ""}${media}<span class="pr-tag">${tag(p)}</span></div>
+      <div class="pb">${p.title ? `<h3>${esc(p.title)}</h3>` : `<h3>${p.type === "image" ? "Special offer" : "From our studio"}</h3>`}${p.text ? `<p>${esc(p.text)}</p>` : ""}
+        <div class="pr-act">${safeLink(p.link) ? `<a class="pr-cta" href="${esc(safeLink(p.link))}" target="_blank" rel="noopener">Learn more →</a>` : `<a class="pr-cta" href="#products">Shop now →</a>`}
+        ${waNumber() ? `<a class="pr-ask" href="${esc(waLink(`Hello, I'd like to know more about your offer${p.title ? `: ${p.title}` : ""}.`))}" target="_blank" rel="noopener">${WA_ICON()}Ask about this</a>` : ""}</div></div></article>`; }).join("")}</div>`;
+  el.querySelectorAll("[data-pdir]").forEach(b => (b.onclick = () => { const r = el.querySelector(".promo-row"); r.scrollBy({ left: Number(b.dataset.pdir) * r.clientWidth * .8, behavior: "smooth" }); }));
 }
 
 // Product photos come from the shop's own storage; anything else is ignored.

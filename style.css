@@ -826,3 +826,48 @@ body:has(#drawer:not([hidden])) .bot-fab, body:has(#drawer:not([hidden])) .bot {
 .tk-wa svg { width: 30px; height: 30px; flex: none; }
 .tk-wa b { display: block; font: 700 16px var(--display); }
 .tk-wa small { display: block; font-size: 13px; opacity: .9; }
+
+/* ---------- offers & news, professional ---------- */
+.promos { margin-top: 22px; background: linear-gradient(135deg, #3A0757 0%, #5A0884 55%, #7A1FA8 100%); border-radius: 26px; padding: 26px 26px 28px; color: #fff; position: relative; overflow: hidden; }
+.promos::before { content: ""; position: absolute; width: 340px; height: 340px; right: -90px; top: -150px; border-radius: 50%; background: radial-gradient(circle, rgba(214,8,94,.55), rgba(214,8,94,0) 70%); }
+.pr-head { position: relative; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 18px; }
+.pr-eyebrow { font: 700 11px var(--display); letter-spacing: .22em; text-transform: uppercase; color: #FFD27A; }
+.pr-head h2 { margin: 4px 0 0; font: 800 30px var(--display); color: #fff; letter-spacing: -.01em; }
+.pr-ctl { display: flex; gap: 8px; }
+.pr-ctl .row-nav { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.25); color: #fff; }
+.pr-ctl .row-nav:hover { background: #fff; color: var(--navy); }
+.promos .promo-row { position: relative; grid-auto-columns: minmax(280px, 360px); gap: 18px; padding-bottom: 4px; scrollbar-width: none; }
+.promos .promo-row::-webkit-scrollbar { display: none; }
+.promos .promo { border: 0; border-radius: 20px; box-shadow: 0 24px 40px -24px rgba(10,0,20,.7); background: #fff; color: var(--ink); }
+.promos .pm { position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: #1A0A26; display: grid; place-items: center; }
+.promos .pm-bg { position: absolute; inset: -20px; background-size: cover; background-position: center; filter: blur(18px) brightness(.75); transform: scale(1.1); }
+.promos .pm > a { position: relative; display: block; height: 100%; width: 100%; }
+.promos .pm img { position: relative; width: 100%; height: 100%; max-height: none; object-fit: contain; }
+.promos .pm video, .promos .pm iframe { position: relative; width: 100%; height: 100%; aspect-ratio: auto; }
+.pr-tag { position: absolute; top: 12px; left: 12px; z-index: 2; background: #FFD27A; color: var(--navy); font: 800 11px var(--display); letter-spacing: .14em; text-transform: uppercase; padding: 6px 10px; border-radius: 999px; box-shadow: 0 6px 14px -6px rgba(0,0,0,.5); }
+.is-video .pr-tag { background: var(--pink); color: #fff; }
+.promos .pb { padding: 16px 18px 18px; gap: 6px; flex: 1; }
+.promos .pb h3 { font: 700 19px var(--display); color: var(--navy); }
+.promos .pb p { font-size: 14.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pr-act { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 10px; flex-wrap: wrap; }
+.pr-cta { background: var(--pink); color: #fff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 10px 16px; border-radius: 999px; }
+.pr-cta:hover { background: var(--pink-dark); }
+.pr-ask { display: inline-flex; align-items: center; gap: 6px; color: #128C4A; font-weight: 700; font-size: 13.5px; text-decoration: none; }
+.pr-ask svg { width: 16px; height: 16px; }
+.promos .promo-row.one { grid-auto-flow: row; grid-template-columns: 1fr; }
+.promos .promo-row.one .promo { display: grid; grid-template-columns: 1.15fr 1fr; }
+.promos .promo-row.one .pm { aspect-ratio: auto; min-height: 320px; }
+.promos .promo-row.one .pb { justify-content: center; padding: 30px 34px; }
+.promos .promo-row.one .pb h3 { font-size: 28px; }
+.promos .promo-row.one .pb p { -webkit-line-clamp: 6; font-size: 16px; }
+.promos .promo-row.one .pr-act { margin-top: 14px; justify-content: flex-start; gap: 18px; }
+@media (max-width: 760px) {
+  .promos { padding: 20px 16px 20px; border-radius: 20px; }
+  .pr-head h2 { font-size: 24px; }
+  .pr-ctl { display: none; }
+  .promos .promo-row { grid-auto-columns: 84%; gap: 12px; }
+  .promos .promo-row.one .promo { grid-template-columns: 1fr; }
+  .promos .promo-row.one .pm { min-height: 0; aspect-ratio: 4 / 3; }
+  .promos .promo-row.one .pb { padding: 18px; }
+  .promos .promo-row.one .pb h3 { font-size: 21px; }
+}
