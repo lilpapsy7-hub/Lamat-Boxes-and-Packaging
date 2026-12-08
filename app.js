@@ -572,7 +572,7 @@ function renderCheckout() {
         items: lines().map(l => ({ uid: l.p.uid, size: l.size, qty: l.qty })), customer, ...(delivery ? { delivery } : {}),
         pay: PAY_ONLINE_NOW() ? "online" : PAY_MOMO_NOW() ? "momo" : "shop", ...(momo ? { momo } : PAYING_LATER() ? { pay_method: payMethod } : {}), return_url: location.href,
       });
-      localStorage.setItem("shopweb.lastOrder", out.reference);
+      localStorage.setItem("shopweb.lastOrder", out.reference); rememberOrder(out.reference);
       if (out.pay_url) location.href = out.pay_url;
       else placed(out, customer.name, delivery, momo);
     } catch (ex) {
@@ -635,6 +635,7 @@ function placed(o, name, delivery, momo) {
   wirePanel();
 }
 async function showOrder(reference, tries = 0) {
+  rememberOrder(reference);
   view = "order"; $("#drawer").classList.remove("page"); $("#drawer").hidden = false; $("#panel-title").textContent = "Your order";
   if (!tries) $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Checking your payment</h3></div>`;
   let o;
@@ -766,6 +767,112 @@ addEventListener("popstate", () => {
   if (p) openProduct(p.uid, false);
   else if (!$("#drawer").hidden && view === "product") { $("#drawer").hidden = true; document.body.style.overflow = ""; document.title = HOME_TITLE; }
 });
+
+/* ------------------------------------------------------------ My orders
+   No passwords: every order placed on this phone or laptop is remembered here, with its progress (received,
+   being prepared, collected or delivered). An order placed somewhere else can be added with its order number
+   and the phone number it was placed with. "Forget me" clears the saved details and orders from this device. */
+const ORDERS_KEY = "shopweb.orders";
+const myRefs = () => {
+  let r = []; try { r = JSON.parse(localStorage.getItem(ORDERS_KEY) || "[]"); } catch {}
+  const last = localStorage.getItem("shopweb.lastOrder");
+  if (last && !r.includes(last)) r.unshift(last);
+  return r.filter(x => /^WEB[0-9A-F]{12}$/.test(x)).slice(0, 30);
+};
+function rememberOrder(ref) {
+  if (!/^WEB[0-9A-F]{12}$/.test(ref || "")) return;
+  localStorage.setItem(ORDERS_KEY, JSON.stringify([ref, ...myRefs().filter(x => x !== ref)].slice(0, 30)));
+}
+const STAGES = [["received", "Order received"], ["paid", "Payment"], ["preparing", "Being prepared"], ["done", "Collected"]];
+const STAGE_TEXT = {
+  awaiting_payment: ["Waiting for payment", "wait"], failed: ["Payment didn't go through", "bad"], received: ["Order received", "new"],
+  preparing: ["Being prepared", "new"], collected: ["Collected", "ok"], delivered: ["Delivered", "ok"], cancelled: ["Cancelled", "bad"],
+};
+let myOrders = null, ordersErr = "";
+function openOrders() {
+  view = "orders"; $("#drawer").classList.add("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  $("#panel-title").textContent = "My orders";
+  renderOrders(); loadMyOrders();
+}
+async function loadMyOrders() {
+  const refs = myRefs();
+  if (!refs.length) { myOrders = []; return view === "orders" && renderOrders(); }
+  if (DEMO) { myOrders = DEMO_ORDERS(refs); return view === "orders" && renderOrders(); }
+  try { myOrders = (await call("functions/v1/shop-orders/track", { refs })).orders || []; ordersErr = ""; }
+  catch (e) { ordersErr = e.message; myOrders = myOrders || []; }
+  if (view === "orders" && !$("#drawer").hidden) renderOrders();
+}
+const DEMO_ORDERS = refs => refs.map((reference, i) => ({ reference, created_at: new Date(Date.now() - i * 864e5 * 3).toISOString(), total: i ? "85.00" : "145.00",
+  items: [{ name: "Shipping box, small (20 pcs)", price: "85.00", quantity: 1, line_total: "85.00", product_uid: "demo0" }], stage: ["preparing", "collected", "delivered"][i % 3], paid: true, delivery: i % 3 === 2, pay_method: "MoMo", done_at: null }));
+function orderCard(o) {
+  const [label, tone] = STAGE_TEXT[o.stage] || ["In progress", "new"];
+  const steps = o.stage === "cancelled" || o.stage === "failed" ? null : [
+    ["Order received", true],
+    [o.paid ? "Paid" : o.stage === "awaiting_payment" ? "Waiting for payment" : `Pay ${o.delivery ? "on delivery" : "when you collect"}`, o.paid],
+    ["Being prepared", ["preparing", "collected", "delivered"].includes(o.stage)],
+    [o.delivery ? "Delivered" : "Collected", ["collected", "delivered"].includes(o.stage)],
+  ];
+  const when = new Date(o.created_at);
+  const items = (o.items || []).filter(i => i.product_uid);
+  return `<article class="mo">
+    <header class="mo-top"><div><b>${esc(o.reference)}</b><small>${isNaN(when) ? "" : when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · ${CURRENCY} ${esc(o.total)}</small></div><span class="mo-pill ${tone}">${label}</span></header>
+    ${steps ? `<ol class="mo-steps">${steps.map(([t, on], i) => `<li class="${on ? "on" : ""}${on && !(steps[i + 1] || [])[1] ? " now" : ""}"><i></i><span>${esc(t)}</span></li>`).join("")}</ol>` : ""}
+    <ul class="mo-items">${(o.items || []).map(i => `<li><span>${i.quantity} × ${esc(i.name)}</span><b>${CURRENCY} ${esc(i.line_total)}</b></li>`).join("")}</ul>
+    <div class="mo-acts">${items.length ? `<button type="button" class="btn ghost" data-again="${esc(o.reference)}">Order again</button>` : ""}
+      ${waNumber() ? `<a class="btn ghost" href="${esc(waLink(`Hello, I'm asking about my order ${o.reference}.`))}" target="_blank" rel="noopener">${WA_ICON()} Ask about it</a>` : ""}</div>
+  </article>`;
+}
+function renderOrders(err = "") {
+  const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
+  const list = myOrders;
+  $("#panel-body").innerHTML = `<div class="mos">
+    <section class="mo-me"><span class="mo-av">${esc((d.name || "?").trim().charAt(0).toUpperCase() || "?")}</span>
+      <div>${d.name ? `<b>${esc(d.name)}</b><small>${esc(d.phone || "")}${d.address ? ` · ${esc(d.address)}` : ""}</small>` : `<b>Your orders on this device</b><small>No sign-up needed. Orders you place here show up below.</small>`}</div>
+      ${d.name || myRefs().length ? `<button type="button" class="linkish" id="mo-forget">Forget me on this device</button>` : ""}</section>
+    <h2 class="mo-h">Your orders</h2>
+    ${list === null ? `<div class="mo-load">Loading your orders…</div>`
+      : list.length ? list.map(orderCard).join("")
+      : `<div class="cart-empty"><span class="ce-ic">${TROLLEY}</span><h3>No orders yet</h3><p class="muted">When you order on this device, you can follow it here.</p><button class="btn" data-close>Start shopping</button></div>`}
+    ${ordersErr ? `<p class="err">${esc(ordersErr)}</p>` : ""}
+    <form class="mo-find" id="mo-find" novalidate><h2 class="mo-h">Track another order</h2>
+      <p class="muted">Ordered on another phone? Type the order number from your receipt and the phone number you ordered with.</p>
+      <div class="bx-two"><div><label for="mo-ref">Order number</label><input id="mo-ref" placeholder="WEB…" autocapitalize="characters" maxlength="20"></div>
+      <div><label for="mo-ph">Phone</label><input id="mo-ph" type="tel" inputmode="tel" placeholder="024 000 0000" value="${esc(d.phone || "")}"></div></div>
+      <div class="err" id="mo-err">${esc(err)}</div><button class="btn" type="submit">Track order</button></form>
+  </div>`;
+  wirePanel();
+  $("#panel-body").querySelectorAll("[data-again]").forEach(b => (b.onclick = () => {
+    const o = (myOrders || []).find(x => x.reference === b.dataset.again); let n = 0;
+    for (const i of (o.items || [])) {
+      const p = catalog.products.find(x => x.uid === i.product_uid); if (!p) continue;
+      const sz = sizesOf(p), m = String(i.name).match(/\(([^)]+)\)\s*$/);
+      const size = sz.length ? (sz.find(s => m && s.name === m[1]) || null) : null;
+      if (sz.length && !size) continue;
+      const k = keyOf(p.uid, size ? size.name : ""); basket[k] = Math.min(999, (basket[k] || 0) + Number(i.quantity || 1)); n++;
+    }
+    saveBasket(); renderProducts(); renderCount();
+    if (n) { toast("Added to your cart"); openPanel("basket"); } else toast("These items are no longer in the shop.");
+  }));
+  const f = $("#mo-forget");
+  if (f) f.onclick = () => {
+    if (f.dataset.sure !== "1") { f.dataset.sure = "1"; f.textContent = "Tap again to forget your details and orders here"; return; }
+    localStorage.removeItem(DETAILS_KEY); localStorage.removeItem(ORDERS_KEY); localStorage.removeItem("shopweb.lastOrder");
+    myOrders = []; renderOrders(); toast("Done. Your details were removed from this device.");
+  };
+  $("#mo-find").onsubmit = async e => {
+    e.preventDefault();
+    const ref = $("#mo-ref").value.trim().toUpperCase().replace(/\s+/g, ""), phone = $("#mo-ph").value.trim();
+    if (!/^WEB[0-9A-F]{12}$/.test(ref)) return ($("#mo-err").textContent = "The order number starts with WEB and has 15 letters and numbers.");
+    if (phone.replace(/\D/g, "").length < 9) return ($("#mo-err").textContent = "Type the phone number you ordered with.");
+    const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Looking…";
+    try {
+      const out = DEMO ? { orders: DEMO_ORDERS([ref]) } : await call("functions/v1/shop-orders/track", { reference: ref, phone });
+      rememberOrder(ref);
+      myOrders = [...(out.orders || []), ...(myOrders || []).filter(o => o.reference !== ref)];
+      renderOrders(); toast("Order added to My orders");
+    } catch (ex) { renderOrders(ex.message); }
+  };
+}
 
 /* ------------------------------------------------------------ bookings: decor and picnic setups */
 // The owner lists setups and prices in the staff app ("bookings" setting). Customers pick one, a date and a time,
@@ -1451,6 +1558,7 @@ function festive() {
 }
 festive();
 wireSearch(); wireBot();
+$("#open-orders").onclick = openOrders;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
 wirePanel();
 const checkOnline = DEMO ? Promise.resolve(params.has("pay"))
