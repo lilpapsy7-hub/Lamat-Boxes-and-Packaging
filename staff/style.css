@@ -419,3 +419,13 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
   nav.tabs button span { font-size: 14px; }
   nav.tabs button svg { width: 17px; height: 17px; }
 }
+
+/* Decor & picnics tab */
+.dhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 4px 0 12px; flex-wrap: wrap; }
+.dhead h2 { margin: 0; font: 700 22px "Outfit", sans-serif; }
+.dhead .muted { font-size: 14px; }
+@media (max-width: 959px) {
+  nav.tabs { overflow-x: auto; scrollbar-width: none; }
+  nav.tabs::-webkit-scrollbar { display: none; }
+  nav.tabs button { flex: 1 0 auto; padding-left: 10px; padding-right: 10px; white-space: nowrap; }
+}

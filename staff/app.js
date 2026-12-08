@@ -342,6 +342,7 @@ const NAV_IC = {
   sell: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.2l2.3 11.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L21 8H6.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="20" r="1.4" fill="currentColor"/><circle cx="17" cy="20" r="1.4" fill="currentColor"/></svg>`,
   orders: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
   today: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  decor: `<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="9" cy="8" rx="4.2" ry="5" fill="none" stroke="currentColor" stroke-width="1.8"/><ellipse cx="16.5" cy="10" rx="3.4" ry="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 13l-.6 1.4h1.2zM16.5 14.2l-.5 1.2h1M9 14.4c0 2.6 2 3.4 3 6.6M16.5 15.4c0 2-2.6 2.8-4.5 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   chats: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
 };
 const WIDE = () => matchMedia("(min-width: 960px)").matches;
@@ -356,7 +357,8 @@ function renderMain() {
   app.innerHTML = `<header class="top"><span class="mark">${LOGO}</span><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
       <div class="who"><i>${initial(user.data.name)}</i>${esc(user.data.name)}</div><button id="out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">${NAV_IC.sell}<span>Sell</span></button>
-      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">${NAV_IC.orders}<span>Orders</span>${toDo() ? ` <b class="count">${toDo()}</b>` : ""}</button>
+      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">${NAV_IC.orders}<span>Orders</span>${openOrders().length ? ` <b class="count">${openOrders().length}</b>` : ""}</button>
+      <button data-t="decor" class="${view.tab === "decor" ? "on" : ""}">${NAV_IC.decor}<span>Decor &amp; picnics</span>${newBookings().length ? ` <b class="count">${newBookings().length}</b>` : ""}</button>
       <button data-t="chats" class="${view.tab === "chats" ? "on" : ""}">${NAV_IC.chats}<span>Chats</span>${chatsWaiting().length ? ` <b class="count">${chatsWaiting().length}</b>` : ""}</button>
       <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${NAV_IC.today}<span>${owner ? "Today" : "My sales"}</span></button></nav></header>
     <div class="sync" id="syncline"></div><main id="main"></main>`;
@@ -368,8 +370,9 @@ function renderMain() {
   };
   app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
   app.dataset.tab = view.tab;
+  app.querySelector("nav.tabs button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   renderSyncLine();
-  if (view.tab === "sell") renderSell(); else if (view.tab === "orders") renderOrders(); else if (view.tab === "chats") renderChats(); else renderToday();
+  if (view.tab === "sell") renderSell(); else if (view.tab === "orders") renderOrders(); else if (view.tab === "decor") renderBookings(); else if (view.tab === "chats") renderChats(); else renderToday();
 }
 function renderSyncLine() {
   if (user) chatAlert();
@@ -594,7 +597,6 @@ function finishOrder(o, status, saleUid = "") {
 }
 function renderOrders() {
   document.querySelector(".cartbar")?.remove();
-  if (view.otab === "bookings") return renderBookings();
   const open = openOrders();
   const done = webOrders().filter(o => o.data.status !== "new").slice(0, 15);
   const card = o => {
@@ -735,11 +737,9 @@ function chatAlert() {
 // setup, group, price, from, deposit, date, time, location, landmark, map, guests, customer {name, phone, note},
 // deposit_paid, deposit_method, deposit_sale_uid, balance_sale_uid, handled_by, handled_at}.
 // Money taken for a booking is a normal sale with one line, product_uid "booking", so it shows in every report.
-function ordersSwitch() {
-  return `<div class="oswitch"><button data-o="orders" class="${view.otab !== "bookings" ? "on" : ""}">Website orders${openOrders().length ? ` <b class="count">${openOrders().length}</b>` : ""}</button>
-    <button data-o="bookings" class="${view.otab === "bookings" ? "on" : ""}">Bookings${newBookings().length ? ` <b class="count">${newBookings().length}</b>` : ""}</button></div>`;
-}
-function wireOrdersSwitch() { document.querySelectorAll(".oswitch button").forEach(b => (b.onclick = () => { view.otab = b.dataset.o; renderOrders(); })); }
+// Bookings have their own "Decor & picnics" tab; website orders stay in Orders.
+function ordersSwitch() { return ""; }
+function wireOrdersSwitch() {}
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function bookDay(date) { const [y, m, d] = String(date).split("-").map(Number); if (!y) return date; const w = new Date(y, m - 1, d).getDay(); return `${WD[w]} ${d} ${MON[m - 1]}`; }
 const waTo = phone => { const n = String(phone || "").replace(/\D/g, ""); return `https://wa.me/${n.startsWith("0") ? "233" + n.slice(1) : n}`; };
@@ -773,8 +773,11 @@ function renderBookings() {
           <div class="row2"><button class="btn ghost" data-bcancel="${o.uid}">Cancel</button><button class="btn ${dep && !d.deposit_paid ? "ghost" : "pink"}" data-bdone="${o.uid}">Setup done: take balance</button></div>`
         : `<div class="muted">${esc(label)} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
   };
-  document.getElementById("main").innerHTML = `${ordersSwitch()}
-    <button class="btn ghost wide" id="bnew" style="margin-bottom:10px">+ New booking (phone or walk-in)</button>
+  document.querySelector(".cartbar")?.remove();
+  const owner = user.data.role === "owner";
+  document.getElementById("main").innerHTML = `<div class="dhead"><div><h2>Decor &amp; picnics</h2><span class="muted">Setup bookings from the website, phone and walk-ins</span></div>
+      ${owner ? `<button class="btn ghost" id="bsetups">Setups &amp; prices</button>` : ""}</div>
+    <button class="btn pink wide" id="bnew" style="margin-bottom:10px">+ New booking (phone or walk-in)</button>
     ${open.length ? open.map(card).join("") : `<div class="empty">No upcoming bookings. Website bookings show here within a minute.</div>`}
     ${done.length ? `<h3 class="olater">Earlier bookings</h3>${done.map(card).join("")}` : ""}
     <button class="btn ghost wide" id="syncbtn" style="margin-top:10px">Check for new bookings</button>`;
@@ -782,6 +785,7 @@ function renderBookings() {
   const find = uid => S.records["booking:" + uid];
   const done_ = () => { renderMain(); backgroundSync(); };
   document.getElementById("bnew").onclick = newBookingSheet;
+  if (document.getElementById("bsetups")) document.getElementById("bsetups").onclick = bookingsSheet;
   document.querySelectorAll("[data-bconfirm]").forEach(b => (b.onclick = () => {
     saveBooking(find(b.dataset.bconfirm), { status: "confirmed", handled_by: user.data.name, handled_at: localStamp() });
     done_(); toast("Confirmed. Let the customer know on WhatsApp.");
@@ -835,7 +839,7 @@ function bookingPaySheet(o, part) {
 // A booking taken by phone or in the shop.
 function newBookingSheet() {
   const types = (bookingsSetting().types || []).filter(t => !t.hidden && t.name);
-  if (!types.length) return toast(user.data.role === "owner" ? "Add your setups first: Today, then Decor and picnic bookings." : "No setups yet. Ask the owner to add them.");
+  if (!types.length) return toast(user.data.role === "owner" ? "Add your setups first: tap Setups & prices." : "No setups yet. Ask the owner to add them.");
   const tomorrow = localStamp(new Date(Date.now() + 864e5)).slice(0, 10);
   const bg = sheet(`<h2>New booking</h2>
     <label>Setup</label><select id="nt">${types.map((t, i) => `<option value="${i}">${esc(t.name)} · ${t.from ? "from " : ""}${moneyNice(toCents(t.price) ?? 0n)}</option>`).join("")}</select>
@@ -866,7 +870,7 @@ function newBookingSheet() {
       deposit_paid: false, deposit_method: "", deposit_sale_uid: "", balance_sale_uid: "", handled_by: user.data.name, handled_at: localStamp(),
     } };
     S.records["booking:" + rec.uid] = rec; S.outbox.push(rec); save();
-    bg.remove(); view.otab = "bookings"; renderMain(); backgroundSync();
+    bg.remove(); view.tab = "decor"; renderMain(); backgroundSync();
     toast("Booking saved.");
   };
 }

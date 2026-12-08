@@ -729,46 +729,16 @@ function renderBooking() {
 }
 
 /* ------------------------------------------------------------ address suggestions and "use my location" */
-// Suggestions come from OpenStreetMap (Photon), limited to Ghana. "Use my location" asks the phone for its position,
-// looks up the nearest address, and adds a Google Maps pin so the rider can find the exact spot.
+// OpenStreetMap only. Suggestions ask OpenStreetMap's search (Nominatim) straight from the customer's browser,
+// once they pause typing (their rules allow about one search a second, so we wait and remember answers),
+// with Photon as a backup when it answers. "Use my location" asks the phone for its position, names the
+// nearest place, and adds a map pin so the rider can find the exact spot.
+// (The shop's server can't do these lookups: both map services refuse requests from cloud servers.)
 const GH_BOX = "-3.26,4.74,1.2,11.17";
-// Google Maps: the map preview works without a key. With a browser key (restricted to the shop's web address),
-// the address suggestions also come from Google Places instead of OpenStreetMap.
-const GOOGLE_MAPS_KEY = "";
-let gmLoading = null;
-function loadGoogle() {
-  if (!GOOGLE_MAPS_KEY) return Promise.reject(new Error("no key"));
-  return (gmLoading ||= new Promise((ok, no) => {
-    window.__gmReady = () => ok(window.google);
-    const sc = document.createElement("script");
-    sc.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(GOOGLE_MAPS_KEY)}&loading=async&libraries=places&region=GH&callback=__gmReady`;
-    sc.async = true; sc.onerror = () => { gmLoading = null; no(new Error("load failed")); };
-    document.head.append(sc);
-  }));
-}
-let gmToken = null;
-async function googleSuggest(q) {
-  const g = await loadGoogle();
-  const { AutocompleteSuggestion, AutocompleteSessionToken } = await g.maps.importLibrary("places");
-  gmToken ||= new AutocompleteSessionToken();
-  const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({ input: q, sessionToken: gmToken, includedRegionCodes: ["gh"], locationBias: { lat: 5.6, lng: -0.19 } });
-  return suggestions.filter(x => x.placePrediction).slice(0, 6).map(x => ({ label: x.placePrediction.text.toString(), pred: x.placePrediction }));
-}
-async function googlePlace(pred) {
-  const place = pred.toPlace();
-  await place.fetchFields({ fields: ["formattedAddress", "location", "displayName"] });
-  gmToken = null; // a pick ends the session
-  const name = place.displayName && !String(place.formattedAddress || "").startsWith(place.displayName) ? `${place.displayName}, ` : "";
-  return { label: name + (place.formattedAddress || ""), lat: place.location.lat(), lon: place.location.lng() };
-}
-async function googleReverse(lat, lon) {
-  const g = await loadGoogle();
-  const { Geocoder } = await g.maps.importLibrary("geocoding");
-  const { results } = await new Geocoder().geocode({ location: { lat, lng: lon } });
-  return (results[0] || {}).formatted_address || "";
-}
+const NOMI = "https://nominatim.openstreetmap.org";
 const pinCoords = pin => { const m = /q=(-?[\d.]+),(-?[\d.]+)/.exec(pin || ""); return m ? [m[1], m[2]] : null; };
 const pinOf = el => el.dataset.pin || "";
+// The pin stays a Google Maps link: it is what riders open, and what the shop apps and bookings expect.
 const pinLink = (lat, lon) => `https://maps.google.com/?q=${Number(lat).toFixed(6)},${Number(lon).toFixed(6)}`;
 function withPin(el, max = 300, landmark = "") { // the address text, landmark and map pin, within max characters
   const pin = pinOf(el), text = el.value.trim() + (landmark ? ` · Landmark: ${landmark}` : "");
@@ -778,6 +748,40 @@ function placeLabel(p) {
   const q = p.properties || {};
   const first = [q.name, [q.housenumber, q.street].filter(Boolean).join(" ")].filter(Boolean);
   return [...new Set([...first, q.district, q.locality, q.city || q.county, q.state].filter(Boolean))].join(", ");
+}
+const nomiLabel = x => [...new Set(String(x.display_name || "").split(", ").filter(p => p && p !== "Ghana" && !/^\d{5}$/.test(p)))].slice(0, 5).join(", ");
+const withTimeout = (ms) => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
+const placeCache = new Map();
+let lastNomi = 0;
+async function findPlaces(q) {
+  const key = q.toLowerCase();
+  if (placeCache.has(key)) return placeCache.get(key);
+  const wait = 1100 - (Date.now() - lastNomi); // at most one OpenStreetMap search a second
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  lastNomi = Date.now();
+  const nomi = fetch(`${NOMI}/search?format=jsonv2&countrycodes=gh&limit=6&accept-language=en&q=${encodeURIComponent(q)}`, withTimeout(8000))
+    .then(r => r.json()).then(out => (out || []).map(x => ({ label: nomiLabel(x), c: [Number(x.lon), Number(x.lat)] })).filter(x => x.label && Number.isFinite(x.c[1]))).catch(() => []);
+  const photon = fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`, withTimeout(4000))
+    .then(r => r.json()).then(out => (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c)).catch(() => []);
+  const a = await nomi; // OpenStreetMap's own search first; the backup is only waited for when it finds nothing
+  const b = a.length ? [] : await photon;
+  const seen = new Set();
+  const list = [...a, ...b].filter(x => { const k = x.label.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
+  if (list.length) placeCache.set(key, list);
+  return list;
+}
+async function nameOfPlace(lat, lon) {
+  try {
+    const r = await fetch(`${NOMI}/reverse?format=jsonv2&zoom=18&accept-language=en&lat=${lat}&lon=${lon}`, withTimeout(8000));
+    const label = nomiLabel(await r.json());
+    if (label) return label;
+  } catch (e) { /* try the backup */ }
+  try {
+    const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en`, withTimeout(4000));
+    const f = ((await r.json()).features || [])[0];
+    if (f) return placeLabel(f);
+  } catch (e) { /* keep the pin even without a name */ }
+  return "";
 }
 function addressAssist(el) {
   if (!el || el.dataset.assist) return;
@@ -790,9 +794,11 @@ function addressAssist(el) {
   el.addEventListener("pinrefresh", () => showPin());
   const showPin = () => {
     const c = pinCoords(pinOf(el));
-    note.innerHTML = c ? `<div class="gmap"><iframe title="Your location on Google Maps" loading="lazy" referrerpolicy="no-referrer-when-downgrade"
-        src="https://maps.google.com/maps?q=${c[0]},${c[1]}&z=17&output=embed"></iframe></div>
-      <div class="gmap-row"><span>📍 Pinned on Google Maps</span><a href="${esc(pinOf(el))}" target="_blank" rel="noopener">Open in Google Maps</a></div>` : "";
+    if (!c) { note.innerHTML = ""; return; }
+    const [lat, lon] = c.map(Number), d = 0.004;
+    note.innerHTML = `<div class="gmap"><iframe title="Your location on the map" loading="lazy"
+        src="https://www.openstreetmap.org/export/embed.html?bbox=${lon - d},${lat - d * .7},${lon + d},${lat + d * .7}&layer=mapnik&marker=${lat},${lon}"></iframe></div>
+      <div class="gmap-row"><span>📍 Location pinned</span><a href="${esc(pinOf(el))}" target="_blank" rel="noopener">Open in Maps</a></div>`;
   };
   let timer, seq = 0;
   el.addEventListener("input", () => {
@@ -804,49 +810,30 @@ function addressAssist(el) {
     timer = setTimeout(async () => {
       const mine = ++seq;
       try {
-        let list, google = false;
-        try { list = await googleSuggest(q); google = true; } catch (e) {
-          // Ask the map service straight from the browser and through the shop's server at the same time,
-          // and use whichever finds places (the server also tries a second map source).
-          const direct = fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`)
-            .then(r => r.json()).then(out => (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c)).catch(() => []);
-          const viaShop = call("functions/v1/shop-orders/places", { q }).then(out => (out.results || []).map(x => ({ label: x.label, c: [x.lon, x.lat] }))).catch(() => []);
-          const [a, b2] = await Promise.all([direct, viaShop]);
-          const seen = new Set(); list = [...a, ...b2].filter(x => { const k = x.label.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
-        }
+        const list = await findPlaces(q);
         if (mine !== seq) return;
         if (!list.length) { box.innerHTML = `<div class="addr-none">No matches for “${esc(q)}”. Try your area or a nearby landmark, or use your current location below.</div>`; box.hidden = false; return; }
         box.innerHTML = list.map((x, i) => `<button type="button" data-i="${i}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="9.5" r="2.5" fill="currentColor"/></svg>${esc(x.label)}</button>`).join("")
-          + (google && list.length ? `<div class="addr-by">Powered by Google</div>` : "");
-        box.hidden = !list.length;
-        box.querySelectorAll("button").forEach(b => (b.onmousedown = b.onclick = async e => {
+          + `<div class="addr-by">© OpenStreetMap</div>`;
+        box.hidden = false;
+        box.querySelectorAll("button").forEach(b => (b.onmousedown = b.onclick = e => {
           e.preventDefault();
           const x = list[b.dataset.i];
           box.hidden = true; el.value = x.label;
-          let lat, lon;
-          if (x.pred) { try { const pl = await googlePlace(x.pred); el.value = pl.label || x.label; lat = pl.lat; lon = pl.lon; } catch (err) {} }
-          else [lon, lat] = x.c;
-          if (lat != null) { el.dataset.pin = pinLink(lat, lon); el.dataset.pinFor = el.value; }
+          const [lon, lat] = x.c;
+          el.dataset.pin = pinLink(lat, lon); el.dataset.pinFor = el.value;
           showPin(); el.focus();
         }));
-      } catch (e) { box.hidden = true; }
-    }, 350);
+      } catch (e) { if (mine === seq) box.hidden = true; }
+    }, 700);
   });
-  el.addEventListener("blur", () => setTimeout(() => (box.hidden = true), 200));
+  el.addEventListener("blur", () => setTimeout(() => (box.hidden = true), 250));
   loc.onclick = () => {
     if (!navigator.geolocation) return toast("Your browser can't share its location. Please type the address.");
     loc.disabled = true; note.textContent = "Finding your location…";
     navigator.geolocation.getCurrentPosition(async pos => {
       const { latitude: lat, longitude: lon } = pos.coords;
-      let label = "";
-      try { label = await googleReverse(lat, lon); } catch (e) {
-        try { label = (await call("functions/v1/shop-orders/places", { lat, lon, reverse: true })).label || ""; } catch (e3) {}
-        if (!label) try {
-          const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en`);
-          const f = ((await r.json()).features || [])[0];
-          if (f) label = placeLabel(f);
-        } catch (e2) { /* keep the pin even without a name */ }
-      }
+      const label = await nameOfPlace(lat, lon);
       const typed = el.value.trim();
       el.value = typed && !el.dataset.pin ? typed : label || typed || "My current location";
       el.dataset.pin = pinLink(lat, lon); el.dataset.pinFor = el.value;
@@ -869,7 +856,7 @@ function renderHero() {
   const price = p => { const sz = sizesOf(p); return money(sz.length ? sz.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sz[0].price)) : toCents(p.price)); };
   $("#hero-art").innerHTML = pick.length ? `<div class="ha-glow"></div><div class="ha-ring"></div>
     ${pick.map((p, i) => `<figure class="ha ha${i + 1}"><img src="${esc(photoUrl(p.image))}" alt="" loading="${i ? "lazy" : "eager"}"><figcaption><b>${esc(p.name)}</b><span>${sizesOf(p).length > 1 ? "from " : ""}${price(p)}</span></figcaption></figure>`).join("")}
-    <div class="ha-badge"><b>Made to impress</b><span>Packed with care in Ghana</span></div>`
+`
     : `<div class="disc"></div><img class="boxes" src="img/boxes.webp" alt=""><img class="bag" src="img/bag.webp" alt="">`;
   $("#hero-art").classList.toggle("photos", !!pick.length);
   const trust = ["Custom branding", deliveryOn() ? "Delivery available" : "Gift-ready packing", "MoMo, card or cash"];
