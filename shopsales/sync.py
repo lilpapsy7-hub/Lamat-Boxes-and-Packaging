@@ -108,14 +108,32 @@ def _rpc(name: str, body: dict, timeout: int = 20):
         raise _offline(e, "No internet connection. Sales are safe on this PC and will sync later.")
 
 
-def _offline(e: Exception, message: str) -> ShopError:
-    """A network failure as a message. A failed security check is not "no internet"."""
+def network_problem(e: Exception, where: str = "the online shop") -> str | None:
+    """What went wrong with a connection, in plain words, when it isn't simply "no internet".
+    None means it looks like there's no internet at all."""
+    import socket
     import ssl
     reason = getattr(e, "reason", e)
-    if isinstance(reason, ssl.SSLError) or isinstance(e, ssl.SSLError):
-        return ShopError(f"The internet works, but this computer couldn't make a secure connection to the "
-                         f"online shop ({reason}). Update Shop Sales, or check the computer's date and time.")
-    return ShopError(message)
+    text = str(reason)
+    if isinstance(reason, ssl.SSLError) or isinstance(e, ssl.SSLError) or "CERTIFICATE" in text.upper():
+        if "expired" in text or "not yet valid" in text:
+            return (f"This computer's date or time is wrong, so it can't make a secure connection to {where}. "
+                    "Set the right date, time and time zone (Windows: Settings > Time & language > "
+                    "'Set time automatically'), then try again.")
+        return (f"The internet works, but this computer couldn't make a secure connection to {where} ({text}). "
+                "Check the computer's date and time. If an antivirus or firewall checks web traffic, "
+                "allow Shop Sales.")
+    if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in text:
+        return f"{where[0].upper() + where[1:]} took too long to answer. The internet may be slow; try again in a minute."
+    if isinstance(reason, ConnectionRefusedError) or "refused" in text or "403" in text or "407" in text:
+        return (f"Something on this network blocked Shop Sales from reaching {where} ({text}). "
+                "If the PC uses a proxy, an antivirus or a firewall that filters websites, allow Shop Sales.")
+    return None
+
+
+def _offline(e: Exception, message: str) -> ShopError:
+    """A network failure as a message. A failed security check is not "no internet"."""
+    return ShopError(network_problem(e) or message)
 
 
 def _post_function(path: str, body: dict, timeout: int = 30) -> dict:

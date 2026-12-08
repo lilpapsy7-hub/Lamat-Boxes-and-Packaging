@@ -1,5 +1,13 @@
 # Changes
 
+## 0.4.1
+- **Fix: some Windows PCs said "couldn't reach GitHub" or "no internet" while the internet worked.** Windows
+  only gives programs the security certificates it has already downloaded, and a PC that hadn't visited sites
+  using the same certificates couldn't make secure connections. Shop Sales now carries its own up-to-date
+  certificate list as well, like the Mac app.
+- Clearer connection messages: a wrong date or time on the PC, a slow connection, or a firewall or antivirus
+  blocking Shop Sales are each named, instead of "no internet".
+
 ## 0.4.0
 - **Bookings for decor and picnic setups**, shared with the website and the phone app. The new Bookings tab
   lists upcoming bookings with the day, time, setup, customer and what they've paid. Click one to see the

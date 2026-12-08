@@ -103,7 +103,9 @@ def check(raise_errors: bool = False) -> dict | None:
             tag = _latest_from_api().get("tag_name", "")
         except Exception:
             if raise_errors:
-                raise CheckFailed(f"Couldn't reach GitHub to check for updates ({first}). "
+                from .sync import network_problem
+                raise CheckFailed(network_problem(first, "GitHub, where updates come from") or
+                                  f"Couldn't reach GitHub to check for updates ({first}). "
                                   "Check the internet connection and try again.")
             return None
     if not is_newer(tag):

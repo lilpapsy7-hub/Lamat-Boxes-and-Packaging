@@ -3374,6 +3374,9 @@ def self_test(marker: str) -> int:
     import sys
     try:
         from PIL import ImageTk  # noqa: F401  (photos need it inside the .exe)
+        import certifi  # our own certificate list must be inside the app (see use_bundled_certificates)
+        if not os.path.exists(certifi.where()) or os.environ.get("SSL_CERT_FILE") != certifi.where():
+            raise RuntimeError("the certificate list isn't in the app")
         root = tk.Tk()
         theme.load_fonts()
         theme.apply_style(root)
@@ -3401,12 +3404,13 @@ def self_test(marker: str) -> int:
 
 
 def use_bundled_certificates():
-    """The Mac app's own Python can't see the Mac's trusted certificates, so every secure (https)
-    connection failed and looked like "No internet". Use the certificate list shipped inside the app."""
+    """Secure (https) connections need a list of trusted certificates.
+    Mac: the app's own Python can't see the Mac's list at all.
+    Windows: Python only sees the certificates Windows has already downloaded; a PC that never opened a
+    site using the same certificate authority (or an older, rarely updated PC) is missing some, and every
+    connection to GitHub or the online shop then failed as "no internet". Ship our own up-to-date list too:
+    on Windows it is used together with the PC's own, so antivirus and company certificates still work."""
     import os
-    import sys
-    if sys.platform != "darwin":
-        return
     try:
         import certifi
         os.environ["SSL_CERT_FILE"] = certifi.where()
