@@ -161,6 +161,7 @@ function setQty(uid, qty) {
   if (qty <= 0) delete basket[uid]; else basket[uid] = Math.min(qty, 999);
   saveBasket(); renderProducts(); renderCount();
   if (!$("#drawer").hidden && view === "basket") renderBasket();
+  if (!$("#drawer").hidden && view === "product") renderProduct();
 }
 
 /* ------------------------------------------------------------ catalogue */
@@ -366,9 +367,9 @@ function card(p) {
   const tone = [...new Set(catalog.products.map(x => x.category || ""))].indexOf(p.category || "") % 2 ? "p" : "b";
   const img = photoUrl(p.image), inBasket = sizes.length ? sizedQty : qty;
   const plus = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
-  return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}"><div class="thumb ${tone}${img ? " has-photo" : ""}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
-      ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</div>
-    <div class="cbody"><div class="name">${esc(p.name)}</div>
+  return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}"><a class="thumb ${tone}${img ? " has-photo" : ""}" href="${productPath(p)}" data-open="${esc(p.uid)}" aria-label="${esc(p.name)}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
+      ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</a>
+    <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>
     ${sizes.length ? `<div class="price">${sizes.length > 1 ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
       ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="Size for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>`
         : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select><div class="one-size">${esc(sizes[0].name)}</div>`}
@@ -399,6 +400,7 @@ function renderProducts() {
         ${filter.category || filter.search.trim() ? `<button class="see-all" id="all-back">‹ All products</button>` : ""}</div><div class="grid">${list.map(card).join("")}</div>`;
   $("#products").querySelectorAll(".row-scroll").forEach(r => { if (keep[r.dataset.row]) r.scrollLeft = keep[r.dataset.row]; });
   $("#products").querySelectorAll("[data-see]").forEach(b => (b.onclick = () => showCategory(b.dataset.see)));
+  wireOpen($("#products"));
   $("#products").querySelectorAll(".row-nav").forEach(b => (b.onclick = () => { const r = b.closest(".prow").querySelector(".row-scroll"); r.scrollBy({ left: Number(b.dataset.dir) * r.clientWidth * .85, behavior: "smooth" }); }));
   if ($("#all-back")) $("#all-back").onclick = () => { if (filter.search) { $("#search").value = ""; filter.search = ""; } showCategory(""); };
   $("#products").querySelectorAll("[data-p]").forEach(b => (b.onclick = () => {
@@ -430,6 +432,10 @@ let view = "basket";
 function openPanel(v) { view = v; $(".panel").classList.toggle("wide", v === "checkout"); $("#drawer").classList.toggle("page", v === "checkout"); $("#drawer").hidden = false; document.body.style.overflow = "hidden"; ({ basket: renderBasket, checkout: renderCheckout }[v] || (() => {}))(); }
 function closePanel() {
   $("#drawer").hidden = true; document.body.style.overflow = "";
+  if (location.pathname.startsWith("/p/")) {
+    if (history.state && history.state.product) return history.back();
+    history.replaceState(null, "", "/" + (DEMO ? "?demo" : "")); document.title = HOME_TITLE;
+  }
   if (params.has("order")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
 }
 function totalsHtml(withDelivery = false) {
@@ -669,6 +675,97 @@ function basketWhatsApp() {
     ...(t.tax > 0n ? [`Subtotal: ${money(t.sub)}`, `Tax: ${money(t.tax)}`] : []), `Total: ${money(t.total)}`, "",
     "Please let me know how to pay and when I can collect. Thank you."].join("\n"));
 }
+
+/* ------------------------------------------------------------ product pages
+   Every product has its own address, /p/<name>-<first 8 of its id>, so it can be shared and found on Google.
+   The server (worker.js) fills in the page title, description, photo and price for search engines and link
+   previews; this draws the page itself. */
+const HOME_TITLE = document.title;
+const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
+const productPath = p => `/p/${slugify(p.name)}-${String(p.uid).slice(0, 8)}${DEMO ? "?demo" : ""}`;
+const productFromPath = () => { const m = location.pathname.match(/^\/p\/(?:.*-)?([A-Za-z0-9]{1,8})\/?$/); return m ? catalog.products.find(p => String(p.uid).slice(0, 8) === m[1]) : null; };
+function productBlurb(p) {
+  const sz = sizesOf(p), shop = catalog.shop_name || "Lamat Boxes and Decor";
+  return `${p.name} from ${shop}${p.category ? `, part of our ${p.category.toLowerCase()} range` : ""}. `
+    + (sz.length > 1 ? `Available in ${sz.length} sizes: ${sz.map(s => s.name).join(", ")}. ` : sz.length ? `Size: ${sz[0].name}. ` : "")
+    + "Custom branding with your logo or message is available on request. Order online and pay with MoMo, card or cash, then collect at the shop or have it delivered.";
+}
+let productUid = "", ppSize = {}, ppQty = 1;
+function wireOpen(root) {
+  root.querySelectorAll("[data-open]").forEach(a => (a.onclick = e => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // let people open it in a new tab
+    e.preventDefault(); openProduct(a.dataset.open);
+  }));
+}
+function openProduct(uid, push = true) {
+  const p = catalog.products.find(x => x.uid === uid); if (!p) return;
+  if (productUid !== uid) ppQty = 1;
+  productUid = uid; view = "product";
+  $("#drawer").classList.add("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  const path = productPath(p);
+  if (push && location.pathname + location.search !== path) {
+    if (location.pathname.startsWith("/p/")) history.replaceState(history.state, "", path);
+    else history.pushState({ product: uid }, "", path);
+  }
+  document.title = `${p.name} · ${catalog.shop_name || "Lamat Boxes and Decor"}`;
+  renderProduct(); $("#panel-body").scrollTop = 0;
+}
+const SHARE_IC = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M5 12v6.5A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+function renderProduct() {
+  const p = catalog.products.find(x => x.uid === productUid);
+  if (!p) return closePanel();
+  const sz = sizesOf(p), img = photoUrl(p.image_full || p.image) || photoUrl(p.image);
+  const size = sz.length ? (sz.find(s => s.name === (ppSize[p.uid] || chosenSize[p.uid])) || sz[0]) : null;
+  const unit = size ? toCents(size.price) : toCents(p.price);
+  const key = keyOf(p.uid, size ? size.name : ""), inCart = basket[key] || 0;
+  const more = catalog.products.filter(x => x.uid !== p.uid).sort((a, b) => (b.category === p.category) - (a.category === p.category)).slice(0, 8);
+  $("#panel-title").textContent = p.category || "Product";
+  $("#panel-body").innerHTML = `<div class="pp">
+    <nav class="pp-crumbs" aria-label="Breadcrumb"><a href="/${DEMO ? "?demo" : ""}" data-home>Home</a><span>›</span>${p.category ? `<a href="/${DEMO ? "?demo" : ""}#products" data-cat="${esc(p.category)}">${esc(p.category)}</a><span>›</span>` : ""}<b>${esc(p.name)}</b></nav>
+    <div class="pp-grid">
+      <figure class="pp-ph${img ? "" : " none"}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" width="900" height="900">` : iconFor(p.name, p.category)}</figure>
+      <div class="pp-info">
+        ${p.category ? `<span class="pp-kick">${esc(p.category)}</span>` : ""}
+        <h1>${esc(p.name)}</h1>
+        <div class="pp-price">${money(unit)}${size ? `<small>${esc(size.name)}</small>` : ""}</div>
+        ${sz.length > 1 ? `<div class="pp-lbl">Size</div><div class="pp-sizes">${sz.map(s => `<button type="button" class="${s === size ? "on" : ""}" data-sz="${esc(s.name)}"><b>${esc(s.name)}</b><span>${money(toCents(s.price))}</span></button>`).join("")}</div>` : ""}
+        <div class="pp-lbl">Quantity</div>
+        <div class="pp-buy"><div class="stepper pp-qty"><button type="button" id="pp-m" aria-label="One less">−</button><span>${ppQty}</span><button type="button" id="pp-p" aria-label="One more">+</button></div>
+          <button class="btn pp-add" id="pp-add">${TROLLEY}Add to cart · ${money(unit * BigInt(ppQty))}</button></div>
+        <button class="btn ghost pp-now" id="pp-now">Buy now</button>
+        ${inCart ? `<p class="pp-in">${BX_IC.check}${inCart} already in your cart. <button type="button" class="linkish" id="pp-cart">View cart</button></p>` : ""}
+        <ul class="pp-trust"><li>${BX_IC.van}<span><b>Collect or delivery</b>Pick up at the shop or have it delivered</span></li>
+          <li>${BX_IC.check}<span><b>Pay your way</b>MoMo, card or cash</span></li>
+          <li>${BX_IC.palette}<span><b>Make it yours</b>Ask us about printing your logo or message</span></li></ul>
+        <div class="pp-acts"><button type="button" class="pp-share" id="pp-share">${SHARE_IC}Share</button>
+          ${waNumber() ? `<a class="pp-share" href="${esc(waLink(`Hello, I have a question about ${p.name}: ${location.origin}${productPath(p).replace("?demo", "")}`))}" target="_blank" rel="noopener">${WA_ICON()}Ask on WhatsApp</a>` : ""}</div>
+        <section class="pp-about"><h2>About this product</h2><p>${esc(productBlurb(p))}</p></section>
+      </div>
+    </div>
+    ${more.length ? `<section class="pp-more"><h2>You may also like</h2><div class="pp-row">${more.map(x => `<a class="pp-mc" href="${productPath(x)}" data-open="${esc(x.uid)}"><span class="pp-mi">${photoUrl(x.image) ? `<img src="${esc(photoUrl(x.image))}" alt="" loading="lazy">` : iconFor(x.name, x.category)}</span><b>${esc(x.name)}</b><span>${sizesOf(x).length > 1 ? "from " : ""}${money(minPrice(x))}</span></a>`).join("")}</div></section>` : ""}
+  </div>`;
+  const body = $("#panel-body");
+  wireOpen(body);
+  body.querySelectorAll("[data-sz]").forEach(b => (b.onclick = () => { ppSize[p.uid] = chosenSize[p.uid] = b.dataset.sz; renderProduct(); }));
+  $("#pp-m").onclick = () => { ppQty = Math.max(1, ppQty - 1); renderProduct(); };
+  $("#pp-p").onclick = () => { ppQty = Math.min(999, ppQty + 1); renderProduct(); };
+  const add = () => { setQty(key, (basket[key] || 0) + ppQty); bump(); };
+  $("#pp-add").onclick = () => { add(); toast(`Added ${ppQty} to your cart`); ppQty = 1; renderProduct(); };
+  $("#pp-now").onclick = () => { add(); ppQty = 1; openPanel("checkout"); };
+  if ($("#pp-cart")) $("#pp-cart").onclick = () => openPanel("basket");
+  body.querySelector("[data-home]").onclick = e => { e.preventDefault(); closePanel(); };
+  const cat = body.querySelector("[data-cat]");
+  if (cat) cat.onclick = e => { e.preventDefault(); closePanel(); setTimeout(() => showCategory(cat.dataset.cat), 50); };
+  $("#pp-share").onclick = async () => {
+    const url = location.origin + productPath(p).replace("?demo", "");
+    try { if (navigator.share) await navigator.share({ title: p.name, text: `${p.name} · ${money(unit)}`, url }); else { await navigator.clipboard.writeText(url); toast("Link copied"); } } catch {}
+  };
+}
+addEventListener("popstate", () => {
+  const p = catalog.products.length && productFromPath();
+  if (p) openProduct(p.uid, false);
+  else if (!$("#drawer").hidden && view === "product") { $("#drawer").hidden = true; document.body.style.overflow = ""; document.title = HOME_TITLE; }
+});
 
 /* ------------------------------------------------------------ bookings: decor and picnic setups */
 // The owner lists setups and prices in the staff app ("bookings" setting). Customers pick one, a date and a time,
@@ -1061,6 +1158,7 @@ function pickSuggest(n) {
   const x = sgItems[n]; if (!x) return;
   $("#suggest").hidden = true; $("#search").blur();
   if (x.kind === "b") return openBooking(x.i);
+  return openProduct(x.p.uid);
   filter.category = ""; renderChips();
   $("#search").value = x.p.name; filter.search = x.p.name; renderProducts();
   const card = document.querySelector(`.card[data-uid="${CSS.escape(x.p.uid)}"]`);
@@ -1364,6 +1462,9 @@ checkOnline.then(v => {
   }
 });
 loadCatalog().then(() => {
+  const fromUrl = productFromPath();
+  if (fromUrl) openProduct(fromUrl.uid, false);
+  else if (location.pathname.startsWith("/p/")) history.replaceState(null, "", "/" + location.search);
   const ref = params.get("order") || params.get("reference");
   if (ref && !DEMO) showOrder(ref);
 });

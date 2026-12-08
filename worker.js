@@ -1,0 +1,91 @@
+// The shop website is a static site (index.html, app.js, style.css...). Cloudflare serves those files directly.
+// This small worker only answers the addresses that are not files:
+//   /p/<name>-<id>  a product's own page: the shop page with that product's title, description, photo and price
+//                   filled in, so Google and WhatsApp / Facebook link previews show the product. app.js then opens it.
+//   /sitemap.xml    every product page, for search engines.
+const SUPA = "https://dkcbbdrlytsevnvlabdp.supabase.co";
+const ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrY2JiZHJseXRzZXZudmxhYmRwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzgxNzksImV4cCI6MjExMjE1NDE3OX0.MrthrpPgChfgWeFBwDk_p26p1kIY_U9j1W4QnI249AA";
+
+// Must match slugify() in app.js.
+const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
+const pathOf = p => `/p/${slugify(p.name)}-${String(p.uid).slice(0, 8)}`;
+const photo = u => typeof u === "string" && u.startsWith(`${SUPA}/storage/v1/object/public/product-images/`) ? u : "";
+const cents = t => { const m = String(t ?? "").trim().match(/^(\d+)(?:\.(\d{1,2}))?$/); return m ? Number(m[1]) * 100 + Number((m[2] || "0").padEnd(2, "0")) : null; };
+const ghs = c => (c / 100).toFixed(2);
+const sizesOf = p => (Array.isArray(p.sizes) ? p.sizes : []).filter(s => s && s.name && cents(s.price) !== null);
+
+async function catalog(env) {
+  const r = await fetch(`${env.CATALOG_URL || SUPA}/rest/v1/rpc/shop_catalog`, {
+    headers: { apikey: ANON, Authorization: `Bearer ${ANON}` },
+    cf: { cacheTtl: 300, cacheEverything: true },
+  });
+  if (!r.ok) throw new Error(`catalog ${r.status}`);
+  return r.json();
+}
+const blurb = (p, shop) => {
+  const sz = sizesOf(p);
+  return `${p.name} from ${shop}${p.category ? `, part of our ${p.category.toLowerCase()} range` : ""}. `
+    + (sz.length > 1 ? `Available in ${sz.length} sizes: ${sz.map(s => s.name).join(", ")}. ` : "")
+    + "Custom branding available. Order online and pay with MoMo, card or cash, then collect or get it delivered.";
+};
+
+async function productPage(req, url, id, env) {
+  const home = await env.ASSETS.fetch(new Request(new URL("/", url), req));
+  let cat;
+  try { cat = await catalog(env); } catch { return home; } // the page still works; app.js opens the product
+  const p = (cat.products || []).find(x => String(x.uid).slice(0, 8) === id);
+  if (!p) return Response.redirect(new URL("/", url).toString(), 302);
+  const canon = pathOf(p);
+  if (url.pathname !== canon) return Response.redirect(new URL(canon + url.search, url).toString(), 301);
+  const shop = cat.shop_name || "Lamat Boxes and Decor", link = url.origin + canon;
+  const sz = sizesOf(p), prices = (sz.length ? sz.map(s => cents(s.price)) : [cents(p.price)]).filter(c => c !== null);
+  const low = prices.length ? Math.min(...prices) : 0, high = prices.length ? Math.max(...prices) : 0;
+  const img = photo(p.image_full) || photo(p.image), desc = blurb(p, shop);
+  const title = `${p.name} · GHS ${ghs(low)}${sz.length > 1 ? "+" : ""} · ${shop}`;
+  const ld = {
+    "@context": "https://schema.org", "@type": "Product", name: p.name, description: desc, sku: p.uid, url: link,
+    ...(img ? { image: [img] } : {}), ...(p.category ? { category: p.category } : {}), brand: { "@type": "Brand", name: shop },
+    offers: sz.length > 1
+      ? { "@type": "AggregateOffer", priceCurrency: "GHS", lowPrice: ghs(low), highPrice: ghs(high), offerCount: sz.length, availability: "https://schema.org/InStock", url: link }
+      : { "@type": "Offer", priceCurrency: "GHS", price: ghs(low), availability: "https://schema.org/InStock", url: link },
+  };
+  const crumbs = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
+    { "@type": "ListItem", position: 1, name: "Home", item: url.origin + "/" },
+    ...(p.category ? [{ "@type": "ListItem", position: 2, name: p.category, item: url.origin + "/#products" }] : []),
+    { "@type": "ListItem", position: p.category ? 3 : 2, name: p.name, item: link }] };
+  const safe = o => JSON.stringify(o).replace(/</g, "\\u003c");
+  const meta = (sel, v) => ({ element: e => e.setAttribute("content", v) });
+  let rw = new HTMLRewriter()
+    .on("title", { element: e => e.setInnerContent(title) })
+    .on('meta[name="description"]', meta(0, desc))
+    .on('meta[property="og:type"]', meta(0, "product"))
+    .on('meta[property="og:title"]', meta(0, `${p.name} · GHS ${ghs(low)}${sz.length > 1 ? "+" : ""}`))
+    .on('meta[property="og:description"]', meta(0, desc))
+    .on("head", { element: e => e.append(`<link rel="canonical" href="${link}"><meta property="og:url" content="${link}">`
+      + `<script type="application/ld+json">${safe(ld)}</script><script type="application/ld+json">${safe(crumbs)}</script>`, { html: true }) });
+  if (img) rw = rw.on('meta[property="og:image"]', meta(0, img)).on('meta[property="og:image:width"]', { element: e => e.remove() })
+    .on('meta[property="og:image:height"]', { element: e => e.remove() });
+  const out = rw.transform(home);
+  const h = new Headers(out.headers);
+  h.set("Content-Type", "text/html; charset=utf-8"); h.set("Cache-Control", "public, max-age=300");
+  return new Response(out.body, { status: 200, headers: h });
+}
+
+async function sitemap(url, env) {
+  let cat = { products: [] };
+  try { cat = await catalog(env); } catch {}
+  const loc = u => `<url><loc>${u.replace(/&/g, "&amp;")}</loc></url>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`
+    + loc(url.origin + "/") + (cat.products || []).map(p => loc(url.origin + pathOf(p))).join("") + "</urlset>";
+  return new Response(xml, { headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (url.pathname === "/sitemap.xml") return sitemap(url, env);
+    const m = url.pathname.match(/^\/p\/(?:.*-)?([A-Za-z0-9]{1,8})\/?$/);
+    if (m && (req.method === "GET" || req.method === "HEAD")) return productPage(req, url, m[1], env);
+    return env.ASSETS.fetch(req);
+  },
+};

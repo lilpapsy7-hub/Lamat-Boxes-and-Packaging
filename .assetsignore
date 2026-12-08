@@ -8,3 +8,4 @@ node_modules
 market/sql
 market/functions
 market
+worker.js

@@ -2,6 +2,7 @@
 {
   "name": "lamat-boxes-and-packaging",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "." },
+  "main": "worker.js",
+  "assets": { "directory": ".", "binding": "ASSETS" },
   "previews": {}
 }
