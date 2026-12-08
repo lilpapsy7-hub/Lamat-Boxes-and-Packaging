@@ -806,14 +806,13 @@ function addressAssist(el) {
       try {
         let list, google = false;
         try { list = await googleSuggest(q); google = true; } catch (e) {
-          try { // through the shop's server first (a second map source, and browser blockers can't stop it)
-            const out = await call("functions/v1/shop-orders/places", { q });
-            list = (out.results || []).map(x => ({ label: x.label, c: [x.lon, x.lat] }));
-          } catch (e2) {
-            const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`);
-            const out = await r.json();
-            list = (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c);
-          }
+          // Ask the map service straight from the browser and through the shop's server at the same time,
+          // and use whichever finds places (the server also tries a second map source).
+          const direct = fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`)
+            .then(r => r.json()).then(out => (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c)).catch(() => []);
+          const viaShop = call("functions/v1/shop-orders/places", { q }).then(out => (out.results || []).map(x => ({ label: x.label, c: [x.lon, x.lat] }))).catch(() => []);
+          const [a, b2] = await Promise.all([direct, viaShop]);
+          const seen = new Set(); list = [...a, ...b2].filter(x => { const k = x.label.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
         }
         if (mine !== seq) return;
         if (!list.length) { box.innerHTML = `<div class="addr-none">No matches for “${esc(q)}”. Try your area or a nearby landmark, or use your current location below.</div>`; box.hidden = false; return; }
