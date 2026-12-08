@@ -1,5 +1,9 @@
 # Changes
 
+## 0.5.1
+- The sign-in page no longer writes "Lamat Boxes and Decor" twice. The logo shows the name, with "Welcome back"
+  under it.
+
 ## 0.5.0
 - **Setups tab** (owner): all your decor and picnic setups in one list, like Products. Add a setup, change its
   name, group (Picnic or Decor), price, booking fee and description, hide it from the website, or delete it.

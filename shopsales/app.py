@@ -374,7 +374,8 @@ class SignInScreen(ttk.Frame):
         super().__init__(master, padding=40)
         self.app = app
         theme.logo(self).pack(pady=(40, 0))
-        ttk.Label(self, text=app.db.get_setting("shop_name"), font=TITLE, foreground=BLUE_DARK).pack(pady=(14, 4))
+        # The logo already spells out the shop's name, so it isn't written again under it.
+        ttk.Label(self, text="Welcome back", font=TITLE, foreground=BLUE_DARK).pack(pady=(14, 4))
         ttk.Label(self, text="Sign in to start selling").pack(pady=(0, 20))
         form = ttk.Frame(self)
         form.pack()
