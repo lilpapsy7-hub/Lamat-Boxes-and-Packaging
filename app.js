@@ -204,28 +204,48 @@ function renderChips() {
   $("#cats").hidden = tiles.length < 2;
   $("#cats").innerHTML = `<h2 class="sec-title">Shop by category</h2><div class="cat-row">${tiles.map(t => `<button class="cat-tile${t.c === filter.category ? " on" : ""}" data-c="${esc(t.c)}">
       <span class="ct-ph">${photoUrl(t.p.image) ? `<img src="${esc(photoUrl(t.p.image))}" alt="" loading="lazy">` : iconFor(t.p.name, t.c)}</span><b>${esc(t.c)}</b><small>${t.n} item${t.n === 1 ? "" : "s"}</small></button>`).join("")}
-    ${bookTypes().length ? `<a class="cat-tile" href="#bookings"><span class="ct-ph ct-book">${setupPhoto((bookTypes().find(t => setupPhoto(t.photo_url)) || {}).photo_url) ? `<img src="${esc(setupPhoto(bookTypes().find(t => setupPhoto(t.photo_url)).photo_url))}" alt="" loading="lazy">` : setupArt(bookTypes()[0], 91)}</span><b>Decor &amp; picnics</b><small>${bookTypes().length} setups</small></a>` : ""}</div>`;
+    ${bookTypes().length ? `<a class="cat-tile" href="#bookings"><span class="ct-ph ct-book"><img src="${esc(setupImg(bookTypes().find(t => /decor/i.test(t.group || "")) || bookTypes()[0]))}" alt="" loading="lazy"></span><b>Decor &amp; picnics</b><small>${bookTypes().length} setups</small></a>` : ""}</div>`;
   $("#cats").querySelectorAll("button[data-c]").forEach(b => (b.onclick = () => showCategory(b.dataset.c)));
   // footer shop links
   $("#foot-shop").innerHTML = cats.map(c => `<li><button data-c="${esc(c)}">${esc(c)}</button></li>`).join("");
   $("#foot-shop").querySelectorAll("button").forEach(b => (b.onclick = () => showCategory(b.dataset.c)));
 }
 // Side tiles next to the main banner: a featured category and the bookings.
+// The two side tiles take turns: "Featured" goes through the product categories that have photos, and "New"
+// goes through the decor and picnic setups, changing every few seconds (paused while the mouse is over them).
+let dealTimer = null, dealTurn = 0;
 function renderDeals() {
-  const cats = categories(), tiles = [];
-  const pick = cats.map(c => ({ c, ps: catalog.products.filter(p => p.category === c) })).filter(x => x.ps.some(p => photoUrl(p.image)))
-    .sort((a, b) => Number(Math.max(...b.ps.map(p => Number(minPrice(p))))) - Number(Math.max(...a.ps.map(p => Number(minPrice(p))))));
+  const cats = categories();
   const priceFrom = ps => money(ps.reduce((m, p) => minPrice(p) < m ? minPrice(p) : m, minPrice(ps[0])));
-  if (pick[0]) { const x = pick[0], p = x.ps.find(p => photoUrl(p.image)); tiles.push({ tone: "gold", eyebrow: "Featured", title: x.c, sub: `From ${priceFrom(x.ps)}`, cta: "Shop now", img: photoUrl(p.image), cat: x.c }); }
-  const bt = bookTypes();
-  if (bt.length) tiles.push({ tone: "pink", eyebrow: "New", title: "Decor & picnic setups", sub: `From ${money(bt.reduce((m, t) => toCents(t.price) < m ? toCents(t.price) : m, toCents(bt[0].price)))}`, cta: "Book a date", href: "#bookings", img: setupPhoto((bt.find(t => setupPhoto(t.photo_url)) || {}).photo_url), art: setupArt(bt.find(t => !/picnic/i.test(t.name + t.group)) || bt[0], 90) });
-  else if (pick[1]) { const x = pick[1], p = x.ps.find(p => photoUrl(p.image)); tiles.push({ tone: "pink", eyebrow: "Popular", title: x.c, sub: `From ${priceFrom(x.ps)}`, cta: "Shop now", img: photoUrl(p.image), cat: x.c }); }
-  $("#deal-side").innerHTML = tiles.map(t => `<a class="tile ${t.tone}" href="${t.href || "#products"}" ${t.cat ? `data-c="${esc(t.cat)}"` : ""}>
+  const catTiles = cats.map(c => ({ c, ps: catalog.products.filter(p => p.category === c) })).filter(x => x.ps.some(p => photoUrl(p.image)))
+    .map(x => { const withPh = x.ps.filter(p => photoUrl(p.image)); return { eyebrow: "Featured", title: x.c, sub: `From ${priceFrom(x.ps)}`, cta: "Shop now", imgs: withPh.map(p => photoUrl(p.image)), cat: x.c }; });
+  const setupTiles = bookTypes().map((t, i) => ({ eyebrow: "New", title: t.name, sub: `${t.from ? "From " : ""}${money(toCents(t.price))}`, cta: "Book this setup", imgs: [setupImg(t)], book: i }));
+  const slots = [];
+  if (catTiles.length) slots.push({ tone: "gold", list: catTiles });
+  if (setupTiles.length) slots.push({ tone: "pink", list: setupTiles });
+  else if (catTiles.length > 1) slots.push({ tone: "pink", list: catTiles.slice(1).concat(catTiles.slice(0, 1)).map(t => ({ ...t, eyebrow: "Popular" })) });
+  const side = $("#deal-side");
+  const tileHtml = (t, tone, n) => { const img = t.imgs[n % t.imgs.length];
+    return `<a class="tile ${tone} turn" href="${t.book != null ? "#bookings" : "#products"}" ${t.cat ? `data-c="${esc(t.cat)}"` : ""} ${t.book != null ? `data-b="${t.book}"` : ""}>
       <span class="tl-tx"><small>${esc(t.eyebrow)}</small><b>${esc(t.title)}</b><span>${esc(t.sub)}</span><i>${esc(t.cta)} →</i></span>
-      <span class="tl-ph">${t.img ? `<img src="${esc(t.img)}" alt="" loading="lazy">` : t.art || ""}</span></a>`).join("");
-  $("#deal-side").hidden = !tiles.length;
-  document.querySelector(".deals").classList.toggle("solo", !tiles.length);
-  $("#deal-side").querySelectorAll("[data-c]").forEach(a => (a.onclick = e => { e.preventDefault(); showCategory(a.dataset.c); }));
+      <span class="tl-ph"><img src="${esc(img)}" alt="" loading="lazy"></span></a>`; };
+  const start = Math.floor(Math.random() * 1000);
+  const draw = () => {
+    side.innerHTML = slots.map((sl, k) => { const n = start + dealTurn + k; return tileHtml(sl.list[n % sl.list.length], sl.tone, Math.floor(n / sl.list.length)); }).join("");
+    side.querySelectorAll("[data-c]").forEach(a => (a.onclick = e => { e.preventDefault(); showCategory(a.dataset.c); }));
+    side.querySelectorAll("[data-b]").forEach(a => (a.onclick = e => { e.preventDefault(); openBooking(Number(a.dataset.b)); }));
+    // load the next pictures early so the change is smooth
+    slots.forEach((sl, k) => { const n = start + dealTurn + k + 1, t = sl.list[n % sl.list.length]; new Image().src = t.imgs[Math.floor(n / sl.list.length) % t.imgs.length]; });
+  };
+  draw();
+  side.hidden = !slots.length;
+  document.querySelector(".deals").classList.toggle("solo", !slots.length);
+  clearInterval(dealTimer);
+  if (slots.some(sl => sl.list.length > 1)) dealTimer = setInterval(() => {
+    if (document.hidden || side.matches(":hover")) return;
+    side.classList.add("out");
+    setTimeout(() => { dealTurn++; draw(); side.classList.remove("out"); }, 350);
+  }, 6000);
   if (deliveryOn()) $("#trust-del").textContent = "Delivery available";
 }
 function renderFooter() {
@@ -598,6 +618,17 @@ function basketWhatsApp() {
 // and the booking is sent to the shop on WhatsApp, where staff confirm availability.
 const bookTypes = () => ((catalog.bookings || {}).types || []).filter(t => t && t.name && toCents(t.price) !== null);
 const setupPhoto = u => typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) ? u : "";
+// Until the owner adds their own photo in the staff app, each setup shows a matching licensed Adobe Stock photo.
+function stockSetup(t) {
+  const n = `${t.name} ${t.group || ""}`.toLowerCase(), has = (...w) => w.some(x => n.includes(x));
+  if (has("picnic")) return `/img/setups/picnic-${has("propos") ? "proposal" : has("birthday") ? "birthday" : has("friend", "hangout", "group", "party") ? "friends" : "romantic"}.webp`;
+  if (has("propos", "marry", "engage")) return "/img/setups/decor-proposal.webp";
+  if (has("baby", "gender", "shower", "reveal")) return "/img/setups/decor-baby.webp";
+  if (has("arch", "backdrop", "event", "balloon")) return "/img/setups/decor-arch.webp";
+  if (has("birthday")) return "/img/setups/decor-birthday.webp";
+  return "/img/setups/decor-surprise.webp";
+}
+const setupImg = t => (t && (setupPhoto(t.photo_url) || stockSetup(t))) || "";
 const depOf = t => { const c = toCents(t.deposit); return c && c > 0n ? c : null; };
 const setupPrice = t => `${t.from ? "<small>from</small> " : ""}${money(toCents(t.price))}`;
 /* ------------------------------------------------------------ illustrations for setups that have no photo yet */
@@ -664,38 +695,84 @@ function renderBookings() {
   el.innerHTML = `<div class="wrap"><div class="bk-head"><span class="eyebrow">Decor &amp; picnics</span><h2>Book a setup</h2>
       <p>${esc((catalog.bookings || {}).intro || "Birthdays, proposals, picnics and every celebration in between. Choose a setup, pick your date, and we'll take care of the rest.")}</p></div>
     ${[["", Object.values(groups).flat()]].map(([g, ts]) => `<div class="bk-grid">${ts.map(([t, i]) => `<article class="bk-card">${many && t.group ? `<span class="bk-tag">${esc(t.group)}</span>` : ""}
-      <div class="bk-ph${setupPhoto(t.photo_url) ? " has-photo" : ""}">${setupPhoto(t.photo_url) ? `<img src="${esc(setupPhoto(t.photo_url))}" alt="${esc(t.name)}" loading="lazy">` : setupArt(t, i)}</div>
+      <div class="bk-ph has-photo"><img src="${esc(setupImg(t))}" alt="${esc(t.name)}" loading="lazy"></div>
       <div class="bk-body"><h4>${esc(t.name)}</h4>${t.desc ? `<p>${esc(t.desc)}</p>` : ""}
         ${depOf(t) ? `<div class="bk-dep">Book with a ${money(depOf(t))} deposit</div>` : ""}<div class="bk-foot"><div class="bk-price">${setupPrice(t)}</div><button class="add" data-book="${i}">Book this setup</button></div></div></article>`).join("")}</div>`).join("")}</div>`;
   el.querySelectorAll("[data-book]").forEach(b => (b.onclick = () => openBooking(Number(b.dataset.book))));
 }
 let bookingIdx = 0;
 function openBooking(i) {
-  bookingIdx = i; view = "booking"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  bookingIdx = i; view = "booking"; $("#drawer").classList.add("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
   renderBooking();
 }
+// "Include" chips from the owner's description: "Rug, cushions, low table and flowers." -> Rug · Cushions · Low table · Flowers
+const includesOf = t => String(t.desc || "").replace(/\.$/, "").split(/,|;|\band\b|\bplus\b/i).map(x => x.trim()).filter(x => x && x.length < 48)
+  .map(x => x[0].toUpperCase() + x.slice(1)).slice(0, 8);
+const BX_IC = {
+  van: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="7" cy="17.5" r="1.8" fill="#fff" stroke="currentColor" stroke-width="1.6"/><circle cx="17.5" cy="17.5" r="1.8" fill="#fff" stroke="currentColor" stroke-width="1.6"/></svg>`,
+  palette: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.3 0 1.8-1 1.4-2-.5-1.2.3-2.3 1.6-2.3H17a4 4 0 0 0 4-4C21 7 17 3 12 3z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="11" r="1.3" fill="currentColor"/><circle cx="10.5" cy="7.3" r="1.3" fill="currentColor"/><circle cx="15" cy="7.6" r="1.3" fill="currentColor"/></svg>`,
+  cal: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 10h17M8 3v4M16 3v4M9 14.5l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  chat: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+};
 function renderBooking() {
   const list = bookTypes(), d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
-  if (!list[bookingIdx]) return closePanel();
+  const t = list[bookingIdx];
+  if (!t) return closePanel();
   const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+  const dep = depOf(t), price = toCents(t.price), inc = includesOf(t);
+  const others = list.map((x, j) => [x, j]).filter(([x, j]) => j !== bookingIdx).sort((a, b) => (b[0].group === t.group) - (a[0].group === t.group)).slice(0, 6);
   $("#panel-title").textContent = "Book a setup";
-  $("#panel-body").innerHTML = `<form id="bk" novalidate>
-    <label for="bt">Setup</label><select id="bt" class="area">${list.map((x, j) => `<option value="${j}" ${j === bookingIdx ? "selected" : ""}>${esc(x.name)} · ${x.from ? "from " : ""}${money(toCents(x.price))}</option>`).join("")}</select>
-    <div class="bk-sum" id="bsum"></div>
-    <div class="bk-row"><div><label for="bd">Date</label><input id="bd" type="date" min="${tomorrow}"></div><div><label for="btm">Time</label><input id="btm" type="time" step="900"></div></div>
-    <label for="bl">Location</label><input id="bl" maxlength="160" placeholder="e.g. Home in East Legon, a park or a venue">
-    <label for="blm">Nearest landmark</label><input id="blm" maxlength="80" placeholder="e.g. Next to the Total filling station">
-    <label for="bgs">Number of guests <small>(optional)</small></label><input id="bgs" type="number" min="1" max="999" inputmode="numeric">
-    <label for="nm">Your name</label><input id="nm" autocomplete="name" value="${esc(d.name)}">
-    <label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}">
-    <label for="bn">Theme, colours or anything else <small>(optional)</small></label><textarea id="bn" maxlength="400" placeholder="e.g. Pink and gold, a surprise birthday for my sister"></textarea>
-    <div class="err" id="err"></div>
-    <button class="btn" type="submit">Send booking</button>
-    <p class="muted bk-note">We'll call or WhatsApp you to confirm the date and the final price. Your date is reserved once the deposit is paid.</p>
-    <button class="btn ghost" type="button" data-close>Back to the shop</button></form>`;
-  const sum = () => { const t = list[Number($("#bt").value)]; $("#bsum").innerHTML = `<b>${setupPrice(t)}</b>${t.desc ? `<span>${esc(t.desc)}</span>` : ""}${depOf(t) ? `<span class="bk-dep">Booking deposit: <b>${money(depOf(t))}</b>, paid to secure your date once we confirm. The rest is paid before the setup.</span>` : ""}`; };
-  $("#bt").onchange = () => { bookingIdx = Number($("#bt").value); sum(); };
-  sum(); wirePanel(); addressAssist($("#bl"));
+  $("#panel-body").innerHTML = `<div class="bx">
+    <div class="bx-top"><span class="bx-kick">${esc(t.group || "Setup")} · ${esc(catalog.shop_name || "Lamat")}</span><h1>${esc(t.name)}</h1>
+      <p class="bx-meta">We bring everything and set it up at your place, park or venue</p></div>
+    <figure class="bx-hero"><img src="${esc(setupImg(t))}" alt="${esc(t.name)}"><figcaption>Photo for inspiration. Your setup is styled in your theme and colours.</figcaption></figure>
+    <div class="bx-grid">
+      <div class="bx-main">
+        <div class="bx-host"><span class="bx-hav"><img src="img/lamat-mark.webp" alt=""></span><div><b>Styled by the ${esc(catalog.shop_name || "Lamat")} decor team</b><span>We confirm every booking by call or WhatsApp</span></div></div>
+        <ul class="bx-hl">
+          <li>${BX_IC.van}<div><b>Set up for you</b><span>We bring the decor and have everything ready before your moment starts.</span></div></li>
+          <li>${BX_IC.palette}<div><b>Your theme, your colours</b><span>Tell us the occasion and the colours you love. We style it around you.</span></div></li>
+          <li>${BX_IC.cal}<div><b>${dep ? "Your date is held with a deposit" : "Nothing to pay today"}</b><span>${dep ? `Once we confirm, a ${money(dep)} deposit secures your date.` : "We confirm the details with you first, then you pay before the setup."}</span></div></li>
+        </ul>
+        ${t.desc ? `<section class="bx-sec"><h2>About this setup</h2><p>${esc(t.desc)}</p></section>` : ""}
+        ${inc.length > 1 ? `<section class="bx-sec"><h2>What's included</h2><ul class="bx-inc">${inc.map(x => `<li>${BX_IC.check}${esc(x)}</li>`).join("")}</ul></section>` : ""}
+        <section class="bx-sec"><h2>How booking works</h2><ol class="bx-steps">
+          <li><b>Send your request</b><span>Choose a date, time and place. You don't pay anything yet.</span></li>
+          <li><b>We confirm</b><span>We call or WhatsApp you to agree the details and the final price.</span></li>
+          <li><b>${dep ? "Secure your date" : "Get ready"}</b><span>${dep ? `Pay the ${money(dep)} deposit by MoMo, card or cash. The rest is paid before the setup.` : "Pay before the setup by MoMo, card or cash."}</span></li>
+          <li><b>Enjoy the moment</b><span>Everything is ready when you arrive, so you can simply celebrate.</span></li></ol></section>
+        ${others.length ? `<section class="bx-sec"><h2>More setups</h2><div class="bx-more">${others.map(([x, j]) => `<button type="button" class="bx-mc" data-go="${j}"><img src="${esc(setupImg(x))}" alt="" loading="lazy"><b>${esc(x.name)}</b><span>${setupPrice(x)}</span></button>`).join("")}</div></section>` : ""}
+      </div>
+      <aside class="bx-card" id="bx-card"><form id="bk" novalidate>
+        <input type="hidden" id="bt" value="${bookingIdx}">
+        <div class="bx-price"><b>${t.from ? "<small>from</small> " : ""}${money(price)}</b><span>per setup</span></div>
+        <div class="bx-box">
+          <div class="bx-cell"><label for="bd">Date</label><input id="bd" type="date" min="${tomorrow}"></div>
+          <div class="bx-cell"><label for="btm">Time</label><input id="btm" type="time" step="900"></div>
+          <div class="bx-cell wide"><label for="bgs">Guests <small>(optional)</small></label><input id="bgs" type="number" min="1" max="999" inputmode="numeric" placeholder="How many people?"></div>
+        </div>
+        <label for="bl">Where should we set up?</label><input id="bl" maxlength="160" placeholder="Home, park or venue, e.g. East Legon">
+        <label for="blm">Nearest landmark</label><input id="blm" maxlength="80" placeholder="e.g. Next to the Total filling station">
+        <div class="bx-two"><div><label for="nm">Your name</label><input id="nm" autocomplete="name" value="${esc(d.name)}"></div>
+          <div><label for="ph">Phone</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}"></div></div>
+        <label for="bn">Theme, colours or a special touch <small>(optional)</small></label><textarea id="bn" maxlength="400" rows="2" placeholder="e.g. Pink and gold, a surprise for my sister"></textarea>
+        <div class="err" id="err"></div>
+        <button class="btn bx-go" type="submit">Request to book</button>
+        <p class="bx-free">You won't pay anything yet</p>
+        <dl class="bx-break">
+          <div><dt>Setup${t.from ? " (starting price)" : ""}</dt><dd>${money(price)}</dd></div>
+          ${dep ? `<div><dt>Deposit to secure the date</dt><dd>${money(dep)}</dd></div><div><dt>Balance before the setup</dt><dd>${price > dep ? money(price - dep) : money(0n)}</dd></div>` : ""}
+          <div class="tot"><dt>Total${t.from ? ", confirmed by phone" : ""}</dt><dd>${money(price)}</dd></div>
+        </dl>
+      </form></aside>
+    </div>
+    <div class="bx-bar"><div><b>${t.from ? "<small>from</small> " : ""}${money(price)}</b><span>${esc(t.name)}</span></div><button type="button" class="btn" id="bx-jump">Reserve</button></div>
+  </div>`;
+  $("#panel-body").scrollTop = 0;
+  $("#panel-body").querySelectorAll("[data-go]").forEach(b => (b.onclick = () => { bookingIdx = Number(b.dataset.go); renderBooking(); }));
+  $("#bx-jump").onclick = () => { $("#bx-card").scrollIntoView({ behavior: "smooth", block: "start" }); setTimeout(() => $("#bd").focus({ preventScroll: true }), 450); };
+  wirePanel(); addressAssist($("#bl"));
   $("#bk").onsubmit = async e => {
     e.preventDefault();
     const err = $("#err"), t = list[Number($("#bt").value)], v = id => $("#" + id).value.trim();
@@ -961,6 +1038,29 @@ $("#year").textContent = new Date().getFullYear();
 $("#logo-foot").innerHTML = LOGO;
 $("#open-basket").onclick = () => openPanel("basket");
 /* ------------------------------------------------------------ shop assistant */
+// Lamin, the shop's assistant: an original illustrated avatar (blinks, nods, and talks while she types).
+const LAMIN = (cls = "") => `<svg class="lamin ${cls}" viewBox="0 0 64 64" aria-hidden="true">
+  <defs><clipPath id="lmc${cls}"><circle cx="32" cy="32" r="32"/></clipPath>
+    <linearGradient id="lmbg${cls}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE3EE"/><stop offset="1" stop-color="#F7C6DA"/></linearGradient></defs>
+  <g clip-path="url(#lmc${cls})">
+    <rect width="64" height="64" fill="url(#lmbg${cls})"/>
+    <g class="lm-body"><path d="M8 64c1.5-11 10-17.5 24-17.5S54.5 53 56 64z" fill="#4A0A6E"/><path d="M24 47.6 32 57l8-9.4-3-1.2L32 52l-5-5.6z" fill="#F45C9A"/><path d="M27 46.4 32 52l5-5.6" fill="#FFE3EE"/></g>
+    <g class="lm-head">
+      <circle cx="32" cy="10.5" r="8.5" fill="#24130F"/><path d="M24.5 13.5q7.5-4 15 0" stroke="#D6085E" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+      <path d="M17 34c-3-11 3-21 15-21s18 10 15 21c-1 3.5-3.6 5.2-5.2 5.2V27H22.2v12.2C20.6 39.2 18 37.5 17 34z" fill="#24130F"/>
+      <rect x="28.6" y="38" width="6.8" height="9" rx="3" fill="#6E4129"/>
+      <path d="M21 27.5c0-6.8 4.8-11 11-11s11 4.2 11 11c0 8.4-5 14.3-11 14.3S21 35.9 21 27.5z" fill="#8B5A3C"/>
+      <path d="M21.2 25.8c2-6.2 6-9.2 10.8-9.2 2.4 0 4.6.6 6.4 2-3.4.4-7.6 2.4-10 5.6-2.6-.4-5 .2-7.2 1.6z" fill="#24130F"/>
+      <circle cx="20.6" cy="34.2" r="1.7" fill="#F6A814"/><circle cx="43.4" cy="34.2" r="1.7" fill="#F6A814"/>
+      <path d="M24.8 25.2q2.4-1.5 4.8 0M34.4 25.2q2.4-1.5 4.8 0" stroke="#24130F" stroke-width="1.25" fill="none" stroke-linecap="round"/>
+      <g class="lm-eyes"><ellipse cx="27.2" cy="28.8" rx="1.6" ry="1.9" fill="#24130F"/><ellipse cx="36.8" cy="28.8" rx="1.6" ry="1.9" fill="#24130F"/>
+        <circle cx="27.8" cy="28.2" r=".5" fill="#fff"/><circle cx="37.4" cy="28.2" r=".5" fill="#fff"/></g>
+      <ellipse cx="24.2" cy="32.8" rx="2.2" ry="1.3" fill="#E04A7E" opacity=".28"/><ellipse cx="39.8" cy="32.8" rx="2.2" ry="1.3" fill="#E04A7E" opacity=".28"/>
+      <path d="M31.4 30q.7 2.2-.4 3.1" stroke="#6B4029" stroke-width=".95" fill="none" stroke-linecap="round"/>
+      <g class="lm-mouth"><path d="M27.8 34.9Q32 39.8 36.2 34.9Q32 35.9 27.8 34.9z" fill="#7A1236"/><path d="M28.7 35.2Q32 36.1 35.3 35.2L35 36Q32 36.9 29 36z" fill="#fff"/></g>
+    </g>
+  </g></svg>`;
+
 // Answers common questions from the live catalogue (products, prices, setups, delivery, payment)
 // and hands the customer over to the shop's WhatsApp, with their question already typed, for anything else.
 const BOT_STOP = new Set("a an the i im i'm me my we you your u do does did can could would will is are was be have has of for to in on at with and or any some what whats what's which how much many price prices cost costs sell selling sold get want need looking look please pls hi hello hey there about it its it's this that these those available have got show tell".split(" "));
@@ -1078,20 +1178,46 @@ async function livePoll(first = false) {
 function liveSchedule() { clearTimeout(liveTimer); if (!live) return; liveTimer = setTimeout(async () => { await livePoll(); liveSchedule(); }, botOpen ? 4000 : 20000); }
 function liveEnd(silent = false) {
   live = null; localStorage.removeItem(CHAT_KEY); clearTimeout(liveTimer);
-  if (!silent) botLog.push({ sys: true, text: "Chat ended. I'm the shop assistant again: ask me anything." });
+  if (!silent) botLog.push({ sys: true, text: "Chat ended. Lamin here again: ask me anything." });
   botRender(); botHead();
+}
+// The chat button flips to a light style while it sits over a section of its own dark purple (the hero,
+// the footer, the header), so it never blends in.
+function fabContrast() {
+  const fab = $("#bot-fab"); let busy = false;
+  const dark = el => {
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      if (e.matches(".deal-main, .hero-b, footer, header.top, .ticker, .bk-hero, [data-dark]")) return true;
+      const st = getComputedStyle(e), g = /gradient/.test(st.backgroundImage) && /rgba?\([^)]*\)/.exec(st.backgroundImage);
+      const c = g ? g[0] : st.backgroundColor, m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(c);
+      if (m && (m[4] === undefined || Number(m[4]) > .5)) return (0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3]) / 255 < .45;
+    }
+    return false;
+  };
+  const check = () => {
+    busy = false;
+    if (!fab.isConnected || !fab.getClientRects().length) return;
+    const r = fab.getBoundingClientRect();
+    fab.style.pointerEvents = "none";
+    const under = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find(e => e !== fab && !fab.contains(e) && !e.closest("#bot"));
+    fab.style.pointerEvents = "";
+    fab.classList.toggle("on-dark", !!under && dark(under));
+  };
+  const soon = () => { if (!busy) { busy = true; requestAnimationFrame(check); } };
+  addEventListener("scroll", soon, { passive: true }); addEventListener("resize", soon);
+  setTimeout(check, 400); setInterval(soon, 1500);
 }
 function botHead() {
   $("#bot").classList.toggle("live", !!live);
-  $("#bot-sub").innerHTML = live ? `<i></i>Live with our team <button id="bot-end">End chat</button>` : `<i></i>Online · replies instantly`;
+  $("#bot-sub").innerHTML = live ? `<i></i>Live with our team <button id="bot-end">End chat</button>` : `<i></i>Lamat assistant · replies instantly`;
   if ($("#bot-end")) $("#bot-end").onclick = () => liveEnd();
-  $("#bot-title").textContent = live ? "Lamat team" : "Lamat assistant";
+  $("#bot-title").textContent = live ? "Lamat team" : "Lamin";
   $("#bot-in").placeholder = live ? "Type a message…" : "Type your question…";
 }
 
 function botRender() {
   const box = $("#bot-msgs");
-  box.innerHTML = botLog.map(m => m.me ? `<div class="bm me">${esc(m.text)}</div>` : m.sys ? `<div class="bm-sys">${m.text}</div>` : m.staff != null ? `<div class="bm staff"><small>${esc(m.staff || "Lamat team")}</small>${esc(m.text)}</div>` : `<div class="bm">${m.text}
+  box.innerHTML = botLog.map(m => m.me ? `<div class="bm me">${esc(m.text)}</div>` : m.sys ? `<div class="bm-sys">${m.text}</div>` : m.staff != null ? `<div class="bm staff"><small>${esc(m.staff || "Lamat team")}</small>${esc(m.text)}</div>` : `<div class="bm bot-said${m.typing ? " typing" : ""}">${m.text}
     ${(m.items || []).map(p => `<button class="bm-item" data-uid="${esc(p.uid)}">${photoUrl(p.image) ? `<img src="${esc(photoUrl(p.image))}" alt="">` : `<span class="ic">${iconFor(p.name, p.category)}</span>`}<span><b>${esc(p.name)}</b><small>${sizesOf(p).length > 1 ? "from " : ""}${money(minPrice(p))}</small></span><i>View</i></button>`).join("")}
     ${(m.setups || []).map(i => { const t = bookTypes()[i]; return t ? `<button class="bm-item" data-book="${i}"><span class="ic bk">✦</span><span><b>${esc(t.name)}</b><small>${setupPrice(t).replace(/<[^>]+>/g, "")}</small></span><i>Book</i></button>` : ""; }).join("")}
     ${m.wa != null && m.wa !== "" && waNumber() && !m.handoff ? `<a class="bm-wa" href="${esc(botWa(m.wa))}" target="_blank" rel="noopener">${WA_ICON()}Chat with us on WhatsApp</a>` : ""}
@@ -1102,6 +1228,7 @@ function botRender() {
   box.querySelectorAll("[data-live]").forEach(b => (b.onclick = () => { liveForm = true; botRender(); const f = $("#lv-nm"); if (f) f.focus(); }));
   if ($("#lv-f")) $("#lv-f").onsubmit = e => { e.preventDefault(); liveStart(); };
   box.scrollTop = box.scrollHeight;
+  $("#bot").classList.toggle("talking", botLog.some(m => m.typing));
   botHead();
 }
 function botSay(text) {
@@ -1127,19 +1254,20 @@ function toggleBot(open = !botOpen) {
   if (open) $("#bot-fab").classList.remove("ping");
   if (live) liveSchedule();
   if (open && !botLog.length && live) { botLog.push({ sys: true, text: "Loading your chat…" }); livePoll(true); }
-  if (open && !botLog.length) { botLog.push({ text: `Hi! 👋 I'm the ${esc(catalog.shop_name || "shop")} assistant. Ask me about prices, delivery, payment, custom branding or booking a setup.` }); botRender(); }
+  if (open && !botLog.length) { botLog.push({ text: `Hi! 👋 I'm <b>Lamin</b>, your ${esc(catalog.shop_name || "shop")} assistant. Ask me about prices, delivery, payment, custom branding or booking a setup.` }); botRender(); }
   if (open) setTimeout(() => $("#bot-in").focus(), 50);
 }
 function wireBot() {
-  document.body.insertAdjacentHTML("beforeend", `<button id="bot-fab" class="bot-fab" aria-label="Chat with us" aria-expanded="false" aria-controls="bot">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="12" cy="9.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="9.5" r="1.2" fill="currentColor"/></svg><span>Ask us</span></button>
-    <section id="bot" class="bot" role="dialog" aria-label="Shop assistant">
-      <header><span class="bot-av"><img src="img/lamat-mark.webp" alt=""></span><span><b id="bot-title">Lamat assistant</b><small id="bot-sub"><i></i>Online · replies instantly</small></span><button class="x" id="bot-x" aria-label="Close chat">×</button></header>
+  document.body.insertAdjacentHTML("beforeend", `<button id="bot-fab" class="bot-fab" aria-label="Chat with Lamin" aria-expanded="false" aria-controls="bot">
+      <span class="fab-av">${LAMIN("fab")}</span><span class="fab-tx">Chat with Lamin</span></button>
+    <section id="bot" class="bot" role="dialog" aria-label="Chat with Lamin">
+      <header><span class="bot-av">${LAMIN("head")}</span><span><b id="bot-title">Lamin</b><small id="bot-sub"><i></i>Lamat assistant · replies instantly</small></span><button class="x" id="bot-x" aria-label="Close chat">×</button></header>
       <div id="bot-msgs" class="bot-msgs" aria-live="polite"></div>
       <div class="bot-quick">${["Prices", "Delivery", "Payment", "Book a setup", "Custom logo", "Talk to a person"].map(t => `<button>${t}</button>`).join("")}</div>
       <form id="bot-f" class="bot-f"><input id="bot-in" maxlength="300" placeholder="Type your question…" autocomplete="off" aria-label="Your question"><button aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z" fill="currentColor"/></svg></button></form>
     </section>`);
   $("#bot-fab").onclick = () => toggleBot();
+  fabContrast();
   $("#bot-x").onclick = () => toggleBot(false);
   $("#bot").querySelectorAll(".bot-quick button").forEach(b => (b.onclick = () => botSay({ "Prices": "What are your prices?", "Delivery": "Do you deliver?", "Payment": "How can I pay?", "Book a setup": "I want to book a decor setup", "Custom logo": "Can you print my logo on bags?", "Talk to a person": "I want to talk to a person" }[b.textContent])));
   if (live) { botRender(); livePoll(true); liveSchedule(); }
