@@ -15,46 +15,61 @@
   <link rel="stylesheet" href="https://use.typekit.net/nwn6vzg.css">
 </head>
 <body class="look-b look-luxe">
-<header class="top">
+<header class="top rt">
   <div class="wrap bar">
-    <a class="brand" href="./"><span id="logo"></span><span id="shop-name">Our Shop</span></a>
+    <a class="brand" href="./"><span id="logo"></span><span class="bname"><span id="shop-name">Our Shop</span><small>Boxes · Bags · Gifts · Decor</small></span></a>
+    <div class="search hsearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input id="search" type="search" placeholder="Search bags, boxes, hampers, decor…" aria-label="Search products"></div>
+    <a class="hbook" href="#bookings" data-booklink hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 3.5v4M16 3.5v4M4 10h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Book a setup</span></a>
     <button class="basket-btn" id="open-basket" aria-label="Open basket">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 8.5h13l-1.1 11.2a1 1 0 0 1-1 .9H7.6a1 1 0 0 1-1-.9L5.5 8.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 10V7a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <span>Basket</span><b id="count">0</b>
     </button>
   </div>
+  <nav class="catnav" aria-label="Shop by category"><div class="wrap" id="catnav"></div></nav>
 </header>
 
-<div class="banner"><img src="img/lamat-logo.webp" alt="LAMAT Boxes and Decor" width="800" height="628"></div>
-
-<section class="hero hero-b">
-  <div class="wrap hero-grid">
-    <div class="hero-copy">
-      <span class="hero-eyebrow">Packaging · Gifts · Decor</span>
-      <h1>Packaging &amp; gifts, <em>beautifully done.</em></h1>
-      <p id="hero-text">Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. Order online and pay with <b>MoMo</b>, <b>card</b> or <b>cash</b>.</p>
-      <div class="hero-actions"><a class="cta" href="#products">Shop now</a><a class="cta alt" id="book-cta" href="#bookings" hidden>Book decor or a picnic</a></div>
-      <div class="search hero-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input id="search" type="search" placeholder="Search bags, boxes, hampers…" aria-label="Search products"></div>
-      <ul class="hero-trust" id="hero-trust"><li>Custom branding</li><li>Gift-ready packing</li><li>MoMo, card or cash</li></ul>
+<section class="deals wrap" aria-label="Featured">
+  <div class="deal-main hero-b">
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <span class="hero-eyebrow">Packaging · Gifts · Decor</span>
+        <h1>Packaging &amp; gifts, <em>beautifully done.</em></h1>
+        <p id="hero-text">Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. Order online and pay with <b>MoMo</b>, <b>card</b> or <b>cash</b>.</p>
+        <div class="hero-actions"><a class="cta" href="#products">Shop now</a><a class="cta alt" id="book-cta" href="#bookings" data-booklink hidden>Book decor or a picnic</a></div>
+        <ul class="hero-trust" id="hero-trust"><li>Custom branding</li><li>Gift-ready packing</li><li>MoMo, card or cash</li></ul>
+      </div>
+      <div class="hero-art" id="hero-art" aria-hidden="true"></div>
     </div>
-    <div class="hero-art" id="hero-art" aria-hidden="true"></div>
   </div>
-</section><div class="ticker" aria-label="What we sell"><div id="ticker"></div></div>
+  <div class="deal-side" id="deal-side"></div>
+</section>
+
+<section class="wrap trust" aria-label="Why shop with us">
+  <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="7" cy="17.5" r="1.8" fill="#fff" stroke="currentColor" stroke-width="1.6"/><circle cx="17" cy="17.5" r="1.8" fill="#fff" stroke="currentColor" stroke-width="1.6"/></svg><span><b id="trust-del">Pickup or delivery</b><small>Collect at the shop or get it delivered</small></span></div>
+  <div><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18" stroke="currentColor" stroke-width="1.8"/></svg><span><b>MoMo, card or cash</b><small>Pay the way that suits you</small></span></div>
+  <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span><b>Custom branding</b><small>Your logo on bags and boxes</small></span></div>
+  <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18l1.2-3.6A7.5 7.5 0 1 1 9 17.6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span><b>Friendly support</b><small>Call or WhatsApp us any time</small></span></div>
+</section>
+
 <main class="wrap">
   <section id="promos" class="promos" hidden aria-label="Promotions"></section>
-  <div class="chips" id="chips"></div>
+  <section id="cats" class="cats" hidden aria-label="Shop by category"></section>
   <div id="products" class="products"><p class="muted center">Loading products…</p></div>
 </main>
+<div class="ticker" aria-label="What we sell"><div id="ticker"></div></div>
 
 <section id="bookings" class="bookings" hidden aria-label="Book a decor or picnic setup"></section>
 
 <section id="about" class="about" hidden aria-label="About us"></section>
 
 <footer class="foot">
-  <div class="wrap foot-inner">
-    <div class="foot-brand"><span id="logo-foot"></span><b id="foot-name"></b></div>
-    <p>Order online, then collect at the shop. Pay with MoMo, card or cash.</p>
-    <div class="socials" id="foot-social"></div>
+  <div class="wrap foot-cols">
+    <div class="foot-col foot-about"><div class="foot-brand"><span id="logo-foot"></span><b id="foot-name"></b></div>
+      <p>Paper bags, gift boxes, hampers and decor setups, packed with care in Ghana. Order online and pay with MoMo, card or cash.</p>
+      <div class="socials" id="foot-social"></div></div>
+    <div class="foot-col"><h4>Shop</h4><ul id="foot-shop"></ul></div>
+    <div class="foot-col"><h4>Services</h4><ul><li><a href="#bookings" data-booklink hidden>Decor &amp; picnic bookings</a></li><li><a href="#products">Custom branded packaging</a></li><li><a href="#products">Gift hampers</a></li></ul></div>
+    <div class="foot-col"><h4>Contact us</h4><ul id="foot-contact"><li>Order online any time</li></ul></div>
   </div>
   <div class="wrap copy">© <span id="year">2026</span> Lamat Boxes and Decor. All rights reserved.</div>
 </footer>

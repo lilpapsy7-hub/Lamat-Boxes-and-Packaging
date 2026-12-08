@@ -181,13 +181,55 @@ async function loadCatalog() {
   $("#foot-name").textContent = catalog.shop_name;
   for (const k of Object.keys(basket)) if (!lineFor(k, 1)) delete basket[k]; // sold out, removed or size gone
   saveBasket();
-  renderHero(); renderPromos(); renderBookings(); renderAbout(); renderChips(); renderProducts(); renderCount();
+  renderHero(); renderPromos(); renderBookings(); renderAbout(); renderChips(); renderDeals(); renderFooter(); renderProducts(); renderCount();
+}
+const categories = () => [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
+function showCategory(c) {
+  filter.category = c; renderChips(); renderProducts();
+  const top = $("#products").getBoundingClientRect().top + scrollY - ($("header.top").offsetHeight + 12);
+  window.scrollTo({ top, behavior: "smooth" });
 }
 function renderChips() {
-  const cats = [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
-  $("#chips").innerHTML = cats.length < 2 ? "" : ["", ...cats].map(c =>
-    `<button data-c="${esc(c)}" class="${c === filter.category ? "on" : ""}">${c ? esc(c) : "Everything"}</button>`).join("");
-  $("#chips").querySelectorAll("button").forEach(b => (b.onclick = () => { filter.category = b.dataset.c; renderChips(); renderProducts(); }));
+  const cats = categories();
+  $("#catnav").innerHTML = [["", "All products"], ...cats.map(c => [c, c])].map(([c, t]) =>
+      `<button data-c="${esc(c)}" class="${c === filter.category ? "on" : ""}">${esc(t)}</button>`).join("")
+    + (bookTypes().length ? `<a href="#bookings" class="nav-book">Decor &amp; picnics</a>` : "")
+    + ((catalog.promos || []).length ? `<a href="#promos">Offers</a>` : "");
+  $("#catnav").querySelectorAll("button").forEach(b => (b.onclick = () => showCategory(b.dataset.c)));
+  // shop by category: one photo per category
+  const tiles = cats.map(c => { const ps = catalog.products.filter(p => p.category === c); return { c, n: ps.length, p: ps.find(p => photoUrl(p.image)) || ps[0] }; });
+  $("#cats").hidden = tiles.length < 2;
+  $("#cats").innerHTML = `<h2 class="sec-title">Shop by category</h2><div class="cat-row">${tiles.map(t => `<button class="cat-tile${t.c === filter.category ? " on" : ""}" data-c="${esc(t.c)}">
+      <span class="ct-ph">${photoUrl(t.p.image) ? `<img src="${esc(photoUrl(t.p.image))}" alt="" loading="lazy">` : iconFor(t.p.name, t.c)}</span><b>${esc(t.c)}</b><small>${t.n} item${t.n === 1 ? "" : "s"}</small></button>`).join("")}
+    ${bookTypes().length ? `<a class="cat-tile" href="#bookings"><span class="ct-ph ct-book">✦</span><b>Decor &amp; picnics</b><small>${bookTypes().length} setups</small></a>` : ""}</div>`;
+  $("#cats").querySelectorAll("button[data-c]").forEach(b => (b.onclick = () => showCategory(b.dataset.c)));
+  // footer shop links
+  $("#foot-shop").innerHTML = cats.map(c => `<li><button data-c="${esc(c)}">${esc(c)}</button></li>`).join("");
+  $("#foot-shop").querySelectorAll("button").forEach(b => (b.onclick = () => showCategory(b.dataset.c)));
+}
+// Side tiles next to the main banner: a featured category and the bookings.
+function renderDeals() {
+  const cats = categories(), tiles = [];
+  const pick = cats.map(c => ({ c, ps: catalog.products.filter(p => p.category === c) })).filter(x => x.ps.some(p => photoUrl(p.image)))
+    .sort((a, b) => Number(Math.max(...b.ps.map(p => Number(minPrice(p))))) - Number(Math.max(...a.ps.map(p => Number(minPrice(p))))));
+  const priceFrom = ps => money(ps.reduce((m, p) => minPrice(p) < m ? minPrice(p) : m, minPrice(ps[0])));
+  if (pick[0]) { const x = pick[0], p = x.ps.find(p => photoUrl(p.image)); tiles.push({ tone: "gold", eyebrow: "Featured", title: x.c, sub: `From ${priceFrom(x.ps)}`, cta: "Shop now", img: photoUrl(p.image), cat: x.c }); }
+  const bt = bookTypes();
+  if (bt.length) tiles.push({ tone: "pink", eyebrow: "New", title: "Decor & picnic setups", sub: `From ${money(bt.reduce((m, t) => toCents(t.price) < m ? toCents(t.price) : m, toCents(bt[0].price)))}`, cta: "Book a date", href: "#bookings", img: "" });
+  else if (pick[1]) { const x = pick[1], p = x.ps.find(p => photoUrl(p.image)); tiles.push({ tone: "pink", eyebrow: "Popular", title: x.c, sub: `From ${priceFrom(x.ps)}`, cta: "Shop now", img: photoUrl(p.image), cat: x.c }); }
+  $("#deal-side").innerHTML = tiles.map(t => `<a class="tile ${t.tone}" href="${t.href || "#products"}" ${t.cat ? `data-c="${esc(t.cat)}"` : ""}>
+      <span class="tl-tx"><small>${esc(t.eyebrow)}</small><b>${esc(t.title)}</b><span>${esc(t.sub)}</span><i>${esc(t.cta)} →</i></span>
+      ${t.img ? `<img src="${esc(t.img)}" alt="" loading="lazy">` : `<span class="tl-art">✦</span>`}</a>`).join("");
+  $("#deal-side").hidden = !tiles.length;
+  document.querySelector(".deals").classList.toggle("solo", !tiles.length);
+  $("#deal-side").querySelectorAll("[data-c]").forEach(a => (a.onclick = e => { e.preventDefault(); showCategory(a.dataset.c); }));
+  if (deliveryOn()) $("#trust-del").textContent = "Delivery available";
+}
+function renderFooter() {
+  const c = contact();
+  $("#foot-contact").innerHTML = [c.phone ? `<li><a href="tel:${esc(c.phone)}">Call ${esc(c.phone)}</a></li>` : "",
+    waNumber() ? `<li><a href="https://wa.me/${waNumber()}" target="_blank" rel="noopener">WhatsApp us</a></li>` : "",
+    `<li>Order online any time</li>`].join("");
 }
 /* ------------------------------------------------------------ promotions */
 // Flyers and videos the owner adds in the staff app. Files must come from the shop's promos storage;
@@ -277,7 +319,20 @@ function renderProducts() {
   const groups = {};
   for (const p of list) (groups[p.category || "Other"] ||= []).push(p);
   const names = Object.keys(groups);
-  $("#products").innerHTML = names.map(g => `${names.length > 1 ? `<h2 class="cat-title">${esc(g)}<small>${groups[g].length} ${groups[g].length === 1 ? "item" : "items"}</small></h2>` : ""}<div class="grid">${groups[g].map(card).join("")}</div>`).join("");
+  const rows = !filter.category && !filter.search.trim() && names.length > 1;
+  const keep = {}; // keep each row's scroll position when the page redraws
+  $("#products").querySelectorAll(".row-scroll").forEach(r => (keep[r.dataset.row] = r.scrollLeft));
+  const n = k => `${k} ${k === 1 ? "item" : "items"}`;
+  $("#products").innerHTML = rows
+    ? names.map(g => `<section class="prow"><div class="row-head"><h2 class="cat-title">${esc(g)}<small>${n(groups[g].length)}</small></h2>
+        <span class="row-ctl"><button class="row-nav" data-dir="-1" aria-label="Scroll left">‹</button><button class="row-nav" data-dir="1" aria-label="Scroll right">›</button><button class="see-all" data-see="${esc(g)}">See all</button></span></div>
+        <div class="row-scroll" data-row="${esc(g)}"><div class="grid rowgrid">${groups[g].map(card).join("")}</div></div></section>`).join("")
+    : `<div class="row-head list-head"><h2 class="cat-title">${filter.search.trim() ? `Results for “${esc(filter.search.trim())}”` : esc(filter.category || "All products")}<small>${n(list.length)}</small></h2>
+        ${filter.category || filter.search.trim() ? `<button class="see-all" id="all-back">‹ All products</button>` : ""}</div><div class="grid">${list.map(card).join("")}</div>`;
+  $("#products").querySelectorAll(".row-scroll").forEach(r => { if (keep[r.dataset.row]) r.scrollLeft = keep[r.dataset.row]; });
+  $("#products").querySelectorAll("[data-see]").forEach(b => (b.onclick = () => showCategory(b.dataset.see)));
+  $("#products").querySelectorAll(".row-nav").forEach(b => (b.onclick = () => { const r = b.closest(".prow").querySelector(".row-scroll"); r.scrollBy({ left: Number(b.dataset.dir) * r.clientWidth * .85, behavior: "smooth" }); }));
+  if ($("#all-back")) $("#all-back").onclick = () => { if (filter.search) { $("#search").value = ""; filter.search = ""; } showCategory(""); };
   $("#products").querySelectorAll("[data-p]").forEach(b => (b.onclick = () => {
     const first = !basket[b.dataset.p];
     setQty(b.dataset.p, (basket[b.dataset.p] || 0) + 1);
@@ -528,7 +583,7 @@ const depOf = t => { const c = toCents(t.deposit); return c && c > 0n ? c : null
 const setupPrice = t => `${t.from ? "<small>from</small> " : ""}${money(toCents(t.price))}`;
 function renderBookings() {
   const list = bookTypes(), el = $("#bookings");
-  $("#book-cta").hidden = !list.length;
+  document.querySelectorAll("[data-booklink]").forEach(e => (e.hidden = !list.length));
   el.hidden = !list.length;
   if (!list.length) { el.innerHTML = ""; return; }
   const groups = {};
