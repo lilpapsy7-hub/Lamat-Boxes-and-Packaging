@@ -920,6 +920,7 @@ function bookingsSheet() {
     <label>Setup name</label><input class="f-name" maxlength="60" value="${esc(t.name || "")}" placeholder="e.g. Romantic picnic for two">
     <div class="row2 tight"><div><label>Type</label><select class="f-group">${SETUP_GROUPS.map(g => `<option ${(t.group || "Decor") === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
       <div><label>Price (GHS)</label><input class="f-price" inputmode="decimal" value="${esc(t.price || "")}" placeholder="500.00"></div></div>
+    <label>Booking fee / deposit (GHS, optional)</label><input class="f-dep" inputmode="decimal" value="${esc(t.deposit || "")}" placeholder="e.g. 300 to secure the date">
     <label class="chk"><input type="checkbox" class="f-from" ${t.from ? "checked" : ""}> Show as a “from” price (final price depends on the details)</label>
     <label>What's included</label><textarea class="f-desc" rows="2" maxlength="240" placeholder="e.g. Rug, cushions, picnic basket, flowers and balloons">${esc(t.desc || "")}</textarea>
     <label>${t.photo_url ? "Change photo" : "Photo"} (optional)</label><input class="f-photo" type="file" accept="image/jpeg,image/png,image/webp">
@@ -950,9 +951,12 @@ function bookingsSheet() {
       if (!name && !price && !q(".f-desc").value.trim() && !q(".f-photo").files[0]) continue; // empty row
       if (!name) return err("Every setup needs a name.");
       if (toCents(price) === null || toCents(price) <= 0n) return err(`Type a price for “${name}”, like 500 or 650.00.`);
+      const deposit = q(".f-dep").value.trim().replace(/^GHS\s*/i, "").replace(/,/g, "");
+      if (deposit && (toCents(deposit) === null || toCents(deposit) <= 0n)) return err(`The deposit for “${name}” should be a number, like 300.`);
+      if (deposit && toCents(deposit) > toCents(price)) return err(`The deposit for “${name}” is more than its price.`);
       const f = q(".f-photo").files[0];
       if (f && f.size > 10 * 1024 * 1024) return err(`The photo for “${name}” is over 10 MB. Please choose a smaller one.`);
-      types.push({ row, f, old, t: { name, group: q(".f-group").value, price, from: q(".f-from").checked, desc: q(".f-desc").value.trim().slice(0, 240),
+      types.push({ row, f, old, t: { name, group: q(".f-group").value, price, deposit, from: q(".f-from").checked, desc: q(".f-desc").value.trim().slice(0, 240),
         hidden: q(".f-hidden").checked, photo_url: old.photo_url || "", photo_path: old.photo_path || "" } });
     }
     const btn = $b("#ok"); btn.disabled = true;

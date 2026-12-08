@@ -524,6 +524,7 @@ function basketWhatsApp() {
 // and the booking is sent to the shop on WhatsApp, where staff confirm availability.
 const bookTypes = () => ((catalog.bookings || {}).types || []).filter(t => t && t.name && toCents(t.price) !== null);
 const setupPhoto = u => typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) ? u : "";
+const depOf = t => { const c = toCents(t.deposit); return c && c > 0n ? c : null; };
 const setupPrice = t => `${t.from ? "<small>from</small> " : ""}${money(toCents(t.price))}`;
 function renderBookings() {
   const list = bookTypes(), el = $("#bookings");
@@ -538,7 +539,7 @@ function renderBookings() {
     ${Object.entries(groups).map(([g, ts]) => `${many ? `<h3 class="bk-group">${esc(g)}</h3>` : ""}<div class="bk-grid">${ts.map(([t, i]) => `<article class="bk-card">
       <div class="bk-ph${setupPhoto(t.photo_url) ? " has-photo" : ""}">${setupPhoto(t.photo_url) ? `<img src="${esc(setupPhoto(t.photo_url))}" alt="${esc(t.name)}" loading="lazy">` : `<span>${esc(t.group || "Setup")}</span>`}</div>
       <div class="bk-body"><h4>${esc(t.name)}</h4>${t.desc ? `<p>${esc(t.desc)}</p>` : ""}
-        <div class="bk-foot"><div class="bk-price">${setupPrice(t)}</div><button class="add" data-book="${i}">Book this setup</button></div></div></article>`).join("")}</div>`).join("")}</div>`;
+        ${depOf(t) ? `<div class="bk-dep">Book with a ${money(depOf(t))} deposit</div>` : ""}<div class="bk-foot"><div class="bk-price">${setupPrice(t)}</div><button class="add" data-book="${i}">Book this setup</button></div></div></article>`).join("")}</div>`).join("")}</div>`;
   el.querySelectorAll("[data-book]").forEach(b => (b.onclick = () => openBooking(Number(b.dataset.book))));
 }
 let bookingIdx = 0;
@@ -565,7 +566,7 @@ function renderBooking() {
     <button class="btn wa" type="submit">${WA_ICON()}Send booking on WhatsApp</button>
     <p class="muted bk-note">We'll reply on WhatsApp to confirm the date and the final price. Your date is reserved once we confirm.</p>
     <button class="btn ghost" type="button" data-close>Back to the shop</button></form>`;
-  const sum = () => { const t = list[Number($("#bt").value)]; $("#bsum").innerHTML = `<b>${setupPrice(t)}</b>${t.desc ? `<span>${esc(t.desc)}</span>` : ""}`; };
+  const sum = () => { const t = list[Number($("#bt").value)]; $("#bsum").innerHTML = `<b>${setupPrice(t)}</b>${t.desc ? `<span>${esc(t.desc)}</span>` : ""}${depOf(t) ? `<span class="bk-dep">Booking deposit: <b>${money(depOf(t))}</b>, paid to secure your date once we confirm. The rest is paid before the setup.</span>` : ""}`; };
   $("#bt").onchange = () => { bookingIdx = Number($("#bt").value); sum(); };
   sum(); wirePanel(); addressAssist($("#bl"));
   $("#bk").onsubmit = e => {
@@ -582,7 +583,7 @@ function renderBooking() {
     localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name: v("nm"), phone: v("ph") }));
     const day = new Date(v("bd") + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     const link = waLink([`Hello ${catalog.shop_name || ""}, I would like to book a setup.`, "",
-      `Setup: ${t.name} (${t.from ? "from " : ""}${money(toCents(t.price))})`, `Date: ${day}`, `Time: ${v("btm")}`, `Location: ${v("bl")}`, `Landmark: ${v("blm")}${pinOf($("#bl")) ? `\nMap: ${pinOf($("#bl"))}` : ""}`,
+      `Setup: ${t.name} (${t.from ? "from " : ""}${money(toCents(t.price))})`, ...(depOf(t) ? [`Booking deposit: ${money(depOf(t))}`] : []), `Date: ${day}`, `Time: ${v("btm")}`, `Location: ${v("bl")}`, `Landmark: ${v("blm")}${pinOf($("#bl")) ? `\nMap: ${pinOf($("#bl"))}` : ""}`,
       ...(v("bgs") ? [`Guests: ${v("bgs")}`] : []), ...(v("bn") ? [`Details: ${v("bn")}`] : []), "", `Name: ${v("nm")}`, `Phone: ${v("ph")}`, "",
       "Please confirm if this date is available. Thank you."].join("\n"));
     if (DEMO) return (err.textContent = "This is the demo shop, so no booking is sent.");

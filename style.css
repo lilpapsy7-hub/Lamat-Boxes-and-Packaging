@@ -507,3 +507,6 @@ main.wrap { position: relative; padding-bottom: 12px; }
 .card.flash { animation: flash 1.6s ease; }
 @keyframes flash { 0%, 60% { box-shadow: 0 0 0 4px var(--pink), 0 18px 34px -18px rgba(214, 8, 94, .6); } 100% { box-shadow: 0 1px 2px rgba(74, 10, 110, .05), 0 10px 24px -16px rgba(74, 10, 110, .28); } }
 .hero-b { overflow: visible !important; overflow-x: clip !important; z-index: 3; }
+.bk-dep { font-size: 13px; font-weight: 600; color: var(--navy); background: #FFF3D6; border-radius: 8px; padding: 5px 9px; align-self: flex-start; }
+.bk-sum .bk-dep { background: #fff; font-weight: 500; }
+.bk-sum .bk-dep b { font: 700 14px var(--text); color: var(--navy); }
