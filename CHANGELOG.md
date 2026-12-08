@@ -1,5 +1,10 @@
 # Changes
 
+## 0.5.2
+- **Signs out by itself after 5 minutes without use.** If nobody types, clicks or moves the mouse for
+  5 minutes, Shop Sales closes any open windows and goes back to the sign-in page, so the next person
+  has to enter their own PIN. Anything not yet paid for in the cart is cleared.
+
 ## 0.5.1
 - The sign-in page no longer writes "Lamat Boxes and Decor" twice. The logo shows the name, with "Welcome back"
   under it.

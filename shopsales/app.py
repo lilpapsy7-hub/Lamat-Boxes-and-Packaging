@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import tkinter as tk
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -43,6 +44,10 @@ def parse_day(text: str) -> date:
         raise ShopError("Dates must look like 2026-12-06.")
 
 
+IDLE_SIGN_OUT_SECONDS = 5 * 60  # sign out after this long with no typing, clicks or mouse movement
+IDLE_CHECK_MS = 5000
+
+
 class ShopApp(tk.Tk):
     def __init__(self, db: ShopDB):
         super().__init__()
@@ -73,6 +78,11 @@ class ShopApp(tk.Tk):
         self._fetching: set = set()
         self.show_start()
         self.after(1500, self._auto_sync)
+        # sign out by itself after a few minutes with nobody using the PC
+        self._last_used = time.monotonic()
+        for seq in ("<KeyPress>", "<ButtonPress>", "<Motion>", "<MouseWheel>"):
+            self.bind_all(seq, self._note_use, add="+")
+        self.after(IDLE_CHECK_MS, self._idle_check)
         if updater.running_as_exe():
             updater.cleanup_old()
             self.after(4000, self._update_timer)
@@ -305,6 +315,35 @@ class ShopApp(tk.Tk):
             c.coords(self._panel, 28, 24)
         c.itemconfigure(self._panel, width=cw, height=ch)
         c.tag_raise(self._panel)
+
+    # ---------- signing out when nobody is using it ----------
+    def _note_use(self, _event=None):
+        self._last_used = time.monotonic()
+
+    def _idle_check(self):
+        try:
+            if self.user is not None and time.monotonic() - self._last_used >= IDLE_SIGN_OUT_SECONDS:
+                self.sign_out_idle()
+        finally:
+            self.after(IDLE_CHECK_MS, self._idle_check)
+
+    def sign_out_idle(self):
+        """Close any open windows and go back to the sign-in page."""
+        def windows(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, tk.Toplevel):
+                    yield child
+                else:
+                    yield from windows(child)
+
+        for w in list(windows(self)):
+                try:
+                    w.grab_release()
+                    w.destroy()
+                except tk.TclError:
+                    pass
+        self.show_start()
+        self.status.set(f"Signed out after {IDLE_SIGN_OUT_SECONDS // 60} minutes without use.")
 
     def show_start(self):
         self.user = None
