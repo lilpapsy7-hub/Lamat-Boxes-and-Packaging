@@ -367,7 +367,7 @@ function card(p) {
   const tone = [...new Set(catalog.products.map(x => x.category || ""))].indexOf(p.category || "") % 2 ? "p" : "b";
   const img = photoUrl(p.image), inBasket = sizes.length ? sizedQty : qty;
   const plus = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
-  return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}"><a class="thumb ${tone}${img ? " has-photo" : ""}" href="${productPath(p)}" data-open="${esc(p.uid)}" aria-label="${esc(p.name)}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
+  return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}"><a class="thumb ${tone}${img ? " has-photo" : ""}" href="${productPath(p)}" data-open="${esc(p.uid)}" aria-label="${esc(p.name)}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" decoding="async" width="300" height="300" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
       ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</a>
     <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>
     ${sizes.length ? `<div class="price">${sizes.length > 1 ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
@@ -714,7 +714,7 @@ const SHARE_IC = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M
 function renderProduct() {
   const p = catalog.products.find(x => x.uid === productUid);
   if (!p) return closePanel();
-  const sz = sizesOf(p), img = photoUrl(p.image_full || p.image) || photoUrl(p.image);
+  const sz = sizesOf(p), img = photoUrl(p.image);
   const size = sz.length ? (sz.find(s => s.name === (ppSize[p.uid] || chosenSize[p.uid])) || sz[0]) : null;
   const unit = size ? toCents(size.price) : toCents(p.price);
   const key = keyOf(p.uid, size ? size.name : ""), inCart = basket[key] || 0;

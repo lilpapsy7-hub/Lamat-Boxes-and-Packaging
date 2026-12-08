@@ -40,7 +40,7 @@ async function productPage(req, url, id, env) {
   const shop = cat.shop_name || "Lamat Boxes and Decor", link = url.origin + canon;
   const sz = sizesOf(p), prices = (sz.length ? sz.map(s => cents(s.price)) : [cents(p.price)]).filter(c => c !== null);
   const low = prices.length ? Math.min(...prices) : 0, high = prices.length ? Math.max(...prices) : 0;
-  const img = photo(p.image_full) || photo(p.image), desc = blurb(p, shop);
+  const img = photo(p.image) || photo(p.image_full), desc = blurb(p, shop);
   const title = `${p.name} · GHS ${ghs(low)}${sz.length > 1 ? "+" : ""} · ${shop}`;
   const ld = {
     "@context": "https://schema.org", "@type": "Product", name: p.name, description: desc, sku: p.uid, url: link,

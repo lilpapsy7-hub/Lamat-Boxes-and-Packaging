@@ -375,6 +375,7 @@ function finishSignIn(rec, pin) {
   if (S.outbox.length) backgroundSync(); // send owner changes that were waiting
   render();
   if (pin) bioOffer(rec, pin);
+  if (rec.data.role === "owner") setTimeout(tidyPhotos, 4000);
 }
 
 /* ------------------------------------------------------------ fingerprint / Face ID sign-in
@@ -1259,11 +1260,12 @@ function aboutSheet() {
       social[k] = v;
     }
     const value = { ...a, ceo_name: $b("#aname").value.trim(), ceo_title: $b("#atitle").value.trim(), ceo_line: $b("#aline").value.trim(), social };
-    const f = $b("#aphoto").files[0];
+    let f = $b("#aphoto").files[0];
     if (f) {
       if (f.size > 10 * 1024 * 1024) return err("That photo is over 10 MB. Please choose a smaller one.");
       const btn = $b("#ok"); btn.disabled = true; btn.textContent = "Uploading…";
       try {
+        f = await prepImage(f, 1200);
         const sg = await media("sign", { type: f.type });
         let put;
         try { put = await fetch(sg.upload_url, { method: "PUT", headers: { "Content-Type": f.type, apikey: ONLINE_KEY }, body: f }); }
@@ -1353,6 +1355,7 @@ function bookingsSheet() {
     try {
       for (const x of types) if (x.f) {
         btn.textContent = "Uploading…";
+        x.f = await prepImage(x.f, 1600);
         const sg = await media("sign", { type: x.f.type });
         let put;
         try { put = await fetch(sg.upload_url, { method: "PUT", headers: { "Content-Type": x.f.type, apikey: ONLINE_KEY }, body: x.f }); }
@@ -1467,6 +1470,49 @@ function wirePromos() {
     renderMain(); backgroundSync();
   }));
 }
+/* ------------------------------------------------------------ lighter photos
+   Phone photos are often 3 to 5 MB. Before a picture goes on the website it is shrunk on this phone, so the
+   website loads fast on mobile data. Videos and GIFs are sent as they are. */
+async function shrinkImage(blob, max, quality) {
+  const bmp = await createImageBitmap(blob);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = "high";
+  g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close && bmp.close();
+  return new Promise(ok => c.toBlob(ok, "image/jpeg", quality));
+}
+async function prepImage(f, max) {
+  if (!f || !/^image\/(jpeg|png|webp)$/.test(f.type)) return f;
+  try {
+    const out = await shrinkImage(f, max, 0.84);
+    return out && out.size < f.size ? new File([out], "photo.jpg", { type: "image/jpeg" }) : f;
+  } catch { return f; }
+}
+// Product photos come from the shop PC at full size. When the owner signs in here, this quietly makes a
+// 900-pixel copy of any product photo that doesn't have one yet; the website then shows the copy.
+let tidying = false;
+async function tidyPhotos() {
+  if (tidying || !navigator.onLine || !ownerToken()) return;
+  tidying = true;
+  try {
+    const { todo = [] } = await media("photo-list", {});
+    for (const t of todo.slice(0, 60)) {
+      try {
+        const r = await fetch(t.url, { mode: "cors", cache: "no-store" });
+        if (!r.ok) continue;
+        const orig = await r.blob();
+        const small = await shrinkImage(orig, 900, 0.82);
+        const send = small && (small.size < orig.size || orig.type !== "image/jpeg") ? small : orig;
+        const sg = await media("photo-sign", { name: t.name });
+        await fetch(sg.upload_url, { method: "PUT", headers: { "Content-Type": "image/jpeg", apikey: ONLINE_KEY }, body: send });
+      } catch (e) { /* try again next sign-in */ }
+    }
+  } catch (e) { /* offline or not the owner */ }
+  tidying = false;
+}
+
 async function media(action, body) {
   let res;
   try {
@@ -1507,11 +1553,12 @@ function promoSheet() {
       if (!/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)[A-Za-z0-9_-]{11}/.test(u)) return err("Paste a YouTube link, like https://youtu.be/abc123XYZ_0");
       savePromo(uid, { ...base, type: "youtube", url: u, path: "" });
     } else {
-      const f = $b("#pfile").files[0];
+      let f = $b("#pfile").files[0];
       if (!f) return err("Choose a picture or video first.");
       if (f.size > MAX_UPLOAD) return err("That file is over 50 MB. For a long video, put it on YouTube and paste the link instead.");
       const btn = $b("#ok"); btn.disabled = true; btn.textContent = "Uploading…";
       try {
+        f = await prepImage(f, 1600);
         const s = await media("sign", { type: f.type });
         let put;
         try { put = await fetch(s.upload_url, { method: "PUT", headers: { "Content-Type": f.type, apikey: ONLINE_KEY }, body: f }); }
