@@ -669,7 +669,7 @@ function renderBookings() {
       ${d.guests ? `<div class="muted">Guests: ${esc(d.guests)}</div>` : ""}
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       <div class="bkcontact"><a href="tel:${esc(c.phone)}">Call ${esc(c.phone)}</a><a href="${esc(waTo(c.phone))}" target="_blank" rel="noopener">WhatsApp</a>${d.source && d.source !== "website" ? `<span class="muted">Booked on ${d.source === "pc" ? "the shop PC" : "a phone"}</span>` : ""}</div>
-      ${dep ? `<div class="sale"><span>Deposit ${moneyNice(dep)}</span>${d.deposit_paid ? `<span class="chip paid">Paid${d.deposit_method ? " · " + esc(d.deposit_method) : ""}</span>` : `<span class="chip due">Not paid yet</span>`}</div>` : ""}
+      ${dep ? `<div class="sale"><span>Deposit ${moneyNice(dep)}</span>${d.deposit_paid ? `<span class="chip paid">Paid${d.deposit_amount && toCents(d.deposit_amount) !== dep ? " " + moneyNice(toCents(d.deposit_amount)) : ""}${d.deposit_method ? " · " + esc(d.deposit_method) : ""}</span>` : `<span class="chip due">Not paid yet</span>`}</div>` : ""}
       ${d.status === "new" ? `<div class="row2"><button class="btn ghost" data-bcancel="${o.uid}">Cancel</button><button class="btn pink" data-bconfirm="${o.uid}">Confirm booking</button></div>`
         : d.status === "confirmed" ? `${dep && !d.deposit_paid ? `<button class="btn pink wide" data-bdep="${o.uid}" style="margin-top:10px">Take deposit (${moneyNice(dep)})</button>` : ""}
           <div class="row2"><button class="btn ghost" data-bcancel="${o.uid}">Cancel</button><button class="btn ${dep && !d.deposit_paid ? "ghost" : "pink"}" data-bdone="${o.uid}">Setup done: take balance</button></div>`
@@ -704,7 +704,7 @@ function renderBookings() {
 // Take the deposit or the balance for a booking: records a normal sale (one "booking" line) and updates the booking.
 function bookingPaySheet(o, part) {
   const d = o.data, dep = toCents(d.deposit || "") ?? 0n, price = toCents(d.price || "") ?? 0n;
-  const paidBefore = d.deposit_paid ? dep : 0n;
+  const paidBefore = d.deposit_paid ? (toCents(d.deposit_amount || "") ?? dep) : 0n;
   const suggest = part === "deposit" ? dep : (price > paidBefore ? price - paidBefore : 0n);
   let method = "Cash";
   const bg = sheet(`<h2>${part === "deposit" ? "Booking deposit" : "Balance for the setup"}</h2>
@@ -729,7 +729,8 @@ function bookingPaySheet(o, part) {
     const rec = recordSale(method, { sub: amt, tax: 0n, total: amt, rate: "0" }, method === "Cash" ? amt : null, method === "Cash" ? 0n : null,
       [`Booking ${d.reference}`, $b("#bref").value.trim()].filter(Boolean).join(" · ").slice(0, 400));
     cart = keep;
-    finish(part === "deposit" ? { deposit_paid: true, deposit_method: method, deposit_sale_uid: rec.uid } : { status: "completed", balance_sale_uid: rec.uid });
+    finish(part === "deposit" ? { deposit_paid: true, deposit_method: method, deposit_amount: fixed(amt), deposit_sale_uid: rec.uid }
+      : { status: "completed", balance_amount: fixed(amt), balance_method: method, balance_sale_uid: rec.uid });
     receiptSheet(rec);
   };
 }
