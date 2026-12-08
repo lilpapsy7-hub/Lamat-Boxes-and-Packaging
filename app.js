@@ -168,9 +168,12 @@ async function loadCatalog() {
   try {
     catalog = DEMO ? DEMO_CATALOG : await call("rest/v1/rpc/shop_catalog");
     catalog.products = (catalog.products || []).filter(p => toCents(p.price) !== null);
-    const catName = {}; // "boxes" and "Boxes" are one category: use the capitalised spelling
-    for (const p of catalog.products) { const k = String(p.category || "").trim().toLowerCase(); if (k && (!catName[k] || /^[A-Z]/.test(p.category.trim()))) catName[k] = p.category.trim().replace(/^./, c => c.toUpperCase()); }
-    for (const p of catalog.products) p.category = catName[String(p.category || "").trim().toLowerCase()] || "";
+    // "boxes", "Boxes", "Paper bag" and "Paper Bags" are one category: show it once, in the plural, like "Paper bags"
+    const catKey = c => String(c || "").trim().toLowerCase().replace(/\s+/g, " ").replace(/(es|s)$/, "");
+    const catName = {}, score = c => (/s$/i.test(c) ? 2 : 0) + (/^[A-Z]/.test(c) ? 1 : 0);
+    for (const p of catalog.products) { const c = String(p.category || "").trim().replace(/\s+/g, " "), k = catKey(c); if (k && (!catName[k] || score(c) > score(catName[k]))) catName[k] = c; }
+    const tidy = c => { c = c.replace(/^./, x => x.toUpperCase()); return c === c.toUpperCase() ? c : c[0] + c.slice(1).replace(/ [A-Z](?=[a-z])/g, x => x.toLowerCase()); };
+    for (const p of catalog.products) p.category = catName[catKey(p.category)] ? tidy(catName[catKey(p.category)]) : "";
   } catch (e) {
     $("#products").innerHTML = `<div class="empty"><h3>We couldn't load the products</h3><p class="muted">${esc(e.message)}</p>
       <button class="btn" style="max-width:220px" onclick="location.reload()">Try again</button></div>`;
@@ -201,7 +204,7 @@ function renderChips() {
   $("#cats").hidden = tiles.length < 2;
   $("#cats").innerHTML = `<h2 class="sec-title">Shop by category</h2><div class="cat-row">${tiles.map(t => `<button class="cat-tile${t.c === filter.category ? " on" : ""}" data-c="${esc(t.c)}">
       <span class="ct-ph">${photoUrl(t.p.image) ? `<img src="${esc(photoUrl(t.p.image))}" alt="" loading="lazy">` : iconFor(t.p.name, t.c)}</span><b>${esc(t.c)}</b><small>${t.n} item${t.n === 1 ? "" : "s"}</small></button>`).join("")}
-    ${bookTypes().length ? `<a class="cat-tile" href="#bookings"><span class="ct-ph ct-book">✦</span><b>Decor &amp; picnics</b><small>${bookTypes().length} setups</small></a>` : ""}</div>`;
+    ${bookTypes().length ? `<a class="cat-tile" href="#bookings"><span class="ct-ph ct-book">${setupPhoto((bookTypes().find(t => setupPhoto(t.photo_url)) || {}).photo_url) ? `<img src="${esc(setupPhoto(bookTypes().find(t => setupPhoto(t.photo_url)).photo_url))}" alt="" loading="lazy">` : setupArt(bookTypes()[0], 91)}</span><b>Decor &amp; picnics</b><small>${bookTypes().length} setups</small></a>` : ""}</div>`;
   $("#cats").querySelectorAll("button[data-c]").forEach(b => (b.onclick = () => showCategory(b.dataset.c)));
   // footer shop links
   $("#foot-shop").innerHTML = cats.map(c => `<li><button data-c="${esc(c)}">${esc(c)}</button></li>`).join("");
@@ -215,11 +218,11 @@ function renderDeals() {
   const priceFrom = ps => money(ps.reduce((m, p) => minPrice(p) < m ? minPrice(p) : m, minPrice(ps[0])));
   if (pick[0]) { const x = pick[0], p = x.ps.find(p => photoUrl(p.image)); tiles.push({ tone: "gold", eyebrow: "Featured", title: x.c, sub: `From ${priceFrom(x.ps)}`, cta: "Shop now", img: photoUrl(p.image), cat: x.c }); }
   const bt = bookTypes();
-  if (bt.length) tiles.push({ tone: "pink", eyebrow: "New", title: "Decor & picnic setups", sub: `From ${money(bt.reduce((m, t) => toCents(t.price) < m ? toCents(t.price) : m, toCents(bt[0].price)))}`, cta: "Book a date", href: "#bookings", img: "" });
+  if (bt.length) tiles.push({ tone: "pink", eyebrow: "New", title: "Decor & picnic setups", sub: `From ${money(bt.reduce((m, t) => toCents(t.price) < m ? toCents(t.price) : m, toCents(bt[0].price)))}`, cta: "Book a date", href: "#bookings", img: setupPhoto((bt.find(t => setupPhoto(t.photo_url)) || {}).photo_url), art: setupArt(bt.find(t => !/picnic/i.test(t.name + t.group)) || bt[0], 90) });
   else if (pick[1]) { const x = pick[1], p = x.ps.find(p => photoUrl(p.image)); tiles.push({ tone: "pink", eyebrow: "Popular", title: x.c, sub: `From ${priceFrom(x.ps)}`, cta: "Shop now", img: photoUrl(p.image), cat: x.c }); }
   $("#deal-side").innerHTML = tiles.map(t => `<a class="tile ${t.tone}" href="${t.href || "#products"}" ${t.cat ? `data-c="${esc(t.cat)}"` : ""}>
       <span class="tl-tx"><small>${esc(t.eyebrow)}</small><b>${esc(t.title)}</b><span>${esc(t.sub)}</span><i>${esc(t.cta)} →</i></span>
-      ${t.img ? `<img src="${esc(t.img)}" alt="" loading="lazy">` : `<span class="tl-art">✦</span>`}</a>`).join("");
+      <span class="tl-ph">${t.img ? `<img src="${esc(t.img)}" alt="" loading="lazy">` : t.art || ""}</span></a>`).join("");
   $("#deal-side").hidden = !tiles.length;
   document.querySelector(".deals").classList.toggle("solo", !tiles.length);
   $("#deal-side").querySelectorAll("[data-c]").forEach(a => (a.onclick = e => { e.preventDefault(); showCategory(a.dataset.c); }));
@@ -353,7 +356,7 @@ function bump() { const b = $("#open-basket"); b.classList.remove("bump"); void 
 
 /* ------------------------------------------------------------ basket & checkout */
 let view = "basket";
-function openPanel(v) { view = v; $(".panel").classList.toggle("wide", v === "checkout"); $("#drawer").hidden = false; document.body.style.overflow = "hidden"; ({ basket: renderBasket, checkout: renderCheckout }[v] || (() => {}))(); }
+function openPanel(v) { view = v; $(".panel").classList.toggle("wide", v === "checkout"); $("#drawer").classList.toggle("page", v === "checkout"); $("#drawer").hidden = false; document.body.style.overflow = "hidden"; ({ basket: renderBasket, checkout: renderCheckout }[v] || (() => {}))(); }
 function closePanel() {
   $("#drawer").hidden = true; document.body.style.overflow = "";
   if (params.has("order")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
@@ -382,15 +385,15 @@ function renderBasket() {
 }
 function renderCheckout() {
   if (!lines().length) return openPanel("basket");
-  $("#panel-title").textContent = "Checkout";
+  $("#panel-title").innerHTML = `<svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>Secure checkout`;
   payOptions(); // settle which payment choice applies before drawing
   const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
   const ls = lines(), count = ls.reduce((n, l) => n + l.qty, 0), opts = payOptions();
   const rider = delivering() && dset().mode === "rider";
-  $("#panel-body").innerHTML = `<form id="co" class="co" novalidate>
+  const wideOpen = matchMedia("(min-width: 901px)").matches || ($("#co .co-sum") || {}).open;
+  $("#panel-body").innerHTML = `<form id="co" class="co" novalidate><div class="co-main">
     <ol class="co-steps" aria-label="Checkout progress"><li class="ok">Basket</li><li class="on">Details</li><li>Confirmation</li></ol>
-    <details class="co-sum"><summary><span>Order summary <small>${count} item${count === 1 ? "" : "s"}</small></span><b>${money(totals(true).total)}</b></summary>
-      <div class="co-items">${ls.map(l => `<div class="co-item"><span class="co-ic">${iconFor(l.p.name, l.p.category)}<i>${l.qty}</i></span><span class="nm">${esc(l.label)}<small>${money(l.price)} each</small></span><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")}</div></details>
+
 
     <section class="co-sec"><h3><i>1</i>${deliveryOn() ? "Delivery or pickup" : "Pickup"}</h3>
       ${deliveryOn() ? `<div class="choice co-choice">
@@ -423,12 +426,16 @@ function renderCheckout() {
       ${PAY_ONLINE_NOW() ? `<p class="co-hint">You'll go to Paystack's secure page to pay with MoMo (MTN, Telecel, AirtelTigo) or card.</p>` : ""}
     </section>
 
+    <button class="btn ghost" type="button" id="back">‹ Back to basket</button></div>
+    <aside class="co-side">    <details class="co-sum" ${wideOpen ? "open" : ""}><summary><span>Order summary <small>${count} item${count === 1 ? "" : "s"}</small></span><b>${money(totals(true).total)}</b></summary>
+      <div class="co-items">${ls.map(l => `<div class="co-item"><span class="co-ic">${photoUrl(l.p.image) ? `<img src="${esc(photoUrl(l.p.image))}" alt="">` : iconFor(l.p.name, l.p.category)}<i>${l.qty}</i></span><span class="nm">${esc(l.label)}<small>${money(l.price)} each</small></span><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")}</div></details>
     <section class="co-sec co-totals">${totalsHtml(true)}</section>
     <div class="co-bar">
       <div class="err" id="err"></div>
       <button class="btn" id="pay" type="submit">${payLabel()}</button>
       <div class="pay-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>${PAY_ONLINE_NOW() ? "Secure payment through Paystack" : "Your details are only used for this order"}</div>
-      </div><button class="btn ghost" type="button" id="back">Back to basket</button></form>`;
+      <ul class="co-trust"><li>Packed with care in Ghana</li><li>We call to confirm every order</li><li>${deliveryOn() ? "Pickup or delivery" : "Pickup at the shop"}</li></ul>
+      </div></aside></form>`;
   $("#back").onclick = () => openPanel("basket");
   addressAssist($("#ad"));
   const rerender = change => {
@@ -525,7 +532,7 @@ function placed(o, name, delivery, momo) {
   const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")
     + (delivery && fee > 0n ? `<div class="line"><div class="nm">Delivery${delivery.area ? ` (${esc(delivery.area)})` : ""}</div><b>${money(fee)}</b></div>` : "");
   basket = {}; saveBasket(); renderProducts(); renderCount();
-  view = "order"; $("#panel-title").textContent = "Order received";
+  view = "order"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#panel-title").textContent = "Order received";
   $("#panel-body").innerHTML = thanksHtml({ name, reference: o.reference, total: o.total, items, mode: momo ? "momo" : "later", delivery, momo,
     method: ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[payMethod] });
   $("#panel-body").scrollTop = 0;
@@ -533,7 +540,7 @@ function placed(o, name, delivery, momo) {
   wirePanel();
 }
 async function showOrder(reference, tries = 0) {
-  view = "order"; $("#drawer").hidden = false; $("#panel-title").textContent = "Your order";
+  view = "order"; $("#drawer").classList.remove("page"); $("#drawer").hidden = false; $("#panel-title").textContent = "Your order";
   if (!tries) $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Checking your payment</h3></div>`;
   let o;
   try { o = await call("functions/v1/shop-orders/status", { reference }); }
@@ -581,6 +588,59 @@ const bookTypes = () => ((catalog.bookings || {}).types || []).filter(t => t && 
 const setupPhoto = u => typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) ? u : "";
 const depOf = t => { const c = toCents(t.deposit); return c && c > 0n ? c : null; };
 const setupPrice = t => `${t.from ? "<small>from</small> " : ""}${money(toCents(t.price))}`;
+/* ------------------------------------------------------------ illustrations for setups that have no photo yet */
+// Drawn in the shop's colours: a picnic, a balloon decor backdrop and a proposal, chosen from the setup's name.
+function balloonCluster(cx, cy, r, seed) {
+  const cols = ["#D6085E", "#F45C9A", "#F6A814", "#FFFFFF", "#7A1FA8", "#FFD27A", "#F7C6DA"];
+  let s = seed, out = "";
+  const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  for (let i = 0; i < 46; i++) {
+    const a = Math.PI * (1.05 + rnd() * .9), d = r * (.96 + rnd() * .2), b = 9 + rnd() * 16;
+    const x = cx + Math.cos(a) * d * 1.18, y = cy + Math.sin(a) * d;
+    const c = cols[Math.floor(rnd() * cols.length)];
+    out += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${b.toFixed(1)}" fill="${c}"/><circle cx="${(x - b * .35).toFixed(1)}" cy="${(y - b * .38).toFixed(1)}" r="${(b * .22).toFixed(1)}" fill="#fff" opacity=".45"/>`;
+  }
+  return out;
+}
+function setupArt(t, i = 0) {
+  const n = `${t.name || ""} ${t.group || ""} ${t.desc || ""}`.toLowerCase();
+  const kind = /propos|marry|romantic|anniversar|valentine/.test(n) && !/picnic/.test(n) ? "love" : /picnic/.test(n) ? "picnic" : "decor";
+  const id = `g${i}${kind}`;
+  if (kind === "picnic") return `<svg class="art" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Picnic setup illustration"><defs>
+      <linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE3C2"/><stop offset="1" stop-color="#FBD0DF"/></linearGradient>
+      <pattern id="${id}c" width="24" height="24" patternUnits="userSpaceOnUse"><rect width="24" height="24" fill="#fff"/><rect width="12" height="12" fill="#F45C9A"/><rect x="12" y="12" width="12" height="12" fill="#F45C9A"/></pattern></defs>
+    <rect width="400" height="300" fill="url(#${id}s)"/><circle cx="320" cy="70" r="34" fill="#FFD27A" opacity=".9"/>
+    <path d="M0 190 Q100 160 200 180 T400 175 V300 H0z" fill="#9FCB7C"/><path d="M0 215 Q120 195 230 210 T400 205 V300 H0z" fill="#86BB63"/>
+    <path d="M40 20 Q120 60 200 22 Q280 60 360 20" fill="none" stroke="#7A1FA8" stroke-width="2"/>
+    ${[60, 100, 140, 180, 220, 260, 300, 340].map((x, k) => `<path d="M${x - 9} ${32 + Math.abs(200 - x) / -10 + 14} l9 18 l9 -18z" fill="${["#D6085E", "#F6A814", "#7A1FA8", "#fff"][k % 4]}"/>`).join("")}
+    <polygon points="70,280 330,280 300,205 100,205" fill="url(#${id}c)" opacity=".95"/>
+    <rect x="135" y="212" width="130" height="10" rx="3" fill="#8A5A3C"/><rect x="145" y="222" width="8" height="26" fill="#6E4630"/><rect x="247" y="222" width="8" height="26" fill="#6E4630"/>
+    <path d="M160 212 q-4 -22 18 -22 h18 q22 0 18 22z" fill="#C98B4E"/><path d="M168 190 q20 -26 40 0" fill="none" stroke="#8A5A3C" stroke-width="4"/>
+    <circle cx="230" cy="204" r="8" fill="#D6085E"/><circle cx="242" cy="206" r="6" fill="#F6A814"/><rect x="214" y="196" width="6" height="16" rx="2" fill="#fff"/>
+    <ellipse cx="95" cy="262" rx="26" ry="14" fill="#7A1FA8"/><ellipse cx="305" cy="262" rx="26" ry="14" fill="#F6A814"/><ellipse cx="200" cy="270" rx="22" ry="11" fill="#fff"/>
+    <g opacity=".9">${balloonCluster(345, 150, 30, 7 + i).replace(/r="([\d.]+)"/g, (m, r) => `r="${(r * .55).toFixed(1)}"`)}</g></svg>`;
+  if (kind === "love") return `<svg class="art" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Proposal setup illustration"><defs>
+      <radialGradient id="${id}b" cx=".5" cy=".4" r=".8"><stop offset="0" stop-color="#5A0884"/><stop offset="1" stop-color="#2A0440"/></radialGradient></defs>
+    <rect width="400" height="300" fill="url(#${id}b)"/>
+    ${Array.from({ length: 22 }, (_, k) => `<circle cx="${(k * 53) % 400}" cy="${(k * 37) % 150 + 10}" r="${k % 3 ? 1.4 : 2.2}" fill="#FFD27A" opacity=".8"/>`).join("")}
+    <circle cx="200" cy="150" r="104" fill="none" stroke="#FFD27A" stroke-width="5"/>
+    <text x="200" y="140" text-anchor="middle" font-family="libre-bodoni, Georgia, serif" font-style="italic" font-size="40" fill="#fff" style="filter:drop-shadow(0 0 6px #F45C9A)">Marry me?</text>
+    ${[[110, 70], [290, 70], [86, 130], [314, 130]].map(([x, y], k) => `<path transform="translate(${x} ${y}) scale(${k < 2 ? 1.3 : 1})" d="M0 8 C-14 -6 -6 -18 0 -10 C6 -18 14 -6 0 8z" fill="${k % 2 ? "#F45C9A" : "#D6085E"}"/><path d="M${x} ${y + 10} q4 30 0 60" stroke="#fff" stroke-width=".8" fill="none" opacity=".6"/>`).join("")}
+    <path d="M0 250 H400 V300 H0z" fill="#3B0659"/>
+    ${[70, 120, 280, 330].map((x, k) => `<rect x="${x - 7}" y="${222 - (k % 2) * 14}" width="14" height="${30 + (k % 2) * 14}" rx="2" fill="#FFF3DC"/><path d="M${x} ${214 - (k % 2) * 14} q5 -8 0 -14 q-5 6 0 14z" fill="#F6A814"/>`).join("")}
+    ${Array.from({ length: 26 }, (_, k) => `<ellipse cx="${60 + (k * 41) % 290}" cy="${262 + (k * 13) % 30}" rx="5" ry="3" fill="${k % 2 ? "#D6085E" : "#F45C9A"}" transform="rotate(${k * 25} ${60 + (k * 41) % 290} ${262 + (k * 13) % 30})"/>`).join("")}</svg>`;
+  return `<svg class="art" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Balloon decor illustration"><defs>
+      <linearGradient id="${id}w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF4F7"/><stop offset="1" stop-color="#F7DCE8"/></linearGradient></defs>
+    <rect width="400" height="300" fill="url(#${id}w)"/><rect y="236" width="400" height="64" fill="#EBC9D8"/>
+    <path d="M110 238 V120 a90 90 0 0 1 180 0 V238z" fill="#fff" stroke="#F3D9E5" stroke-width="2"/>
+    <text x="200" y="138" text-anchor="middle" font-family="libre-bodoni, Georgia, serif" font-style="italic" font-size="25" fill="#D6085E">Happy Birthday</text>
+    ${balloonCluster(200, 160, 118, 3 + i)}
+    <rect x="60" y="196" width="46" height="42" rx="4" fill="#fff" stroke="#F3D9E5" stroke-width="2"/><rect x="292" y="180" width="54" height="58" rx="4" fill="#FFD27A"/>
+    <rect x="170" y="196" width="60" height="42" rx="5" fill="#fff" stroke="#F3D9E5" stroke-width="2"/>
+    <rect x="182" y="174" width="36" height="22" rx="4" fill="#F45C9A"/><rect x="188" y="160" width="24" height="14" rx="3" fill="#fff"/><rect x="198" y="148" width="3" height="12" fill="#F6A814"/>
+    <path d="M70 196 q10 -18 24 -4 q8 -14 18 4z" fill="#D6085E" opacity=".8"/></svg>`;
+}
+
 function renderBookings() {
   const list = bookTypes(), el = $("#bookings");
   document.querySelectorAll("[data-booklink]").forEach(e => (e.hidden = !list.length));
@@ -591,15 +651,15 @@ function renderBookings() {
   const many = Object.keys(groups).length > 1;
   el.innerHTML = `<div class="wrap"><div class="bk-head"><span class="eyebrow">Decor &amp; picnics</span><h2>Book a setup</h2>
       <p>${esc((catalog.bookings || {}).intro || "Birthdays, proposals, picnics and every celebration in between. Choose a setup, pick your date, and we'll take care of the rest.")}</p></div>
-    ${Object.entries(groups).map(([g, ts]) => `${many ? `<h3 class="bk-group">${esc(g)}</h3>` : ""}<div class="bk-grid">${ts.map(([t, i]) => `<article class="bk-card">
-      <div class="bk-ph${setupPhoto(t.photo_url) ? " has-photo" : ""}">${setupPhoto(t.photo_url) ? `<img src="${esc(setupPhoto(t.photo_url))}" alt="${esc(t.name)}" loading="lazy">` : `<span>${esc(t.group || "Setup")}</span>`}</div>
+    ${[["", Object.values(groups).flat()]].map(([g, ts]) => `<div class="bk-grid">${ts.map(([t, i]) => `<article class="bk-card">${many && t.group ? `<span class="bk-tag">${esc(t.group)}</span>` : ""}
+      <div class="bk-ph${setupPhoto(t.photo_url) ? " has-photo" : ""}">${setupPhoto(t.photo_url) ? `<img src="${esc(setupPhoto(t.photo_url))}" alt="${esc(t.name)}" loading="lazy">` : setupArt(t, i)}</div>
       <div class="bk-body"><h4>${esc(t.name)}</h4>${t.desc ? `<p>${esc(t.desc)}</p>` : ""}
         ${depOf(t) ? `<div class="bk-dep">Book with a ${money(depOf(t))} deposit</div>` : ""}<div class="bk-foot"><div class="bk-price">${setupPrice(t)}</div><button class="add" data-book="${i}">Book this setup</button></div></div></article>`).join("")}</div>`).join("")}</div>`;
   el.querySelectorAll("[data-book]").forEach(b => (b.onclick = () => openBooking(Number(b.dataset.book))));
 }
 let bookingIdx = 0;
 function openBooking(i) {
-  bookingIdx = i; view = "booking"; $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  bookingIdx = i; view = "booking"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
   renderBooking();
 }
 function renderBooking() {
@@ -660,6 +720,42 @@ function renderBooking() {
 // Suggestions come from OpenStreetMap (Photon), limited to Ghana. "Use my location" asks the phone for its position,
 // looks up the nearest address, and adds a Google Maps pin so the rider can find the exact spot.
 const GH_BOX = "-3.26,4.74,1.2,11.17";
+// Google Maps: the map preview works without a key. With a browser key (restricted to the shop's web address),
+// the address suggestions also come from Google Places instead of OpenStreetMap.
+const GOOGLE_MAPS_KEY = "";
+let gmLoading = null;
+function loadGoogle() {
+  if (!GOOGLE_MAPS_KEY) return Promise.reject(new Error("no key"));
+  return (gmLoading ||= new Promise((ok, no) => {
+    window.__gmReady = () => ok(window.google);
+    const sc = document.createElement("script");
+    sc.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(GOOGLE_MAPS_KEY)}&loading=async&libraries=places&region=GH&callback=__gmReady`;
+    sc.async = true; sc.onerror = () => { gmLoading = null; no(new Error("load failed")); };
+    document.head.append(sc);
+  }));
+}
+let gmToken = null;
+async function googleSuggest(q) {
+  const g = await loadGoogle();
+  const { AutocompleteSuggestion, AutocompleteSessionToken } = await g.maps.importLibrary("places");
+  gmToken ||= new AutocompleteSessionToken();
+  const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({ input: q, sessionToken: gmToken, includedRegionCodes: ["gh"], locationBias: { lat: 5.6, lng: -0.19 } });
+  return suggestions.filter(x => x.placePrediction).slice(0, 6).map(x => ({ label: x.placePrediction.text.toString(), pred: x.placePrediction }));
+}
+async function googlePlace(pred) {
+  const place = pred.toPlace();
+  await place.fetchFields({ fields: ["formattedAddress", "location", "displayName"] });
+  gmToken = null; // a pick ends the session
+  const name = place.displayName && !String(place.formattedAddress || "").startsWith(place.displayName) ? `${place.displayName}, ` : "";
+  return { label: name + (place.formattedAddress || ""), lat: place.location.lat(), lon: place.location.lng() };
+}
+async function googleReverse(lat, lon) {
+  const g = await loadGoogle();
+  const { Geocoder } = await g.maps.importLibrary("geocoding");
+  const { results } = await new Geocoder().geocode({ location: { lat, lng: lon } });
+  return (results[0] || {}).formatted_address || "";
+}
+const pinCoords = pin => { const m = /q=(-?[\d.]+),(-?[\d.]+)/.exec(pin || ""); return m ? [m[1], m[2]] : null; };
 const pinOf = el => el.dataset.pin || "";
 const pinLink = (lat, lon) => `https://maps.google.com/?q=${Number(lat).toFixed(6)},${Number(lon).toFixed(6)}`;
 function withPin(el, max = 300, landmark = "") { // the address text, landmark and map pin, within max characters
@@ -680,7 +776,12 @@ function addressAssist(el) {
   const note = document.createElement("div"); note.className = "addr-pin";
   el.after(box); box.after(loc); loc.after(note);
   el.addEventListener("pinrefresh", () => showPin());
-  const showPin = () => { note.innerHTML = pinOf(el) ? `📍 Map pin added. <a href="${esc(pinOf(el))}" target="_blank" rel="noopener">Check it on the map</a>` : ""; };
+  const showPin = () => {
+    const c = pinCoords(pinOf(el));
+    note.innerHTML = c ? `<div class="gmap"><iframe title="Your location on Google Maps" loading="lazy" referrerpolicy="no-referrer-when-downgrade"
+        src="https://maps.google.com/maps?q=${c[0]},${c[1]}&z=17&output=embed"></iframe></div>
+      <div class="gmap-row"><span>📍 Pinned on Google Maps</span><a href="${esc(pinOf(el))}" target="_blank" rel="noopener">Open in Google Maps</a></div>` : "";
+  };
   let timer, seq = 0;
   el.addEventListener("input", () => {
     if (el.dataset.pin && el.dataset.pinFor !== el.value) { delete el.dataset.pin; showPin(); }
@@ -690,17 +791,25 @@ function addressAssist(el) {
     timer = setTimeout(async () => {
       const mine = ++seq;
       try {
-        const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`);
-        const out = await r.json();
+        let list, google = false;
+        try { list = await googleSuggest(q); google = true; } catch (e) {
+          const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`);
+          const out = await r.json();
+          list = (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c);
+        }
         if (mine !== seq) return;
-        const list = (out.features || []).map(f => ({ label: placeLabel(f), c: f.geometry && f.geometry.coordinates })).filter(x => x.label && x.c);
-        box.innerHTML = list.map((x, i) => `<button type="button" data-i="${i}">${esc(x.label)}</button>`).join("");
+        box.innerHTML = list.map((x, i) => `<button type="button" data-i="${i}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="9.5" r="2.5" fill="currentColor"/></svg>${esc(x.label)}</button>`).join("")
+          + (google && list.length ? `<div class="addr-by">Powered by Google</div>` : "");
         box.hidden = !list.length;
-        box.querySelectorAll("button").forEach(b => (b.onmousedown = b.onclick = e => {
+        box.querySelectorAll("button").forEach(b => (b.onmousedown = b.onclick = async e => {
           e.preventDefault();
           const x = list[b.dataset.i];
-          el.value = x.label; el.dataset.pin = pinLink(x.c[1], x.c[0]); el.dataset.pinFor = el.value;
-          box.hidden = true; showPin(); el.focus();
+          box.hidden = true; el.value = x.label;
+          let lat, lon;
+          if (x.pred) { try { const pl = await googlePlace(x.pred); el.value = pl.label || x.label; lat = pl.lat; lon = pl.lon; } catch (err) {} }
+          else [lon, lat] = x.c;
+          if (lat != null) { el.dataset.pin = pinLink(lat, lon); el.dataset.pinFor = el.value; }
+          showPin(); el.focus();
         }));
       } catch (e) { box.hidden = true; }
     }, 350);
@@ -712,11 +821,13 @@ function addressAssist(el) {
     navigator.geolocation.getCurrentPosition(async pos => {
       const { latitude: lat, longitude: lon } = pos.coords;
       let label = "";
-      try {
-        const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en`);
-        const f = ((await r.json()).features || [])[0];
-        if (f) label = placeLabel(f);
-      } catch (e) {}
+      try { label = await googleReverse(lat, lon); } catch (e) {
+        try {
+          const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en`);
+          const f = ((await r.json()).features || [])[0];
+          if (f) label = placeLabel(f);
+        } catch (e2) {}
+      }
       const typed = el.value.trim();
       el.value = typed && !el.dataset.pin ? typed : label || typed || "My current location";
       el.dataset.pin = pinLink(lat, lon); el.dataset.pinFor = el.value;
