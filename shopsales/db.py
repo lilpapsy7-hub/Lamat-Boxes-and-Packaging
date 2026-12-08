@@ -83,6 +83,13 @@ CREATE TABLE IF NOT EXISTS debt_payments (
     device          TEXT NOT NULL DEFAULT '',
     lseq            INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS bookings (
+    uid         TEXT PRIMARY KEY,
+    updated_at  TEXT NOT NULL DEFAULT '',
+    device      TEXT NOT NULL DEFAULT '',
+    lseq        INTEGER NOT NULL DEFAULT 0,
+    data        TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS web_orders (
     uid         TEXT PRIMARY KEY,
     updated_at  TEXT NOT NULL DEFAULT '',
@@ -94,11 +101,14 @@ CREATE TABLE IF NOT EXISTS web_orders (
 
 DEFAULT_SETTINGS = {"shop_name": "My Shop", "tax_rate": "10", "low_stock": "5", "staff_discounts": "1",
                     "receipt_footer": "Thank you for shopping with us!"}
-SYNCED_SETTINGS = ("shop_name", "tax_rate", "delivery", "low_stock", "staff_discounts", "receipt_footer")
-JSON_SETTINGS = ("delivery",)  # kept as text here, sent as an object (the phone app and website read it)
+SYNCED_SETTINGS = ("shop_name", "tax_rate", "delivery", "low_stock", "staff_discounts", "receipt_footer", "bookings")
+JSON_SETTINGS = ("delivery", "bookings")  # kept as text here, sent as an object (the phone app and website read it)
 
 # Delivery: a sale line with this product_uid is a delivery fee, not a product. It isn't taxed.
 DELIVERY_UID = "delivery"
+# A sale line with this product_uid is money for a decor or picnic booking (deposit or balance). Not taxed either.
+BOOKING_UID = "booking"
+BOOKING_STATUSES = {"new": "New", "confirmed": "Confirmed", "completed": "Done", "cancelled": "Cancelled"}
 DELIVERY_MODES = {
     "off": "No delivery, pickup only",
     "areas": "A fee for each area",
@@ -278,6 +288,11 @@ class CartLine:
     def is_delivery(self) -> bool:
         return self.product_uid == DELIVERY_UID
 
+    @property
+    def is_fee(self) -> bool:
+        """Delivery fees and booking payments: added to the total as they are, without tax or discount."""
+        return self.product_uid in (DELIVERY_UID, BOOKING_UID)
+
 
 def delivery_line(fee: str, area: str = "") -> CartLine:
     value = parse_money(fee, "The delivery fee")
@@ -288,7 +303,7 @@ def delivery_line(fee: str, area: str = "") -> CartLine:
 
 
 def goods_total(cart) -> Decimal:
-    return sum((l.line_total for l in cart if not l.is_delivery), Decimal("0.00")).quantize(CENT, ROUND_HALF_UP)
+    return sum((l.line_total for l in cart if not l.is_fee), Decimal("0.00")).quantize(CENT, ROUND_HALF_UP)
 
 
 def parse_discount(text, cart) -> Decimal:
@@ -320,8 +335,14 @@ def cart_totals(cart, tax_rate: Decimal, discount: Decimal | str = Decimal("0.00
     goods = goods_total(cart)
     taxable = goods - discount
     tax = (taxable * Decimal(tax_rate) / 100).quantize(CENT, ROUND_HALF_UP)
-    fees = sum((l.line_total for l in cart if l.is_delivery), Decimal("0.00")).quantize(CENT, ROUND_HALF_UP)
+    fees = sum((l.line_total for l in cart if l.is_fee), Decimal("0.00")).quantize(CENT, ROUND_HALF_UP)
     return goods + fees, tax, taxable + tax + fees
+
+
+def _plain(value: Decimal) -> str:
+    """Money as the website writes it: 950 or 12.50."""
+    value = Decimal(value).quantize(CENT, ROUND_HALF_UP)
+    return str(value.quantize(Decimal(1))) if value == value.to_integral() else str(value)
 
 
 def customer_key(name: str, phone: str) -> str:
@@ -796,7 +817,7 @@ class ShopDB:
             marks = ",".join("?" * len(ids))
             totals: dict[str, list] = {}
             for r in self.conn.execute(f"SELECT name, quantity, line_total FROM sale_items WHERE sale_id IN ({marks})"
-                                         " AND COALESCE(product_uid, '') != 'delivery'", ids):
+                                         " AND COALESCE(product_uid, '') NOT IN ('delivery', 'booking')", ids):
                 entry = totals.setdefault(r["name"], [0, Decimal("0.00")])
                 entry[0] += r["quantity"]
                 entry[1] += Decimal(r["line_total"])
@@ -859,6 +880,8 @@ class ShopDB:
                                  {"sizes": json.loads(r["sizes"] or "[]")}))
         for r in q("SELECT * FROM web_orders WHERE lseq > ?", (after_lseq,)):
             out.append(self._rec("web_order", r["uid"], r, json.loads(r["data"])))
+        for r in q("SELECT * FROM bookings WHERE lseq > ?", (after_lseq,)):
+            out.append(self._rec("booking", r["uid"], r, json.loads(r["data"])))
         for r in q("""SELECT s.*, st.name AS staff_name FROM sales s JOIN staff st ON st.id = s.staff_id
                       WHERE s.lseq > ?""", (after_lseq,)).fetchall():
             data = {k: r[k] for k in ("created_at", "staff_uid", "staff_name", "subtotal", "tax_rate", "tax",
@@ -886,7 +909,7 @@ class ShopDB:
     def merge(self, records: list[dict]) -> int:
         """Bring in records from other PCs. The newest change to each record wins.
         Returns how many records changed something here."""
-        order = {"setting": 0, "staff": 1, "product": 2, "sale": 3, "web_order": 4, "debt_payment": 5}
+        order = {"setting": 0, "staff": 1, "product": 2, "sale": 3, "web_order": 4, "debt_payment": 5, "booking": 6}
         changed = 0
         with self.conn:
             for rec in sorted(records, key=lambda r: order.get(r.get("kind"), 9)):
@@ -1110,6 +1133,175 @@ class ShopDB:
 
     def total_owed(self) -> Decimal:
         return sum((p["balance"] for p in self.debtors()), Decimal("0.00"))
+
+    # ---------- decor and picnic setups, and bookings for them ----------
+    def setups(self, include_hidden: bool = True) -> list[dict]:
+        """The setups from the shared "bookings" setting: {name, group, price, from, deposit, desc, hidden, ...}."""
+        try:
+            value = json.loads(self.get_setting("bookings") or "{}")
+        except ValueError:
+            return []
+        types = value.get("types") if isinstance(value, dict) else None
+        out = [t for t in (types or []) if isinstance(t, dict) and str(t.get("name", "")).strip()]
+        return out if include_hidden else [t for t in out if not t.get("hidden")]
+
+    def save_setup(self, index: int | None, name: str, group: str, price: str, from_price: bool, deposit: str,
+                   desc: str, hidden: bool):
+        """Add a setup (index None) or change one. Photos and anything else the website keeps are left alone."""
+        name = " ".join(name.split())
+        if not name:
+            raise ShopError("Type the setup's name.")
+        value_price = parse_money(price, "The price")
+        value_deposit = parse_money(deposit, "The booking fee") if str(deposit).strip() else Decimal("0.00")
+        if value_deposit > value_price:
+            raise ShopError("The booking fee can't be more than the price.")
+        try:
+            value = json.loads(self.get_setting("bookings") or "{}")
+        except ValueError:
+            value = {}
+        if not isinstance(value, dict):
+            value = {}
+        types = [t for t in value.get("types") or [] if isinstance(t, dict)]
+        if any(i != index and str(t.get("name", "")).lower() == name.lower() for i, t in enumerate(types)):
+            raise ShopError(f"There is already a setup called {name}.")
+        entry = types[index] if index is not None else {"photo_url": "", "photo_path": ""}
+        entry.update(name=name, group=group.strip() or "Decor", price=_plain(value_price), deposit=_plain(value_deposit),
+                     desc=desc.strip(), hidden=bool(hidden), **{"from": bool(from_price)})
+        if index is None:
+            types.append(entry)
+        value["types"] = types
+        self.set_setting("bookings", json.dumps(value))
+
+    def remove_setup(self, index: int):
+        value = json.loads(self.get_setting("bookings") or "{}")
+        types = value.get("types") or []
+        del types[index]
+        value["types"] = types
+        self.set_setting("bookings", json.dumps(value))
+
+    def _merge_booking(self, rec) -> bool:
+        row = self.conn.execute("SELECT * FROM bookings WHERE uid = ?", (rec["uid"],)).fetchone()
+        if not self._newer(rec, row):
+            return False
+        self.conn.execute("INSERT OR REPLACE INTO bookings(uid, updated_at, device, lseq, data) VALUES (?,?,?,?,?)",
+                          (rec["uid"], rec["updated_at"], rec["device"], self._next_lseq(), json.dumps(rec["data"])))
+        return True
+
+    def list_bookings(self, upcoming_only: bool = False, today: date | None = None) -> list[dict]:
+        """Soonest first. upcoming_only: from today on, and not done or cancelled."""
+        today = today or date.today()
+        out = [dict(json.loads(r["data"]), uid=r["uid"]) for r in self.conn.execute("SELECT * FROM bookings")]
+        if upcoming_only:
+            out = [b for b in out if str(b.get("date", "")) >= today.isoformat()
+                   and b.get("status") not in ("completed", "cancelled")]
+        return sorted(out, key=lambda b: (str(b.get("date", "")), str(b.get("time", "")), str(b.get("reference", ""))))
+
+    def new_bookings(self) -> int:
+        return sum(1 for b in self.list_bookings() if b.get("status") == "new")
+
+    def get_booking(self, uid: str) -> dict:
+        row = self.conn.execute("SELECT data FROM bookings WHERE uid = ?", (uid,)).fetchone()
+        if row is None:
+            raise ShopError("That booking isn't here.")
+        return dict(json.loads(row["data"]), uid=uid)
+
+    def _save_booking(self, uid: str, data: dict, new: bool = False):
+        data = {k: v for k, v in data.items() if k != "uid"}
+        if new:
+            self.conn.execute("INSERT INTO bookings(uid, data) VALUES (?, ?)", (uid, json.dumps(data)))
+        else:
+            self.conn.execute("UPDATE bookings SET data = ? WHERE uid = ?", (json.dumps(data), uid))
+        self._touch("bookings", uid, "uid")
+
+    def add_booking(self, staff: Staff, setup: str, day: str, time: str, name: str, phone: str,
+                    location: str = "", guests: str = "", note: str = "", price: str = "") -> dict:
+        """A booking taken in the shop or on the phone. The price is the setup's unless typed."""
+        found = [t for t in self.setups() if t["name"] == setup]
+        if not found:
+            raise ShopError("Pick a setup.")
+        t = found[0]
+        try:
+            when = date.fromisoformat(day)
+        except (TypeError, ValueError):
+            raise ShopError("Pick the day of the booking.")
+        if when < date.today():
+            raise ShopError("That day has already passed.")
+        time = time.strip()
+        if time:
+            try:
+                time = datetime.strptime(time.replace(".", ":"), "%H:%M").strftime("%H:%M")
+            except ValueError:
+                raise ShopError("Type the time like 14:30, or leave it empty.")
+        if not " ".join(name.split()):
+            raise ShopError("Type the customer's name.")
+        if not phone.strip():
+            raise ShopError("Type the customer's phone number, so you can confirm with them.")
+        value = parse_money(price, "The price") if str(price).strip() else Decimal(str(t.get("price") or "0"))
+        ref = "BK" + secrets.token_hex(5).upper()
+        data = {"reference": ref, "created_at": datetime.now().isoformat(timespec="seconds"),
+                "setup": t["name"], "group": t.get("group", ""), "price": _plain(value),
+                "from": bool(t.get("from")) and not str(price).strip(),
+                "deposit": _plain(Decimal(str(t.get("deposit") or "0"))), "date": when.isoformat(), "time": time,
+                "location": location.strip(), "landmark": "", "map": "", "guests": guests.strip(),
+                "customer": {"name": " ".join(name.split()), "phone": phone.strip(), "note": note.strip()},
+                "status": "confirmed", "deposit_paid": False, "deposit_method": "", "deposit_sale_uid": "",
+                "balance_sale_uid": "", "handled_by": staff.name,
+                "handled_at": datetime.now().isoformat(timespec="seconds"), "source": "pc"}
+        with self.conn:
+            self._save_booking(ref.lower(), data, new=True)
+        return dict(data, uid=ref.lower())
+
+    def set_booking_status(self, uid: str, status: str, by: Staff):
+        if status not in BOOKING_STATUSES:
+            raise ShopError("Unknown booking status.")
+        b = self.get_booking(uid)
+        if b.get("status") == "cancelled" and status != "cancelled":
+            raise ShopError("This booking was cancelled.")
+        b.update(status=status, handled_by=by.name, handled_at=datetime.now().isoformat(timespec="seconds"))
+        with self.conn:
+            self._save_booking(uid, b)
+
+    @staticmethod
+    def booking_paid(b: dict) -> Decimal:
+        return sum((Decimal(str(b.get(k) or "0")) for k in ("deposit_amount", "balance_amount")), Decimal("0.00"))
+
+    @staticmethod
+    def booking_label(b: dict) -> str:
+        try:
+            day = date.fromisoformat(str(b.get("date"))).strftime("%a %d %b")
+        except ValueError:
+            day = str(b.get("date", ""))
+        return f"{b.get('setup', 'Booking')} ({day})"
+
+    def pay_booking(self, uid: str, staff: Staff, part: str, amount: str, method: str,
+                    cash_given: str | None = None, reference: str = "") -> int:
+        """Take the booking fee (part 'deposit') or the rest (part 'balance'). Saved as a normal sale, so it
+        shows in reports on every PC and phone. Returns the sale id."""
+        b = self.get_booking(uid)
+        if b.get("status") == "cancelled":
+            raise ShopError("This booking was cancelled.")
+        if part == "deposit" and (b.get("deposit_paid") or b.get("deposit_sale_uid")):
+            raise ShopError("The booking fee for this booking has already been paid.")
+        if part == "balance" and b.get("balance_sale_uid"):
+            raise ShopError("This booking has already been paid in full.")
+        value = parse_money(amount, "The amount")
+        if value <= 0:
+            raise ShopError("Type the amount they are paying.")
+        line = CartLine(None, f"{'Deposit' if part == 'deposit' else 'Balance'}: {self.booking_label(b)}",
+                        value, 1, BOOKING_UID)
+        ref = " · ".join(x for x in (f"Booking {b.get('reference', '')}", reference.strip()) if x)
+        sale_id = self.record_sale(staff, [line], method, cash_given, ref)
+        with self.conn:
+            sale_uid = self.conn.execute("SELECT uid FROM sales WHERE id = ?", (sale_id,)).fetchone()["uid"]
+            if part == "deposit":
+                b.update(deposit_paid=True, deposit_method=method, deposit_sale_uid=sale_uid, deposit_amount=_plain(value))
+                if b.get("status") == "new":
+                    b["status"] = "confirmed"
+            else:
+                b.update(balance_sale_uid=sale_uid, balance_amount=_plain(value), balance_method=method)
+            b.update(handled_by=staff.name, handled_at=datetime.now().isoformat(timespec="seconds"))
+            self._save_booking(uid, b)
+        return sale_id
 
     # ---------- website orders (placed on the customer website; handled here or on a phone) ----------
     def _merge_web_order(self, rec) -> bool:

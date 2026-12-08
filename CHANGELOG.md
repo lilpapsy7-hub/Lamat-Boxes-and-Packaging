@@ -1,5 +1,18 @@
 # Changes
 
+## 0.4.0
+- **Bookings for decor and picnic setups**, shared with the website and the phone app. The new Bookings tab
+  lists upcoming bookings with the day, time, setup, customer and what they've paid. Click one to see the
+  full details (place, landmark, a Google Maps link, guests, note), then take the booking fee, take the balance,
+  confirm, mark it done or cancel it.
+- **+ New booking** takes a booking in the shop: pick the setup, the day and time, the customer's details,
+  and take the booking fee straight away if they're paying now.
+- Booking fees and balances are saved as sales, so they show in reports and the daily close with how they were
+  paid. They aren't taxed, and they don't count as best-selling products.
+- A card pops up when a booking comes in from the website, and the tab shows how many are new.
+- **Setups and prices** (owner): add or change setups, their price ("from" prices too), booking fee,
+  description, and hide ones you're not offering. Changes show on the website.
+
 ## 0.3.2
 - **Copyright notice:** "© 2026 Lamat Boxes and Decor. All rights reserved." on the sign-in screen and in
   Settings, in the Windows .exe's file details (right-click > Properties > Details) and in the Mac app's

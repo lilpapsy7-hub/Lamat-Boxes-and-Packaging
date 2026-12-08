@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .db import (CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMENT_METHODS, CartLine, NeedsOnlineSignIn,
+from .db import (BOOKING_STATUSES, CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMENT_METHODS, CartLine, NeedsOnlineSignIn,
                  Product, ShopDB, ShopError, Staff, cart_totals, delivery_line, money, parse_discount, parse_money,
                  period_range)
 from . import receipt as receipts
@@ -461,6 +461,8 @@ class MainScreen(ttk.Frame):
         tabs.add(self.mine, text="  My sales  ")
         self.orders = OrdersTab(tabs, app, self)
         tabs.add(self.orders, text="  Website orders  ")
+        self.bookings = BookingsTab(tabs, app, self)
+        tabs.add(self.bookings, text="  Bookings  ")
         self.customers = CustomersTab(tabs, app)
         tabs.add(self.customers, text="  Customers who owe  ")
         if app.user.is_owner:
@@ -505,10 +507,13 @@ class MainScreen(ttk.Frame):
             return  # still building the screen
         n = self.app.db.new_web_orders()
         self.tabs.tab(self.orders, text=f"  Website orders ({n})  " if n else "  Website orders  ")
+        nb = self.app.db.new_bookings()
+        self.tabs.tab(self.bookings, text=f"  Bookings ({nb})  " if nb else "  Bookings  ")
         if n > self.seen_new:
             self.app.status.set(f"New website order! {n} waiting in the Website orders tab.")
         self.seen_new = n
         self.announce_orders()
+        self.announce_bookings()
 
     def announce_orders(self):
         """Pop up each new website order once, on every PC, whoever is signed in."""
@@ -525,6 +530,29 @@ class MainScreen(ttk.Frame):
             return
         db.set_local("announced_orders", _json.dumps(([o["uid"] for o in new] + list(seen))[:300]))
         OrderPopup.show(self.app, fresh, self.open_order)
+
+    def announce_bookings(self):
+        """A card in the corner for each new website booking, once on each PC."""
+        import json as _json
+        db = self.app.db
+        new = [b for b in db.list_bookings() if b.get("status") == "new"]
+        raw = db.get_local("announced_bookings")
+        if not raw:
+            db.set_local("announced_bookings", _json.dumps([b["uid"] for b in new]))
+            return
+        seen = set(_json.loads(raw))
+        fresh = [b for b in new if b["uid"] not in seen]
+        if fresh:
+            db.set_local("announced_bookings", _json.dumps(([b["uid"] for b in new] + list(seen))[:300]))
+            BookingPopup(self.app, fresh, self.open_booking)
+
+    def open_booking(self, uid: str):
+        self.tabs.select(self.bookings)
+        self.bookings.show_all.set(True)
+        self.bookings.refresh()
+        if self.bookings.table.exists(uid):
+            self.bookings.table.selection_set(uid)
+            self.bookings.table.see(uid)
 
     def open_order(self, uid: str):
         self.tabs.select(self.orders)
@@ -1474,6 +1502,503 @@ class DebtPaymentDialog(simpledialog.Dialog):
 
     def apply(self):
         self.result = (self.amount.get().strip(), self.method.get(), self.note.get().strip())
+
+
+# ---------------------------------------------------------------- decor and picnic bookings
+def _day_label(iso: str) -> str:
+    try:
+        return date.fromisoformat(str(iso)).strftime("%a %d %b %Y")
+    except ValueError:
+        return str(iso)
+
+
+def _fee(t: dict) -> str:
+    price = money(Decimal(str(t.get("price") or "0")))
+    return ("from " if t.get("from") else "") + price
+
+
+def booking_card(parent, b: dict, wrap: int, db: ShopDB) -> tk.Frame:
+    """A booking as a Lamat card. Colours set by hand (Mac dark mode)."""
+    c = b.get("customer", {}) or {}
+    body = tk.Frame(parent, bg=WHITE, padx=16, pady=12)
+    when = _day_label(b.get("date", "")) + (f" at {b['time']}" if b.get("time") else "")
+    tk.Label(body, text=when, bg=WHITE, fg=theme.INK, font=(theme.HEAD, 13, "bold"), wraplength=wrap,
+             justify="left").pack(anchor="w")
+    chips = tk.Frame(body, bg=WHITE)
+    chips.pack(anchor="w", pady=(6, 6))
+    status = b.get("status", "new")
+    colours = {"new": (theme.PINK, WHITE), "confirmed": (theme.BLUE_LIGHT, theme.HEADER),
+               "completed": ("#E3F4E8", "#1E7A3C"), "cancelled": ("#EEE8EE", MUTED)}
+    _chip(chips, BOOKING_STATUSES.get(status, status), *colours.get(status, colours["new"]))
+    if b.get("group"):
+        _chip(chips, b["group"], theme.PINK_LIGHT, PINK_DARK)
+    src = {"website": "From the website", "phone": "Taken on a phone", "pc": "Taken in the shop"}.get(b.get("source"))
+    if src:
+        _chip(chips, src, theme.BACKDROP, MUTED)
+
+    def line(label, value, link=None):
+        if not value:
+            return
+        row = tk.Frame(body, bg=WHITE)
+        row.pack(fill="x", pady=1)
+        tk.Label(row, text=label, bg=WHITE, fg=MUTED, font=(theme.FONT, 9), width=9, anchor="w").pack(side="left")
+        lbl = tk.Label(row, text=value, bg=WHITE, fg=theme.BLUE if link else theme.INK, font=(theme.FONT, 10),
+                       wraplength=wrap - 80, justify="left", cursor="hand2" if link else "")
+        lbl.pack(side="left", anchor="w")
+        if link:
+            import webbrowser
+            lbl.bind("<Button-1>", lambda _e: webbrowser.open(link))
+
+    line("Customer", c.get("name", ""))
+    line("Phone", c.get("phone", ""))
+    line("Where", b.get("location", ""))
+    line("Landmark", b.get("landmark", ""))
+    if str(b.get("map", "")).startswith("https://"):
+        line("Map", "Open in Google Maps", b["map"])
+    line("Guests", str(b.get("guests") or ""))
+    box = tk.Frame(body, bg=theme.BACKDROP, padx=10, pady=8)
+    box.pack(fill="x", pady=(8, 0))
+    box.columnconfigure(0, weight=1)
+    price = Decimal(str(b.get("price") or "0"))
+    deposit = Decimal(str(b.get("deposit") or "0"))
+    paid = db.booking_paid(b)
+    rows = [("Price" + (" (from)" if b.get("from") else ""), money(price)), ("Booking fee", money(deposit))]
+    if b.get("deposit_paid"):
+        rows.append((f"Fee paid ({b.get('deposit_method', '')})", money(Decimal(str(b.get("deposit_amount") or deposit)))))
+    if b.get("balance_sale_uid"):
+        rows.append((f"Balance paid ({b.get('balance_method', '')})".replace(" ()", ""),
+                     money(Decimal(str(b.get("balance_amount") or "0")))))
+    for r, (k, v) in enumerate(rows):
+        tk.Label(box, text=k, bg=theme.BACKDROP, fg=theme.INK, font=(theme.FONT, 10)).grid(row=r, column=0, sticky="w")
+        tk.Label(box, text=v, bg=theme.BACKDROP, fg=theme.INK, font=(theme.FONT, 10)).grid(row=r, column=1, sticky="e")
+    tot = tk.Frame(body, bg=WHITE)
+    tot.pack(fill="x", pady=(8, 0))
+    left = max(Decimal("0.00"), price - paid)
+    done = bool(b.get("balance_sale_uid"))
+    tk.Label(tot, text="Paid in full" if done else "Still to pay", bg=WHITE, fg=PINK_DARK,
+             font=(theme.HEAD, 12, "bold")).pack(side="left")
+    tk.Label(tot, text=money(paid) if done else money(left), bg=WHITE, fg=PINK_DARK,
+             font=(theme.HEAD, 14, "bold")).pack(side="right")
+    if c.get("note"):
+        tk.Label(body, text=f"“{c['note']}”", bg=WHITE, fg=MUTED, font=(theme.FONT, 9, "italic"),
+                 wraplength=wrap, justify="left").pack(anchor="w", pady=(6, 0))
+    if b.get("handled_by"):
+        tk.Label(body, text=f"Last updated by {b['handled_by']} · {str(b.get('handled_at', '')).replace('T', ' ')[:16]}",
+                 bg=WHITE, fg=MUTED, font=(theme.FONT, 8)).pack(anchor="w", pady=(6, 0))
+    return body
+
+
+class BookingsTab(ttk.Frame):
+    """Decor and picnic bookings: from the website, the phone app or taken here."""
+    def __init__(self, master, app: ShopApp, main: "MainScreen"):
+        super().__init__(master, padding=8)
+        self.app, self.main = app, main
+        line = ttk.Frame(self)
+        line.pack(fill="x", pady=(0, 6))
+        self.headline = ttk.Label(line, font=BIG, foreground=BLUE_DARK)
+        self.headline.pack(side="left")
+        ttk.Button(line, text="+ New booking", style="Pink.TButton", command=self.new_booking).pack(side="right")
+        if app.user.is_owner:
+            ttk.Button(line, text="Setups and prices…", style="Ghost.TButton",
+                       command=lambda: (SetupsDialog(self, app), self.refresh())).pack(side="right", padx=6)
+        self.show_all = tk.BooleanVar(value=False)
+        ttk.Checkbutton(line, text="Show past, done and cancelled", variable=self.show_all,
+                        command=self.refresh).pack(side="right", padx=12)
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        self.table = ttk.Treeview(body, columns=("day", "time", "setup", "customer", "phone", "paid", "status"),
+                                  show="headings")
+        for c, t, w, a in (("day", "Day", 110, "w"), ("time", "Time", 56, "w"), ("setup", "Setup", 190, "w"),
+                           ("customer", "Customer", 120, "w"), ("phone", "Phone", 100, "w"),
+                           ("paid", "Paid", 130, "e"), ("status", "Status", 80, "w")):
+            self.table.heading(c, text=t, anchor=a)
+            self.table.column(c, width=w, minwidth=50, anchor=a, stretch=True)
+        self.table.grid(row=0, column=0, sticky="nsew")
+        self.table.tag_configure("new", background=theme.PINK_LIGHT)
+        self.table.tag_configure("off", foreground=MUTED)
+        self.table.bind("<<TreeviewSelect>>", lambda _e: self.show_detail())
+        side = ttk.LabelFrame(body, text="Booking", padding=10)
+        side.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        self.W = 300
+        self.btns = ttk.Frame(side)
+        self.btns.pack(side="bottom", fill="x", pady=(8, 0))
+        self.detail = tk.Frame(side, bg=WHITE, width=self.W)
+        self.detail.pack(fill="both", expand=True)
+        self.refresh()
+
+    def refresh(self):
+        db = self.app.db
+        upcoming = db.list_bookings(upcoming_only=True)
+        shown = db.list_bookings() if self.show_all.get() else upcoming
+        n = len(upcoming)
+        self.headline.config(text=f"{n} upcoming booking{'' if n == 1 else 's'}" if n else "No upcoming bookings")
+        keep = self.table.selection()
+        self.table.delete(*self.table.get_children())
+        for b in shown:
+            c = b.get("customer", {}) or {}
+            price, paid = Decimal(str(b.get("price") or "0")), db.booking_paid(b)
+            status = b.get("status", "new")
+            paid_txt = "Paid in full" if b.get("balance_sale_uid") else \
+                f"{money(paid)} paid" if paid else "Nothing yet"
+            try:
+                day = date.fromisoformat(str(b.get("date"))).strftime("%a %d %b")
+            except ValueError:
+                day = str(b.get("date", ""))
+            tags = ("new",) if status == "new" else ("off",) if status in ("completed", "cancelled") else ()
+            self.table.insert("", tk.END, iid=b["uid"], tags=tags, values=(
+                day, b.get("time", ""), b.get("setup", ""), c.get("name", ""), c.get("phone", ""), paid_txt,
+                BOOKING_STATUSES.get(status, status)))
+        for iid in keep:
+            if self.table.exists(iid):
+                self.table.selection_set(iid)
+        self.show_detail()
+        self.main.update_orders_title()
+
+    def selected(self):
+        sel = self.table.selection()
+        return self.app.db.get_booking(sel[0]) if sel else None
+
+    def show_detail(self):
+        for w in list(self.btns.winfo_children()) + list(self.detail.winfo_children()):
+            w.destroy()
+        b = self.selected()
+        if b is None:
+            tk.Label(self.detail, text="Click a booking to see the details, take the booking fee or the balance.",
+                     bg=WHITE, fg=MUTED, font=(theme.FONT, 10), wraplength=self.W - 20, justify="left").pack(
+                anchor="w", padx=16, pady=16)
+            return
+        head = tk.Frame(self.detail, bg=theme.HEADER, padx=16, pady=10)
+        head.pack(fill="x")
+        tk.Label(head, text=b.get("setup", "Booking"), bg=theme.HEADER, fg=WHITE, font=(theme.HEAD, 12, "bold"),
+                 wraplength=self.W - 30, justify="left").pack(anchor="w")
+        tk.Label(head, text=f"{b.get('reference', '')} · booked {_short_time(b.get('created_at', ''))}",
+                 bg=theme.HEADER, fg=theme.HEADER_TEXT, font=(theme.FONT, 9)).pack(anchor="w")
+        booking_card(self.detail, b, self.W - 40, self.app.db).pack(fill="x")
+        status = b.get("status", "new")
+        if status == "cancelled":
+            return
+        if not b.get("deposit_paid") and not b.get("balance_sale_uid") and Decimal(str(b.get("deposit") or "0")) > 0:
+            ttk.Button(self.btns, text=f"Take booking fee ({money(Decimal(str(b.get('deposit'))))})", style="Pink.TButton",
+                       command=lambda: self.pay(b, "deposit")).pack(fill="x")
+        elif not b.get("balance_sale_uid"):
+            ttk.Button(self.btns, text="Take the balance", style="Pink.TButton",
+                       command=lambda: self.pay(b, "balance")).pack(fill="x")
+        row = ttk.Frame(self.btns)
+        row.pack(fill="x", pady=(6, 0))
+        if status == "new":
+            ttk.Button(row, text="Confirm", style="Tool.TButton",
+                       command=lambda: self.set_status(b, "confirmed")).pack(side="left", fill="x", expand=True)
+        if status != "completed":
+            ttk.Button(row, text="Mark done", style="Tool.TButton",
+                       command=lambda: self.set_status(b, "completed")).pack(side="left", fill="x", expand=True, padx=4)
+            ttk.Button(row, text="Cancel booking", style="Tool.TButton",
+                       command=lambda: self.set_status(b, "cancelled")).pack(side="left", fill="x", expand=True)
+
+    def set_status(self, b, status):
+        if status == "cancelled":
+            paid = self.app.db.booking_paid(b)
+            msg = "Cancel this booking?"
+            if paid:
+                msg += f"\n\nThe customer has paid {money(paid)}. Refund them as you agreed; the payment stays in the sales."
+            if not messagebox.askyesno("Cancel booking", msg, parent=self):
+                return
+        if status == "completed" and not b.get("balance_sale_uid") and not messagebox.askyesno(
+                "Mark done", "The balance hasn't been taken in the app yet. Mark this booking done anyway?", parent=self):
+            return
+        self.app.db.set_booking_status(b["uid"], status, self.app.user)
+        self.app.request_sync()
+        self.refresh()
+
+    def pay(self, b, part):
+        price, paid = Decimal(str(b.get("price") or "0")), self.app.db.booking_paid(b)
+        suggest = Decimal(str(b.get("deposit") or "0")) if part == "deposit" else max(Decimal("0.00"), price - paid)
+        dialog = BookingPayDialog(self, b, part, suggest)
+        if dialog.result is None:
+            return
+        amount, method, given, ref = dialog.result
+        sale_id = self.app.db.pay_booking(b["uid"], self.app.user, part, amount, method, given, ref)
+        self.app.request_sync()
+        self.refresh()
+        ReceiptDialog(self, self.app.db, self.app.db.get_sale(sale_id), after_sale=True)
+
+    def new_booking(self):
+        if not self.app.db.setups(include_hidden=False):
+            raise ShopError("There are no setups yet. The owner can add them with 'Setups and prices'.")
+        dialog = NewBookingDialog(self, self.app.db)
+        if dialog.result is None:
+            return
+        b = self.app.db.add_booking(self.app.user, **dialog.result)
+        self.app.request_sync()
+        self.show_all.set(False)
+        self.refresh()
+        if self.table.exists(b["uid"]):
+            self.table.selection_set(b["uid"])
+            self.table.see(b["uid"])
+        if Decimal(str(b.get("deposit") or "0")) > 0 and messagebox.askyesno(
+                "Booking saved", f"Booking {b['reference']} saved.\n\nTake the booking fee of "
+                f"{money(Decimal(str(b['deposit'])))} now?", parent=self):
+            self.pay(self.app.db.get_booking(b["uid"]), "deposit")
+
+
+class BookingPayDialog(simpledialog.Dialog):
+    def __init__(self, master, b: dict, part: str, suggest: Decimal):
+        self.b, self.part, self.suggest = b, part, suggest
+        super().__init__(master, title="Booking fee" if part == "deposit" else "Balance")
+
+    def body(self, frame):
+        what = "Booking fee" if self.part == "deposit" else "Balance"
+        ttk.Label(frame, text=f"{what} for {self.b.get('setup', '')}", font=BIG).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 2))
+        ttk.Label(frame, text=f"{self.b.get('customer', {}).get('name', '')} · {_day_label(self.b.get('date', ''))}",
+                  foreground=MUTED).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        ttk.Label(frame, text=f"Amount ({CURRENCY})").grid(row=2, column=0, sticky="w")
+        self.amount = ttk.Entry(frame, width=12)
+        self.amount.insert(0, str(self.suggest))
+        self.amount.grid(row=2, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(frame, text="Paid by").grid(row=3, column=0, sticky="w")
+        self.method = ttk.Combobox(frame, values=list(PAYMENT_METHODS), state="readonly", width=10)
+        self.method.set("MoMo")
+        self.method.grid(row=3, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(frame, text="Cash given (if cash)").grid(row=4, column=0, sticky="w")
+        self.given = ttk.Entry(frame, width=12)
+        self.given.grid(row=4, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(frame, text="MoMo or card reference").grid(row=5, column=0, sticky="w")
+        self.ref = ttk.Entry(frame, width=20)
+        self.ref.grid(row=5, column=1, sticky="w", padx=6, pady=3)
+        if self.part == "balance" and self.b.get("from"):
+            ttk.Label(frame, text="The price was a 'from' price: type the final amount agreed.",
+                      foreground=PINK_DARK).grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.amount.select_range(0, tk.END)
+        return self.amount
+
+    def validate(self):
+        try:
+            value = parse_money(self.amount.get(), "The amount")
+            if value <= 0:
+                raise ShopError("Type the amount they are paying.")
+            if self.method.get() == "Cash" and self.given.get().strip() and \
+                    parse_money(self.given.get(), "Cash given") < value:
+                raise ShopError("Cash given is less than the amount.")
+        except ShopError as e:
+            messagebox.showerror("Check this", str(e), parent=self)
+            return False
+        return True
+
+    def apply(self):
+        method = self.method.get()
+        self.result = (self.amount.get().strip(), method, self.given.get().strip() or None if method == "Cash" else None,
+                       self.ref.get().strip() if method != "Cash" else "")
+
+
+class NewBookingDialog(simpledialog.Dialog):
+    DAYS = 120
+
+    def __init__(self, master, db: ShopDB):
+        self.db = db
+        super().__init__(master, title="New booking")
+
+    def body(self, frame):
+        self.types = {t["name"]: t for t in self.db.setups(include_hidden=False)}
+        r = 0
+
+        def label(text):
+            nonlocal r
+            ttk.Label(frame, text=text).grid(row=r, column=0, sticky="w", pady=3)
+            r += 1
+            return r - 1
+
+        row = label("Setup")
+        self.setup = ttk.Combobox(frame, values=list(self.types), state="readonly", width=34)
+        self.setup.grid(row=row, column=1, sticky="w", padx=6)
+        self.setup.bind("<<ComboboxSelected>>", lambda _e: self.show_setup())
+        self.info = ttk.Label(frame, foreground=PINK_DARK)
+        self.info.grid(row=r, column=1, sticky="w", padx=6)
+        r += 1
+        row = label("Day")
+        today = date.today()
+        self.days = [(today + timedelta(days=i)) for i in range(self.DAYS)]
+        names = [("Today · " if i == 0 else "Tomorrow · " if i == 1 else "") + d.strftime("%a %d %b %Y")
+                 for i, d in enumerate(self.days)]
+        self.day = ttk.Combobox(frame, values=names, state="readonly", width=24, height=14)
+        self.day.grid(row=row, column=1, sticky="w", padx=6)
+        row = label("Time")
+        self.time = ttk.Entry(frame, width=8)
+        self.time.grid(row=row, column=1, sticky="w", padx=6)
+        ttk.Label(frame, text="like 14:30", foreground=MUTED).grid(row=row, column=1, sticky="w", padx=(110, 0))
+        self.fields = {}
+        for key, text, w in (("name", "Customer's name", 28), ("phone", "Phone", 18), ("location", "Where", 34),
+                             ("guests", "Guests", 6), ("note", "Note", 34), ("price", f"Agreed price ({CURRENCY})", 10)):
+            row = label(text)
+            e = ttk.Entry(frame, width=w)
+            e.grid(row=row, column=1, sticky="w", padx=6)
+            self.fields[key] = e
+        ttk.Label(frame, text="Leave the price empty to use the setup's price.", foreground=MUTED).grid(
+            row=r, column=1, sticky="w", padx=6)
+        if self.types:
+            self.setup.current(0)
+            self.show_setup()
+        return self.setup
+
+    def show_setup(self):
+        t = self.types.get(self.setup.get())
+        if t:
+            self.info.config(text=f"{_fee(t)} · booking fee {money(Decimal(str(t.get('deposit') or '0')))}")
+
+    def validate(self):
+        if self.day.current() < 0:
+            messagebox.showerror("Check this", "Pick the day of the booking.", parent=self)
+            return False
+        return True
+
+    def apply(self):
+        f = {k: e.get().strip() for k, e in self.fields.items()}
+        self.result = dict(setup=self.setup.get(), day=self.days[self.day.current()].isoformat(), time=self.time.get(),
+                           **f)
+
+
+class SetupsDialog(tk.Toplevel):
+    """Owner only: the decor and picnic setups, their prices and booking fees (shared with the website)."""
+    def __init__(self, master, app: ShopApp):
+        super().__init__(master)
+        self.app = app
+        self.title("Setups and prices")
+        self.transient(master)
+        theme.set_icon(self)
+        frame = ttk.Frame(self, padding=14)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Decor and picnic setups", font=BIG, foreground=BLUE_DARK).pack(anchor="w")
+        ttk.Label(frame, text="These show on your website's booking page and in the phone app. "
+                              "Photos are added in the phone app.", foreground=MUTED).pack(anchor="w", pady=(0, 6))
+        self.table = ttk.Treeview(frame, columns=("name", "group", "price", "fee", "hidden"), show="headings", height=9)
+        for c, t, w, a in (("name", "Setup", 260, "w"), ("group", "Type", 70, "w"), ("price", "Price", 110, "e"),
+                           ("fee", "Booking fee", 100, "e"), ("hidden", "Hidden", 60, "w")):
+            self.table.heading(c, text=t, anchor=a)
+            self.table.column(c, width=w, anchor=a)
+        self.table.pack(fill="both", expand=True)
+        self.table.bind("<<TreeviewSelect>>", lambda _e: self.load())
+        form = ttk.LabelFrame(frame, text="Add or change a setup", padding=8)
+        form.pack(fill="x", pady=(8, 0))
+        self.name, self.price, self.fee = ttk.Entry(form, width=34), ttk.Entry(form, width=10), ttk.Entry(form, width=10)
+        self.group = ttk.Combobox(form, values=["Decor", "Picnic"], width=10)
+        self.desc = ttk.Entry(form, width=70)
+        self.from_price, self.hidden = tk.BooleanVar(), tk.BooleanVar()
+        ttk.Label(form, text="Name").grid(row=0, column=0, sticky="w")
+        self.name.grid(row=0, column=1, columnspan=3, sticky="w", padx=6, pady=3)
+        ttk.Label(form, text="Type").grid(row=0, column=4, sticky="w")
+        self.group.grid(row=0, column=5, sticky="w", padx=6)
+        ttk.Label(form, text=f"Price ({CURRENCY})").grid(row=1, column=0, sticky="w")
+        self.price.grid(row=1, column=1, sticky="w", padx=6, pady=3)
+        ttk.Checkbutton(form, text="'from' price", variable=self.from_price).grid(row=1, column=2, sticky="w")
+        ttk.Label(form, text=f"Booking fee ({CURRENCY})").grid(row=1, column=3, sticky="e")
+        self.fee.grid(row=1, column=4, sticky="w", padx=6)
+        ttk.Checkbutton(form, text="Hidden", variable=self.hidden).grid(row=1, column=5, sticky="w")
+        ttk.Label(form, text="What's included").grid(row=2, column=0, sticky="w")
+        self.desc.grid(row=2, column=1, columnspan=5, sticky="we", padx=6, pady=3)
+        btns = ttk.Frame(frame)
+        btns.pack(fill="x", pady=(8, 0))
+        ttk.Button(btns, text="Save setup", style="Pink.TButton", command=self.save).pack(side="right")
+        ttk.Button(btns, text="New setup", style="Ghost.TButton", command=self.clear).pack(side="right", padx=6)
+        ttk.Button(btns, text="Remove", style="Ghost.TButton", command=self.remove).pack(side="left")
+        ttk.Button(btns, text="Close", style="Ghost.TButton", command=self.destroy).pack(side="left", padx=6)
+        self.index = None
+        self.fill()
+        self.clear()
+        self.grab_set()
+
+    def fill(self):
+        self.table.delete(*self.table.get_children())
+        for i, t in enumerate(self.app.db.setups()):
+            self.table.insert("", tk.END, iid=str(i), values=(
+                t["name"], t.get("group", ""), _fee(t), money(Decimal(str(t.get("deposit") or "0"))),
+                "Yes" if t.get("hidden") else ""))
+
+    def clear(self):
+        self.index = None
+        self.table.selection_remove(self.table.selection())
+        for e in (self.name, self.price, self.fee, self.desc):
+            e.delete(0, tk.END)
+        self.group.set("Decor")
+        self.from_price.set(False)
+        self.hidden.set(False)
+        self.name.focus_set()
+
+    def load(self):
+        sel = self.table.selection()
+        if not sel:
+            return
+        self.index = int(sel[0])
+        t = self.app.db.setups()[self.index]
+        for e, v in ((self.name, t["name"]), (self.price, t.get("price", "")), (self.fee, t.get("deposit", "")),
+                     (self.desc, t.get("desc", ""))):
+            e.delete(0, tk.END)
+            e.insert(0, str(v or ""))
+        self.group.set(t.get("group", "Decor"))
+        self.from_price.set(bool(t.get("from")))
+        self.hidden.set(bool(t.get("hidden")))
+
+    def save(self):
+        try:
+            self.app.db.save_setup(self.index, self.name.get(), self.group.get(), self.price.get(),
+                                   self.from_price.get(), self.fee.get(), self.desc.get(), self.hidden.get())
+        except ShopError as e:
+            messagebox.showerror("Check this", str(e), parent=self)
+            return
+        self.app.request_sync()
+        self.fill()
+        self.clear()
+
+    def remove(self):
+        if self.index is None:
+            return
+        name = self.app.db.setups()[self.index]["name"]
+        if messagebox.askyesno("Remove setup", f"Remove {name}? Bookings already made keep it. "
+                                               "(To stop showing it for a while, tick Hidden instead.)", parent=self):
+            self.app.db.remove_setup(self.index)
+            self.app.request_sync()
+            self.fill()
+            self.clear()
+
+
+class BookingPopup(tk.Toplevel):
+    """A card in the corner when a booking arrives from the website."""
+    WIDTH = 360
+
+    def __init__(self, app, bookings: list, on_open):
+        super().__init__(app)
+        self.title("New booking")
+        self.configure(bg=theme.HEADER, padx=2, pady=2)
+        self.resizable(False, False)
+        self.attributes("-topmost", True)
+        theme.set_icon(self)
+        head = tk.Frame(self, bg=theme.HEADER, padx=16, pady=10)
+        head.pack(fill="x")
+        tk.Label(head, text="🎈", bg=theme.HEADER, fg=WHITE, font=(theme.FONT, 18)).pack(side="left")
+        tk.Label(head, text="New booking" if len(bookings) == 1 else f"{len(bookings)} new bookings", bg=theme.HEADER,
+                 fg=WHITE, font=(theme.HEAD, 14, "bold")).pack(side="left", padx=10)
+        body = tk.Frame(self, bg=WHITE, padx=16, pady=10)
+        body.pack(fill="x")
+        for b in bookings[:4]:
+            c = b.get("customer", {}) or {}
+            tk.Label(body, text=b.get("setup", ""), bg=WHITE, fg=theme.INK, font=(theme.HEAD, 11, "bold"),
+                     wraplength=self.WIDTH - 40, justify="left").pack(anchor="w")
+            tk.Label(body, text=f"{_day_label(b.get('date', ''))} {b.get('time', '')} · {c.get('name', '')}",
+                     bg=WHITE, fg=MUTED, font=(theme.FONT, 9)).pack(anchor="w", pady=(0, 6))
+        btns = tk.Frame(self, bg=WHITE, padx=16, pady=10)
+        btns.pack(fill="x")
+        ttk.Button(btns, text="Open booking", style="Pink.TButton",
+                   command=lambda: (self.destroy(), on_open(bookings[0]["uid"]))).pack(side="right")
+        ttk.Button(btns, text="Later", style="Ghost.TButton", command=self.destroy).pack(side="right", padx=8)
+        self.update_idletasks()
+        w, h = max(self.WIDTH, self.winfo_reqwidth()), self.winfo_reqheight()
+        x, y = self.winfo_screenwidth() - w - 24, self.winfo_screenheight() - h - 72
+        self.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
+        try:
+            self.bell()
+        except tk.TclError:
+            pass
 
 
 class CustomersTab(ttk.Frame):
@@ -2691,7 +3216,8 @@ class DevicesDialog(tk.Toplevel):
 
 SETTING_NAMES = {"shop_name": "Shop name", "tax_rate": "Tax rate", "momo": "Website MoMo number",
                  "delivery": "Website delivery", "low_stock": "Low-stock warning", "receipt_footer": "Receipt message",
-                 "staff_discounts": "Staff can give discounts"}
+                 "staff_discounts": "Staff can give discounts",
+                 "bookings": "Setups and booking fees"}
 
 
 def change_text(h: dict) -> str:
@@ -2763,6 +3289,19 @@ def change_text(h: dict) -> str:
         if n.get("name") != o.get("name"):
             bits.append(f"renamed from {o.get('name')}")
         return f"Staff {name}: {', '.join(bits) or 'changed'}"
+    if kind == "booking":
+        who = (n.get("customer") or {}).get("name", "")
+        if h.get("op") == "INSERT":
+            return f"New booking {n.get('reference', '')}: {n.get('setup', '')} on {n.get('date', '')} for {who}"
+        bits = []
+        if n.get("status") != o.get("status"):
+            bits.append(f"{o.get('status') or 'new'} → {n.get('status')}")
+        if n.get("deposit_paid") and not o.get("deposit_paid"):
+            bits.append("booking fee paid")
+        if n.get("balance_sale_uid") and not o.get("balance_sale_uid"):
+            bits.append("paid in full")
+        return f"Booking {n.get('reference') or o.get('reference') or ''}: {', '.join(bits) or 'updated'}" + \
+            (f" · {n.get('handled_by')}" if n.get("handled_by") else "")
     if kind == "debt_payment":
         return f"{n.get('customer', '?')} paid back {m(n.get('amount'))} ({n.get('payment', '')}) · {n.get('staff_name', '')}"
     if kind == "promo":
