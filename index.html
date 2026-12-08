@@ -20,9 +20,9 @@
     <a class="brand" href="./"><span id="logo"></span><span class="bname"><span id="shop-name">Our Shop</span><small>Boxes · Bags · Gifts · Decor</small></span></a>
     <div class="search hsearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input id="search" type="search" placeholder="Search bags, boxes, hampers, decor…" aria-label="Search products"></div>
     <a class="hbook" href="#bookings" data-booklink hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 3.5v4M16 3.5v4M4 10h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Book a setup</span></a>
-    <button class="basket-btn" id="open-basket" aria-label="Open basket">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 8.5h13l-1.1 11.2a1 1 0 0 1-1 .9H7.6a1 1 0 0 1-1-.9L5.5 8.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 10V7a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      <span>Basket</span><b id="count">0</b>
+    <button class="basket-btn cart-btn" id="open-basket" aria-label="Open cart">
+      <span class="cart-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 4h2.3l2.4 11.1c.15.7.77 1.2 1.48 1.2h8.9c.7 0 1.3-.47 1.47-1.15L21 8H6.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.3" cy="19.6" r="1.5" fill="currentColor"/><circle cx="17" cy="19.6" r="1.5" fill="currentColor"/></svg><b id="count">0</b></span>
+      <span class="cart-sum" id="cart-sum">GHS 0.00</span>
     </button>
   </div>
   <nav class="catnav" aria-label="Shop by category"><div class="wrap" id="catnav"></div></nav>
@@ -76,8 +76,8 @@
 
 <div id="drawer" class="drawer" hidden>
   <div class="shade" data-close></div>
-  <aside class="panel" role="dialog" aria-label="Your basket">
-    <div class="panel-head"><h2 id="panel-title">Your basket</h2><button class="x" data-close aria-label="Close">×</button></div>
+  <aside class="panel" role="dialog" aria-label="Your cart">
+    <div class="panel-head"><h2 id="panel-title">Your cart</h2><button class="x" data-close aria-label="Close">×</button></div>
     <div id="panel-body"></div>
   </aside>
 </div>

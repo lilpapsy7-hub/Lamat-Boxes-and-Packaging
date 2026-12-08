@@ -347,15 +347,15 @@ function card(p) {
   const img = photoUrl(p.image), inBasket = sizes.length ? sizedQty : qty;
   const plus = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
   return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}"><div class="thumb ${tone}${img ? " has-photo" : ""}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
-      ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in basket</span>` : ""}</div>
+      ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</div>
     <div class="cbody"><div class="name">${esc(p.name)}</div>
     ${sizes.length ? `<div class="price">${sizes.length > 1 ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
       ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="Size for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>`
         : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select><div class="one-size">${esc(sizes[0].name)}</div>`}
-      <button class="add" data-add="${esc(p.uid)}">${plus}Add to basket</button>`
+      <button class="add" data-add="${esc(p.uid)}">${plus}Add to cart</button>`
     : `<div class="price">${money(toCents(p.price))}</div>
     ${qty ? `<div class="stepper"><button data-m="${esc(p.uid)}" aria-label="One less">−</button><span>${qty}</span><button data-p="${esc(p.uid)}" aria-label="One more">+</button></div>`
-          : `<button class="add" data-p="${esc(p.uid)}">${plus}Add to basket</button>`}`}</div></div>`;
+          : `<button class="add" data-p="${esc(p.uid)}">${plus}Add to cart</button>`}`}</div></div>`;
 }
 function renderProducts() {
   const q = filter.search.toLowerCase();
@@ -384,7 +384,7 @@ function renderProducts() {
   $("#products").querySelectorAll("[data-p]").forEach(b => (b.onclick = () => {
     const first = !basket[b.dataset.p];
     setQty(b.dataset.p, (basket[b.dataset.p] || 0) + 1);
-    if (first) { toast("Added to your basket"); bump(); }
+    if (first) { toast("Added to your cart"); bump(); }
   }));
   $("#products").querySelectorAll("[data-m]").forEach(b => (b.onclick = () => setQty(b.dataset.m, (basket[b.dataset.m] || 0) - 1)));
   $("#products").querySelectorAll("[data-size]").forEach(sel => { if (chosenSize[sel.dataset.size]) sel.value = chosenSize[sel.dataset.size]; sel.onchange = () => (chosenSize[sel.dataset.size] = sel.value); });
@@ -393,10 +393,16 @@ function renderProducts() {
     chosenSize[uid] = size;
     const k = keyOf(uid, size);
     setQty(k, (basket[k] || 0) + 1);
-    toast(`Added ${size} to your basket`); bump();
+    toast(`Added ${size} to your cart`); bump();
   }));
 }
-function renderCount() { $("#count").textContent = lines().reduce((a, l) => a + l.qty, 0); }
+function renderCount() {
+  const n = lines().reduce((a, l) => a + l.qty, 0);
+  $("#count").textContent = n;
+  $("#cart-sum").textContent = money(totals().total);
+  $("#open-basket").classList.toggle("has", n > 0);
+  $("#open-basket").setAttribute("aria-label", n ? `Open cart, ${n} item${n === 1 ? "" : "s"}, ${money(totals().total)}` : "Open cart, empty");
+}
 function bump() { const b = $("#open-basket"); b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump"); }
 
 /* ------------------------------------------------------------ basket & checkout */
@@ -413,20 +419,33 @@ function totalsHtml(withDelivery = false) {
   return `<div class="totals">${t.tax > 0n || showDel ? `<div><span>Subtotal</span><span>${money(t.sub)}</span></div>` : ""}${t.tax > 0n ? `<div><span>Tax (${esc(rate)}%)</span><span>${money(t.tax)}</span></div>` : ""}${delRow}
     <div class="grand"><span>Total</span><span>${money(t.total)}</span></div></div>`;
 }
+const TROLLEY = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 4h2.3l2.4 11.1c.15.7.77 1.2 1.48 1.2h8.9c.7 0 1.3-.47 1.47-1.15L21 8H6.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.3" cy="19.6" r="1.5" fill="currentColor"/><circle cx="17" cy="19.6" r="1.5" fill="currentColor"/></svg>`;
 function renderBasket() {
-  $("#panel-title").textContent = "Your basket";
-  const ls = lines();
+  const ls = lines(), n = ls.reduce((a, l) => a + l.qty, 0);
+  $("#panel-title").textContent = n ? `Your cart (${n})` : "Your cart";
   if (!ls.length) {
-    $("#panel-body").innerHTML = `<div class="empty"><p class="muted">Your basket is empty.</p><button class="btn" data-close>Start shopping</button></div>`;
+    $("#panel-body").innerHTML = `<div class="empty cart-empty"><span class="ce-ic">${TROLLEY}</span><h3>Your cart is empty</h3><p class="muted">Add boxes, bags, hampers or supplies and they'll wait here.</p><button class="btn" data-close>Start shopping</button></div>`;
   } else {
-    $("#panel-body").innerHTML = ls.map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${money(l.price)} each</small></div>
-      <div class="stepper"><button data-m="${esc(l.key)}">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}">+</button></div></div>`).join("")
-      + totalsHtml() + `<button class="btn" id="to-checkout">Checkout</button>${waNumber() ? `<a class="btn wa" href="${esc(basketWhatsApp())}" target="_blank" rel="noopener">${WA_ICON()}Order on WhatsApp</a>` : ""}<button class="btn ghost" data-close>Keep shopping</button>`;
+    const bin = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12.2a1 1 0 0 0 1 .8h6a1 1 0 0 0 1-.8L17 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    $("#panel-body").innerHTML = `<div class="cart-top"><span>${n} item${n === 1 ? "" : "s"}</span><button type="button" class="cart-clear" id="cart-clear">${bin}Clear cart</button></div>`
+      + ls.map(l => { const img = photoUrl(l.p.image); return `<div class="cline">
+        <span class="cl-ph">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : iconFor(l.p.name, l.p.category)}</span>
+        <div class="cl-tx"><b>${esc(l.p.name)}</b>${l.size ? `<small>Size: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each</small>
+          <div class="cl-row"><div class="stepper"><button data-m="${esc(l.key)}" aria-label="One less">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}" aria-label="One more">+</button></div>
+          <button type="button" class="cl-rm" data-rm="${esc(l.key)}">Remove</button></div></div>
+        <b class="cl-tot">${money(l.price * BigInt(l.qty))}</b></div>`; }).join("")
+      + totalsHtml() + `<button class="btn" id="to-checkout">Checkout · ${money(totals().total)}</button>${waNumber() ? `<a class="btn wa" href="${esc(basketWhatsApp())}" target="_blank" rel="noopener">${WA_ICON()}Order on WhatsApp</a>` : ""}<button class="btn ghost" data-close>Keep shopping</button>`;
     $("#to-checkout").onclick = () => openPanel("checkout");
+    const clr = $("#cart-clear");
+    clr.onclick = () => {
+      if (!clr.classList.contains("sure")) { clr.classList.add("sure"); clr.innerHTML = `${bin}Tap again to empty the cart`; setTimeout(() => { if (clr.isConnected) { clr.classList.remove("sure"); clr.innerHTML = `${bin}Clear cart`; } }, 4000); return; }
+      basket = {}; saveBasket(); renderProducts(); renderCount(); renderBasket(); toast("Your cart is empty");
+    };
   }
   wirePanel();
   $("#panel-body").querySelectorAll("[data-p]").forEach(b => (b.onclick = () => setQty(b.dataset.p, basket[b.dataset.p] + 1)));
   $("#panel-body").querySelectorAll("[data-m]").forEach(b => (b.onclick = () => setQty(b.dataset.m, basket[b.dataset.m] - 1)));
+  $("#panel-body").querySelectorAll("[data-rm]").forEach(b => (b.onclick = () => setQty(b.dataset.rm, 0)));
 }
 function renderCheckout() {
   if (!lines().length) return openPanel("basket");
@@ -437,7 +456,7 @@ function renderCheckout() {
   const rider = delivering() && dset().mode === "rider";
   const wideOpen = matchMedia("(min-width: 901px)").matches || ($("#co .co-sum") || {}).open;
   $("#panel-body").innerHTML = `<form id="co" class="co" novalidate><div class="co-main">
-    <ol class="co-steps" aria-label="Checkout progress"><li class="ok">Basket</li><li class="on">Details</li><li>Confirmation</li></ol>
+    <ol class="co-steps" aria-label="Checkout progress"><li class="ok">Cart</li><li class="on">Details</li><li>Confirmation</li></ol>
 
 
     <section class="co-sec"><h3><i>1</i>${deliveryOn() ? "Delivery or pickup" : "Pickup"}</h3>
@@ -471,7 +490,7 @@ function renderCheckout() {
       ${PAY_ONLINE_NOW() ? `<p class="co-hint">You'll go to Paystack's secure page to pay with MoMo (MTN, Telecel, AirtelTigo) or card.</p>` : ""}
     </section>
 
-    <button class="btn ghost" type="button" id="back">‹ Back to basket</button></div>
+    <button class="btn ghost" type="button" id="back">‹ Back to cart</button></div>
     <aside class="co-side">    <details class="co-sum" ${wideOpen ? "open" : ""}><summary><span>Order summary <small>${count} item${count === 1 ? "" : "s"}</small></span><b>${money(totals(true).total)}</b></summary>
       <div class="co-items">${ls.map(l => `<div class="co-item"><span class="co-ic">${photoUrl(l.p.image) ? `<img src="${esc(photoUrl(l.p.image))}" alt="">` : iconFor(l.p.name, l.p.category)}<i>${l.qty}</i></span><span class="nm">${esc(l.label)}<small>${money(l.price)} each</small></span><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")}</div></details>
     <section class="co-sec co-totals">${totalsHtml(true)}</section>
@@ -605,12 +624,12 @@ async function showOrder(reference, tries = 0) {
     $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "paid" }); refreshHelp(o.reference);
   } else if (o.status === "pending") {
     $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Payment not confirmed yet</h3>
-      <p class="muted">If you approved the MoMo prompt, give it a minute. Your basket is still saved.</p><div class="ref">${esc(o.reference)}</div></div>
+      <p class="muted">If you approved the MoMo prompt, give it a minute. Your cart is still saved.</p><div class="ref">${esc(o.reference)}</div></div>
       <button class="btn" id="again">Check again</button><button class="btn ghost" data-close>Back to shop</button>`;
     $("#again").onclick = () => showOrder(reference);
   } else {
     $("#panel-body").innerHTML = `<div class="done"><div class="tick bad">!</div><h3>Payment didn't go through</h3>
-      <p class="muted">No money was taken for this order. Your basket is still saved, so you can try again.</p></div>
+      <p class="muted">No money was taken for this order. Your cart is still saved, so you can try again.</p></div>
       <button class="btn" id="retry">Try again</button>`;
     $("#retry").onclick = () => openPanel("checkout");
   }
@@ -1064,7 +1083,8 @@ const LAMIN = (cls = "") => `<svg class="lamin ${cls}" viewBox="0 0 64 64" aria-
     <rect width="64" height="64" fill="url(#lmbg${cls})"/>
     <g class="lm-body"><path d="M8 64c1.5-11 10-17.5 24-17.5S54.5 53 56 64z" fill="#4A0A6E"/><path d="M24 47.6 32 57l8-9.4-3-1.2L32 52l-5-5.6z" fill="#F45C9A"/><path d="M27 46.4 32 52l5-5.6" fill="#FFE3EE"/></g>
     <g class="lm-head">
-      <circle cx="32" cy="10.5" r="8.5" fill="#24130F"/><path d="M24.5 13.5q7.5-4 15 0" stroke="#D6085E" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+      <circle cx="32" cy="10.5" r="8.5" fill="#24130F"/>
+      <g class="lm-hat"><path d="M21 15.5C23 6 29 1.5 37 2.5c4 .5 6.5 3.5 6 7.5l-3-.6c0-2.6-2-4.3-4.6-4C30.5 6 27 10 26.6 15.5z" fill="#E11D48"/><rect x="19.5" y="13.4" width="25" height="5" rx="2.5" fill="#fff"/><circle cx="43" cy="11" r="2.6" fill="#fff"/></g><path d="M24.5 13.5q7.5-4 15 0" stroke="#D6085E" stroke-width="3.2" fill="none" stroke-linecap="round"/>
       <path d="M17 34c-3-11 3-21 15-21s18 10 15 21c-1 3.5-3.6 5.2-5.2 5.2V27H22.2v12.2C20.6 39.2 18 37.5 17 34z" fill="#24130F"/>
       <rect x="28.6" y="38" width="6.8" height="9" rx="3" fill="#6E4129"/>
       <path d="M21 27.5c0-6.8 4.8-11 11-11s11 4.2 11 11c0 8.4-5 14.3-11 14.3S21 35.9 21 27.5z" fill="#8B5A3C"/>
@@ -1292,6 +1312,26 @@ function wireBot() {
   $("#bot-f").onsubmit = e => { e.preventDefault(); const v = $("#bot-in").value; $("#bot-in").value = ""; botSay(v); };
 }
 
+/* Festive season (1 December to 6 January): a greeting bar, twinkling lights under the menu, gentle snow in the
+   banner, and Santa hats on the cart and on Lamin. Everything goes back to normal by itself afterwards. */
+function festive() {
+  const d = new Date(), m = d.getMonth(), day = d.getDate();
+  const on = params.has("festive") || m === 11 || (m === 0 && day <= 6);
+  if (!on) return;
+  document.body.classList.add("festive");
+  const xmas = m === 11 && day <= 25;
+  const bar = document.createElement("div"); bar.className = "fest-bar";
+  bar.innerHTML = `<div class="wrap"><span class="fb-star" aria-hidden="true">✦</span><span>${xmas ? "Merry Christmas from Lamat! Festive hampers, gift boxes and party decor are ready for the season." : "Happy New Year from Lamat! Start the year with gifts and decor that impress."}</span><a href="#products">Shop the season →</a></div>`;
+  document.body.prepend(bar);
+  const lights = document.createElement("div"); lights.className = "fest-lights"; lights.setAttribute("aria-hidden", "true");
+  lights.innerHTML = Array.from({ length: 40 }, (_, i) => `<i style="--d:${(i % 5) * .35}s"></i>`).join("");
+  document.querySelector(".catnav").append(lights);
+  const hat = `<svg class="fest-hat" viewBox="0 0 32 26" aria-hidden="true"><path d="M5 21C7 10 13 3 22 4c4 .5 6 4 5 8l-3-1c0-3-2-5-5-4.5C14 7.3 11 13 10.5 21z" fill="#E11D48"/><rect x="2.5" y="19" width="12" height="5" rx="2.5" fill="#fff"/><circle cx="26.5" cy="12.5" r="3" fill="#fff"/></svg>`;
+  document.querySelector(".cart-ic")?.insertAdjacentHTML("beforeend", hat);
+  const snow = () => { const h = document.querySelector(".deal-main"); if (h && !h.querySelector(".fest-snow")) h.insertAdjacentHTML("afterbegin", `<div class="fest-snow" aria-hidden="true"><i></i><i></i><i></i></div>`); };
+  snow(); setTimeout(snow, 1500);
+}
+festive();
 wireSearch(); wireBot();
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
 wirePanel();
