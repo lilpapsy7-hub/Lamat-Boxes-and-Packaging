@@ -737,6 +737,43 @@ function finishOrder(o, status, saleUid = "") {
   S.outbox.push(rec);
   save();
 }
+/* WhatsApp updates to the customer. The shop's alert bot can only message people who signed up to it, so
+   staff send these from their own WhatsApp: one tap opens a chat with the customer and the message filled in.
+   Each update sent is remembered on the order (data.updates: [{what, by, at}]) so nobody sends it twice. */
+const SITE_URL = "https://lamat-boxes-and-packaging.lamatboxes.workers.dev";
+const intlPhone = n => { const d = String(n || "").replace(/\D/g, ""); return d.startsWith("0") ? "233" + d.slice(1) : d; };
+function updateChoices(d) {
+  if (d.status === "cancelled") return [];
+  if (d.status === "collected") return [["thanks", "Thank you"]];
+  return [["confirmed", "Order confirmed"], d.delivery ? ["out", "Out for delivery"] : ["ready", "Ready for pickup"]];
+}
+function updateText(d, what) {
+  const c = d.customer || {}, first = String(c.name || "").trim().split(/\s+/)[0] || "there";
+  const shop = setting("shop_name", "Lamat Boxes and Decor"), total = `GHS ${d.total}`, owe = !d.paid;
+  const hi = `Hello ${first}, this is ${shop}.`;
+  return {
+    confirmed: `${hi} Your order ${d.reference} is confirmed and we're preparing it now.${owe ? ` Total: ${total}${d.delivery && d.delivery.mode === "rider" ? " plus delivery" : ""}.` : " Payment received, thank you."} We'll message you again when it's ${d.delivery ? "on its way" : "ready"}.`,
+    ready: `${hi} Good news: your order ${d.reference} is ready for pickup.${owe ? ` Amount to pay: ${total} (cash, MoMo or card).` : ""} Please show your order number when you come. See you soon!`,
+    out: `${hi} Your order ${d.reference} is on its way to you. Our rider will call you when they're close.${owe ? ` Please have ${total}${d.delivery && d.delivery.mode === "rider" ? " plus the delivery fee" : ""} ready (cash, MoMo or card).` : ""}`,
+    thanks: `${hi} Thank you for your order ${d.reference}! We hope you love it. You can rate your items on our website under "My orders": ${SITE_URL}`,
+  }[what];
+}
+function markUpdate(o, what) {
+  const rec = { kind: "web_order", uid: o.uid, updated_at: nowUtc(), device: S.device,
+    data: { ...o.data, updates: [...(o.data.updates || []), { what, by: user.data.name, at: localStamp() }] } };
+  S.records["web_order:" + o.uid] = rec;
+  S.outbox.push(rec);
+  save();
+}
+function updatesHtml(o) {
+  const d = o.data, sent = d.updates || [], ch = updateChoices(d);
+  if (!ch.length || !(d.customer || {}).phone) return "";
+  const done = w => sent.find(u => u.what === w);
+  return `<div class="owa"><span class="owa-t">WhatsApp the customer</span><div class="owa-b">${ch.map(([w, t]) => { const u = done(w);
+    return `<button class="btn ${u ? "ghost" : "wa"} sm" data-wa="${o.uid}" data-what="${w}">${u ? "✓ " : ""}${t}</button>`; }).join("")}</div>
+    ${sent.length ? `<small class="muted">${sent.map(u => `${esc(({ confirmed: "Confirmed", ready: "Ready", out: "Out for delivery", thanks: "Thank you" })[u.what] || u.what)} sent by ${esc(u.by)} ${esc(String(u.at).slice(11, 16))}`).join(" · ")}</small>` : ""}</div>`;
+}
+
 function renderOrders() {
   document.querySelector(".cartbar")?.remove();
   const open = openOrders();
@@ -753,7 +790,7 @@ function renderOrders() {
         ${d.paid ? "" : `<small class="muted">Check the shop's MoMo for this payment of ${moneyNice(toCents(d.total))} before confirming.</small>`}</div>` : ""}
       ${d.status === "new" ? (d.paid ? `<button class="btn pink wide" data-handed="${o.uid}" style="margin-top:10px">${d.delivery ? "Delivered to customer" : "Handed over to customer"}</button>`
         : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">${d.momo ? "MoMo received: confirm" : d.delivery ? "Delivered: take payment" : "Collected: take payment"}</button></div>`)
-        : `<div class="muted">${d.status === "collected" ? (d.delivery ? "Delivered" : "Collected") : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}</div>`;
+        : `<div class="muted">${d.status === "collected" ? (d.delivery ? "Delivered" : "Collected") : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}${updatesHtml(o)}</div>`;
   };
   document.getElementById("main").innerHTML = `${ordersSwitch()}
     ${open.length ? open.map(card).join("") : `<div class="empty">No new website orders. New orders show here within a minute.</div>`}
@@ -774,6 +811,12 @@ function renderOrders() {
     else if (said && o.data.delivery && o.data.delivery.mode === "rider") toast(`${who} chose ${said}. Tap + Delivery to add the fee, then ${said}.`);
     else if (said) { paySheet(said); toast(`${who} chose ${said}. Cancel to pick another way.`); }
     else toast(`Order for ${who} is in the cart. Tap how they paid.`);
+  }));
+  document.querySelectorAll("[data-wa]").forEach(b => (b.onclick = () => {
+    const o = find(b.dataset.wa), what = b.dataset.what;
+    if ((o.data.updates || []).some(u => u.what === what) && !confirm("This update was already sent. Send it again?")) return;
+    window.open(`https://wa.me/${intlPhone(o.data.customer.phone)}?text=${encodeURIComponent(updateText(o.data, what))}`, "_blank", "noopener");
+    markUpdate(o, what); renderMain(); backgroundSync();
   }));
   document.querySelectorAll("[data-handed]").forEach(b => (b.onclick = () => {
     const o = find(b.dataset.handed);
@@ -1124,7 +1167,9 @@ function renderToday() {
     <div class="panel"><h3>Sales</h3>${list.length ? list.map(s => `<div class="sale" data-u="${s.uid}"><span>${when(s)} · ${esc(s.data.payment)}${owner ? " · " + esc(s.data.staff_name) : ""}
         ${waiting.has(s.uid) ? `<div class="pending">Waiting to send</div>` : ""}${s.data.voided ? `<div class="void">Undone</div>` : ""}</span><b>${moneyNice(toCents(s.data.total))}</b></div>`).join("")
       : `<div class="muted">No sales ${period === "Today" ? "yet today" : esc(label)}.</div>`}</div>
-    ${owner ? `<div class="panel"><h3>Customer reviews${pendingReviews().length ? ` <span class="chip due">${pendingReviews().length} to check</span>` : ""}</h3><div class="muted" style="margin-bottom:10px">${esc(reviewsSummary())}</div>
+    ${owner ? `<div class="panel"><h3>Sales insights</h3><div class="muted" style="margin-bottom:10px">Best sellers, busiest days and hours, and website against shop sales.</div>
+      <button class="btn pink wide" id="insbtn">Open sales insights</button></div>
+    <div class="panel"><h3>Customer reviews${pendingReviews().length ? ` <span class="chip due">${pendingReviews().length} to check</span>` : ""}</h3><div class="muted" style="margin-bottom:10px">${esc(reviewsSummary())}</div>
       <button class="btn ${pendingReviews().length ? "pink" : "ghost"} wide" id="revbtn">${pendingReviews().length ? "Check new reviews" : "See reviews"}</button></div>
     <div class="panel"><h3>Gifts, hampers and bulk prices</h3><div class="muted" style="margin-bottom:10px">${esc(extrasSummary())}</div>
       <button class="btn ghost wide" id="extraset">Change gift wrap, hampers and bulk prices</button></div>
@@ -1150,6 +1195,7 @@ function renderToday() {
     document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos(); waPanel(); document.getElementById("aboutset").onclick = aboutSheet; document.getElementById("bookset").onclick = bookingsSheet;
     document.getElementById("revbtn").onclick = reviewsSheet;
     document.getElementById("extraset").onclick = extrasSheet;
+    document.getElementById("insbtn").onclick = () => insightsSheet();
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
   }
   document.querySelector(".cartbar")?.remove();
@@ -1312,6 +1358,83 @@ function extrasSheet() {
     renderMain(); backgroundSync();
     toast("Saved. The website shows it within a minute.");
   };
+}
+
+/* ------------------------------------------------------------ sales insights (owner only)
+   Worked out on this phone from the synced sales; nothing is sent anywhere. A sale counts as "Website" when it
+   came from a website order (paid online, or rung up from the Orders tab), otherwise as "Shop". */
+const INS_PERIODS = [["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "12 months"]];
+const NOT_PRODUCTS = new Set(["delivery", "booking", "giftwrap", "hamper", "hamper-item"]);
+const isWeb = d => d.staff_uid === "website" || /^Web order /.test(String(d.reference || ""));
+function insightsSheet(days = "30") {
+  const n = Number(days), now = new Date();
+  const dayKey = d => localStamp(d).slice(0, 10);
+  const start = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (n - 1)));
+  const prevStart = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (2 * n - 1)));
+  const live = sales().filter(s => !s.data.voided);
+  const cur = live.filter(s => s.data.created_at.slice(0, 10) >= start);
+  const prev = live.filter(s => { const d = s.data.created_at.slice(0, 10); return d >= prevStart && d < start; });
+  const sum = l => l.reduce((a, s) => a + (toCents(s.data.total) ?? 0n), 0n);
+  const total = sum(cur), prevTotal = sum(prev);
+  const change = prevTotal > 0n ? Math.round(Number((total - prevTotal) * 1000n / prevTotal) / 10) : null;
+  const web = sum(cur.filter(s => isWeb(s.data))), shop = total - web;
+  const pct = (a, b) => (b > 0n ? Math.round(Number(a * 1000n / b) / 10) : 0);
+  // best sellers by money taken; hamper boxes and items are grouped under their own names
+  const items = {};
+  for (const s of cur) for (const it of s.data.items || []) {
+    if (NOT_PRODUCTS.has(it.product_uid)) continue;
+    const name = String(it.name).replace(/^Hamper \d+ box: /, "");
+    const e = items[name] || (items[name] = { qty: 0, cents: 0n });
+    e.qty += Number(it.quantity) || 0; e.cents += toCents(it.line_total) ?? 0n;
+  }
+  const best = Object.entries(items).sort((a, b) => (b[1].cents > a[1].cents ? 1 : b[1].cents < a[1].cents ? -1 : 0)).slice(0, 10);
+  const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const byDay = DAYS.map(() => ({ c: 0n, n: 0 })), byHour = Array.from({ length: 24 }, () => ({ c: 0n, n: 0 }));
+  for (const s of cur) {
+    const t = s.data.created_at, d = new Date(t.slice(0, 10) + "T12:00:00"), h = Number(t.slice(11, 13));
+    const v = toCents(s.data.total) ?? 0n, wd = (d.getDay() + 6) % 7;
+    byDay[wd].c += v; byDay[wd].n++;
+    if (h >= 0 && h < 24) { byHour[h].c += v; byHour[h].n++; }
+  }
+  // trend: one bar per day (7 and 30 days) or per week (90 days, 12 months)
+  const step = n <= 30 ? 1 : 7, trend = [];
+  for (let i = n - 1; i >= 0; i -= step) {
+    const a = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i));
+    const b = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - Math.max(0, i - step + 1)));
+    const l = cur.filter(s => { const d = s.data.created_at.slice(0, 10); return d >= a && d <= b; });
+    trend.push({ label: step === 1 ? a : `${a} to ${b}`, short: a.slice(8, 10) + "/" + a.slice(5, 7), c: sum(l), n: l.length });
+  }
+  const every = Math.ceil(trend.length / 7); trend.forEach((x, i) => { if ((trend.length - 1 - i) % every) x.short = ""; });
+  const hours = byHour.map((x, h) => ({ ...x, h })).filter((x, h) => x.n || (h >= 7 && h <= 21));
+  const maxOf = l => l.reduce((m, x) => (x.c > m ? x.c : m), 0n);
+  const h = (c, m) => (m > 0n ? Math.max(c > 0n ? 3 : 0, Number(c * 1000n / m) / 10) : 0);
+  const cols = (list, label, tip) => { const m = maxOf(list); return `<div class="ins-cols" style="--n:${list.length}">${list.map(x =>
+    `<div class="ins-col" tabindex="0" title="${esc(tip(x))}"><i style="height:${h(x.c, m)}%"></i><span>${esc(label(x))}</span></div>`).join("")}</div>`; };
+  const peakDay = byDay.reduce((b, x, i) => (x.c > byDay[b].c ? i : b), 0);
+  const peakHour = byHour.reduce((b, x, i) => (x.c > byHour[b].c ? i : b), 0);
+  const hr = x => `${x % 12 || 12}${x < 12 ? "am" : "pm"}`;
+  const bestMax = best.length ? best[0][1].cents : 0n;
+  const bg = sheet(`<h2>Sales insights</h2>
+    <div class="chips" id="insp">${INS_PERIODS.map(([k, t]) => `<button data-d="${k}" class="${k === days ? "on" : ""}">${t}</button>`).join("")}</div>
+    ${!cur.length ? `<div class="empty">No sales in the last ${esc(INS_PERIODS.find(p => p[0] === days)[1])}.</div>` : `
+    <div class="ins-kpis"><div><small>Sales</small><b>${moneyNice(total)}</b>${change === null ? "" : `<em class="${change >= 0 ? "up" : "down"}">${change >= 0 ? "▲" : "▼"} ${Math.abs(change)}% vs the ${n} days before</em>`}</div>
+      <div><small>Number of sales</small><b>${cur.length}</b></div><div><small>Average sale</small><b>${moneyNice(total / BigInt(cur.length))}</b></div></div>
+    <h3>Website and shop</h3>
+    <div class="ins-split" role="img" aria-label="Website ${pct(web, total)}%, shop ${pct(shop, total)}%">${web > 0n ? `<i class="w" style="flex:${Number(web)}"></i>` : ""}${shop > 0n ? `<i class="s" style="flex:${Number(shop)}"></i>` : ""}</div>
+    <div class="ins-legend"><span><i class="w"></i>Website <b>${moneyNice(web)}</b> · ${pct(web, total)}%</span><span><i class="s"></i>Shop <b>${moneyNice(shop)}</b> · ${pct(shop, total)}%</span></div>
+    <h3>Sales over time</h3>${cols(trend, x => x.short, x => `${x.label}: ${moneyNice(x.c)}, ${x.n} sale${x.n === 1 ? "" : "s"}`)}
+    <h3>Best sellers</h3>${best.length ? `<div class="ins-best">${best.map(([name, e], i) => `<div class="ins-row"><span class="ins-nm">${i + 1}. ${esc(name)}<small>${e.qty} sold</small></span><b>${moneyNice(e.cents)}</b>
+      <i style="width:${h(e.cents, bestMax)}%"></i></div>`).join("")}</div>` : `<div class="muted">No items sold yet.</div>`}
+    <h3>Busiest days</h3><div class="muted ins-note">Most money comes in on <b>${DAYS[peakDay]}</b>.</div>
+    ${cols(byDay.map((x, i) => ({ ...x, d: DAYS[i] })), x => x.d, x => `${x.d}: ${moneyNice(x.c)}, ${x.n} sale${x.n === 1 ? "" : "s"}`)}
+    <h3>Busiest hours</h3><div class="muted ins-note">The busiest hour is <b>${hr(peakHour)} to ${hr((peakHour + 1) % 24)}</b>.</div>
+    ${cols(hours, x => (x.h % 3 === 0 ? hr(x.h) : ""), x => `${hr(x.h)} to ${hr((x.h + 1) % 24)}: ${moneyNice(x.c)}, ${x.n} sale${x.n === 1 ? "" : "s"}`)}
+    <div class="muted ins-note">Tap a bar to see its amount. Undone sales are left out.</div>`}
+    <button class="btn ghost wide" id="insclose" style="margin-top:14px">Close</button>`);
+  bg.classList.add("ins");
+  bg.querySelectorAll("#insp [data-d]").forEach(b => (b.onclick = () => { bg.remove(); insightsSheet(b.dataset.d); }));
+  bg.querySelectorAll(".ins-col").forEach(c => (c.onclick = () => toast(c.title)));
+  bg.querySelector("#insclose").onclick = () => bg.remove();
 }
 
 /* ------------------------------------------------------------ website MoMo payments (owner only) */
