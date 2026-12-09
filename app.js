@@ -783,7 +783,7 @@ const SHARE_IC = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M
 function renderProduct() {
   const p = catalog.products.find(x => x.uid === productUid);
   if (!p) return closePanel();
-  const sz = sizesOf(p), img = photoUrl(p.image);
+  const sz = sizesOf(p), img = photoUrl(p.image_full) || photoUrl(p.image);
   const size = sz.length ? (sz.find(s => s.name === (ppSize[p.uid] || chosenSize[p.uid])) || sz[0]) : null;
   const unit = size ? toCents(size.price) : toCents(p.price);
   const key = keyOf(p.uid, size ? size.name : ""), inCart = basket[key] || 0;

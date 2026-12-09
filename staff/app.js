@@ -1556,7 +1556,7 @@ async function prepImage(f, max) {
   } catch { return f; }
 }
 // Product photos come from the shop PC at full size. When the owner signs in here, this quietly makes a
-// 900-pixel copy of any product photo that doesn't have one yet; the website then shows the copy.
+// 600-pixel copy of any product photo that doesn't have one yet; the website then shows the copy.
 let tidying = false;
 async function tidyPhotos() {
   if (tidying || !navigator.onLine || !ownerToken()) return;
@@ -1568,7 +1568,7 @@ async function tidyPhotos() {
         const r = await fetch(t.url, { mode: "cors", cache: "no-store" });
         if (!r.ok) continue;
         const orig = await r.blob();
-        const small = await shrinkImage(orig, 900, 0.82);
+        const small = await shrinkImage(orig, 600, 0.78);
         const send = small && (small.size < orig.size || orig.type !== "image/jpeg") ? small : orig;
         const sg = await media("photo-sign", { name: t.name });
         await fetch(sg.upload_url, { method: "PUT", headers: { "Content-Type": "image/jpeg", apikey: ONLINE_KEY }, body: send });
