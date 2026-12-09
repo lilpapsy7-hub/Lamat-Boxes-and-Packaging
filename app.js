@@ -74,6 +74,9 @@ const DEMO_CATALOG = {
   bookings: { intro: "", types: [{ name: "Romantic picnic for two", group: "Picnic", price: "650.00", from: false, desc: "Rug, cushions, low table, flowers, candles and a picnic basket.", photo_url: "" },
     { name: "Birthday room decor", group: "Decor", price: "800.00", from: true, desc: "Balloon garland, backdrop, neon sign and table styling in your colours.", photo_url: "" },
     { name: "Proposal setup", group: "Decor", price: "1500.00", from: true, desc: "Rose petals, candles, Marry Me sign and a photo corner.", photo_url: "" }] },
+  extras: { gift: { on: true, wrap_fee: "10.00" }, bulk: { on: true, words: "bag, box", tiers: [{ min: 50, off: 5 }, { min: 100, off: 10 }, { min: 500, off: 15 }] },
+    hamper: { on: true, fee: "20.00", box_words: "box", items: [{ name: "Ferrero Rocher (16 pcs)", price: "120.00" }, { name: "Red wine", price: "150.00" }, { name: "Scented candle", price: "60.00" },
+      { name: "Mug", price: "45.00" }, { name: "Teddy bear", price: "80.00" }, { name: "Greeting card", price: "15.00" }] } },
   contact: { phone: "024 000 0000", whatsapp: "024 000 0000", thanks: "Thank you for choosing Lamat Boxes and Decor. Your order has been received and will be handled with care." },
   products: [
     ["Shipping box, small (20 pcs)", "85.00", "Boxes"], ["Shipping box, large (10 pcs)", "120.00", "Boxes"], ["Pizza box 12\" (50 pcs)", "150.00", "Boxes"], ["Cake box with window (10 pcs)", "60.00", "Boxes"],
@@ -136,29 +139,82 @@ const saveBasket = () => localStorage.setItem(BASKET_KEY, JSON.stringify(basket)
 const product = uid => catalog.products.find(p => p.uid === uid);
 const sizesOf = p => (Array.isArray(p.sizes) ? p.sizes : []).filter(s => s && s.name && toCents(s.price) !== null);
 const keyOf = (uid, size) => size ? `${uid}::${size}` : uid;
-// One basket line: the product, the chosen size (if it has sizes), the name to show and the price.
-function lineFor(key, qty) {
-  const i = key.indexOf("::"), uid = i < 0 ? key : key.slice(0, i), size = i < 0 ? "" : key.slice(i + 2);
+/* Extras the owner sets in the staff app ("extras" setting), with suggested defaults until they do:
+   gift: {on, wrap_fee}             gift wrap at checkout (a card message is always free)
+   bulk: {on, words, tiers}         per-piece discount by how many of one product are bought, for categories containing one of the words
+   hamper: {on, fee, box_words, items:[{name, price}]}   build-your-own hamper: a box from the shop plus the owner's list of fillers
+   The server (shop-orders/start) works out the same prices, so what the customer sees is what they pay. */
+const xset = () => catalog.extras || {};
+const wordsOf = s => String(s || "").toLowerCase().split(",").map(w => w.trim().replace(/(es|s)$/, "")).filter(Boolean); // "bags" also matches "Paper bag"
+const catHas = (p, words) => !words.length || words.some(w => String(p.category || "").toLowerCase().includes(w));
+function bulkTiers(p) {
+  const b = xset().bulk;
+  if (!b || !b.on || !p || !catHas(p, wordsOf(b.words))) return [];
+  return (Array.isArray(b.tiers) ? b.tiers : []).map(t => ({ min: Number(t.min), off: Number(t.off) }))
+    .filter(t => Number.isInteger(t.min) && t.min > 1 && Number.isInteger(t.off) && t.off > 0 && t.off < 100).sort((a, b) => a.min - b.min);
+}
+const bulkOff = (p, n) => bulkTiers(p).reduce((o, t) => (n >= t.min ? t.off : o), 0);
+const offPrice = (c, off) => (off ? (c * BigInt(100 - off) + 50n) / 100n : c);
+const pieces = uid => Object.entries(basket).reduce((a, [k, q]) => a + (k === uid || k.startsWith(uid + "::") ? q : 0), 0);
+const giftFee = () => { const g = xset().gift; return g && g.on ? toCents(g.wrap_fee) : null; };
+let gift = { on: false, wrap: false, msg: "" };
+// Hampers: basket key "hamper#<id>", contents kept here: {box: basket-style key of the box, items: {filler name: qty}}
+const HAMPER_KEY = "shopweb.hampers.v1";
+let hampers = JSON.parse(localStorage.getItem(HAMPER_KEY) || "{}");
+const saveHampers = () => localStorage.setItem(HAMPER_KEY, JSON.stringify(hampers));
+const hset = () => { const h = xset().hamper; return h && h.on ? h : null; };
+const hamperBoxes = () => { const h = hset(); return h ? catalog.products.filter(p => catHas(p, wordsOf(h.box_words))) : []; };
+const fillers = () => { const h = hset(); return h ? (Array.isArray(h.items) ? h.items : []).filter(i => i && i.name && toCents(i.price) !== null) : []; };
+const hamperOn = () => hset() && hamperBoxes().length && fillers().length;
+// A product at a size, without any bulk price.
+function baseFor(uid, size) {
   const p = product(uid);
-  if (!p || !(qty > 0)) return null;
+  if (!p) return null;
   const sizes = sizesOf(p);
-  if (sizes.length) {
-    const s = sizes.find(x => x.name === size);
-    return s ? { key, p, size, label: `${p.name} (${s.name})`, price: toCents(s.price), qty } : null;
+  if (sizes.length) { const s = sizes.find(x => x.name === size); return s ? { p, size, label: `${p.name} (${s.name})`, price: toCents(s.price) } : null; }
+  return size ? null : { p, size: "", label: p.name, price: toCents(p.price) };
+}
+const splitKey = key => { const i = key.indexOf("::"); return i < 0 ? [key, ""] : [key.slice(0, i), key.slice(i + 2)]; };
+// What one hamper is made of and costs, or null if it can no longer be made.
+function hamperParts(h) {
+  const x = hset();
+  if (!x || !h) return null;
+  const box = baseFor(...splitKey(h.box || ""));
+  if (!box || !catHas(box.p, wordsOf(x.box_words))) return null;
+  const list = fillers(), items = [];
+  for (const [name, q] of Object.entries(h.items || {})) { const f = list.find(i => i.name === name); if (f && q > 0) items.push({ name, qty: q, price: toCents(f.price) }); }
+  if (!items.length) return null;
+  const fee = toCents(x.fee) ?? 0n;
+  return { box, items, fee, total: box.price + items.reduce((a, i) => a + i.price * BigInt(i.qty), 0n) + fee };
+}
+const hamperText = parts => parts.items.map(i => `${i.qty > 1 ? i.qty + " × " : ""}${i.name}`).join(", ");
+// One basket line: the product, the chosen size (if it has sizes), the name to show and the price (after any bulk discount).
+function lineFor(key, qty) {
+  if (!(qty > 0)) return null;
+  if (key.startsWith("hamper#")) {
+    const parts = hamperParts(hampers[key]);
+    return parts ? { key, p: parts.box.p, size: "", hamper: parts, label: `Custom hamper: ${parts.box.label} with ${hamperText(parts)}`, price: parts.total, base: parts.total, off: 0, qty } : null;
   }
-  return size ? null : { key, p, size: "", label: p.name, price: toCents(p.price), qty };
+  const [uid, size] = splitKey(key), b = baseFor(uid, size);
+  if (!b) return null;
+  const off = bulkOff(b.p, pieces(uid));
+  return { key, ...b, base: b.price, price: offPrice(b.price, off), off, qty };
 }
 function lines() {
   return Object.entries(basket).map(([k, qty]) => lineFor(k, qty)).filter(Boolean);
 }
+// withDelivery: the checkout's totals, with delivery and any gift wrap.
 function totals(withDelivery = false) {
-  const sub = lines().reduce((a, l) => a + l.price * BigInt(l.qty), 0n);
-  const tax = taxCents(sub, catalog.tax_rate || "0");
+  const ls = lines();
+  const sub = ls.reduce((a, l) => a + l.price * BigInt(l.qty), 0n);
+  const saved = ls.reduce((a, l) => a + (l.base - l.price) * BigInt(l.qty), 0n);
+  const wrap = withDelivery && gift.on && gift.wrap && giftFee() !== null ? giftFee() : 0n;
+  const tax = taxCents(sub + wrap, catalog.tax_rate || "0");
   const fee = withDelivery && delivering() ? (deliveryFee() ?? 0n) : 0n; // delivery isn't taxed
-  return { sub, tax, fee, total: sub + tax + fee };
+  return { sub, saved, wrap, tax, fee, total: sub + wrap + tax + fee };
 }
 function setQty(uid, qty) {
-  if (qty <= 0) delete basket[uid]; else basket[uid] = Math.min(qty, 999);
+  if (qty <= 0) { delete basket[uid]; if (hampers[uid]) { delete hampers[uid]; saveHampers(); } } else basket[uid] = Math.min(qty, 999);
   saveBasket(); renderProducts(); renderCount();
   if (!$("#drawer").hidden && view === "basket") renderBasket();
   if (!$("#drawer").hidden && view === "product") renderProduct();
@@ -205,7 +261,7 @@ function showCatalog(data, fromCache) {
     for (const k of Object.keys(basket)) if (!lineFor(k, 1)) delete basket[k];
     saveBasket();
   }
-  renderHero(); renderPromos(); renderBookings(); renderAbout(); renderChips(); renderDeals(); renderFooter(); renderProducts(); renderCount();
+  renderHero(); renderPromos(); renderHamperCta(); renderWishCount(); renderBookings(); renderAbout(); renderChips(); renderDeals(); renderFooter(); renderProducts(); renderCount();
 }
 const categories = () => [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
 function showCategory(c) {
@@ -367,9 +423,10 @@ function card(p) {
   const tone = [...new Set(catalog.products.map(x => x.category || ""))].indexOf(p.category || "") % 2 ? "p" : "b";
   const img = photoUrl(p.image), inBasket = sizes.length ? sizedQty : qty;
   const plus = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
-  return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}"><a class="thumb ${tone}${img ? " has-photo" : ""}" href="${productPath(p)}" data-open="${esc(p.uid)}" aria-label="${esc(p.name)}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" decoding="async" width="300" height="300" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
+  const tiers = bulkTiers(p);
+  return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}">${wishBtn(p)}<a class="thumb ${tone}${img ? " has-photo" : ""}" href="${productPath(p)}" data-open="${esc(p.uid)}" aria-label="${esc(p.name)}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" decoding="async" width="300" height="300" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
       ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</a>
-    <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>${rateLine(p.uid, true)}
+    <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>${rateLine(p.uid, true)}${tiers.length ? `<div class="bulk-hint">Buy ${tiers[0].min}+, save ${tiers[0].off}%</div>` : ""}
     ${sizes.length ? `<div class="price">${sizes.length > 1 ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
       ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="Size for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>`
         : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select><div class="one-size">${esc(sizes[0].name)}</div>`}
@@ -400,7 +457,7 @@ function renderProducts() {
         ${filter.category || filter.search.trim() ? `<button class="see-all" id="all-back">‹ All products</button>` : ""}</div><div class="grid">${list.map(card).join("")}</div>`;
   $("#products").querySelectorAll(".row-scroll").forEach(r => { if (keep[r.dataset.row]) r.scrollLeft = keep[r.dataset.row]; });
   $("#products").querySelectorAll("[data-see]").forEach(b => (b.onclick = () => showCategory(b.dataset.see)));
-  wireOpen($("#products"));
+  wireOpen($("#products")); wireWish($("#products"));
   $("#products").querySelectorAll(".row-nav").forEach(b => (b.onclick = () => { const r = b.closest(".prow").querySelector(".row-scroll"); r.scrollBy({ left: Number(b.dataset.dir) * r.clientWidth * .85, behavior: "smooth" }); }));
   if ($("#all-back")) $("#all-back").onclick = () => { if (filter.search) { $("#search").value = ""; filter.search = ""; } showCategory(""); };
   $("#products").querySelectorAll("[data-p]").forEach(b => (b.onclick = () => {
@@ -442,7 +499,10 @@ function totalsHtml(withDelivery = false) {
   const t = totals(withDelivery), rate = catalog.tax_rate || "0";
   const showDel = withDelivery && delivering() && dset().mode !== "rider";
   const delRow = showDel ? `<div><span>Delivery${deliveryArea && dset().mode === "areas" ? ` (${esc(deliveryArea)})` : ""}</span><span>${dset().mode === "areas" && deliveryFee() === null ? "Choose your area" : t.fee > 0n ? money(t.fee) : "Free"}</span></div>` : "";
-  return `<div class="totals">${t.tax > 0n || showDel ? `<div><span>Subtotal</span><span>${money(t.sub)}</span></div>` : ""}${t.tax > 0n ? `<div><span>Tax (${esc(rate)}%)</span><span>${money(t.tax)}</span></div>` : ""}${delRow}
+  const fromRow = !withDelivery && dset().mode === "areas" && (dset().areas || []).length
+    ? `<div class="del-from"><span>Delivery</span><span>from ${money((dset().areas || []).reduce((m, a) => { const c = toCents(a.fee); return c !== null && (m === null || c < m) ? c : m; }, null) ?? 0n)} by area, chosen at checkout</span></div>` : "";
+  return `<div class="totals">${t.tax > 0n || showDel || t.wrap > 0n ? `<div><span>Subtotal</span><span>${money(t.sub)}</span></div>` : ""}${t.wrap > 0n ? `<div><span>Gift wrap</span><span>${money(t.wrap)}</span></div>` : ""}${t.tax > 0n ? `<div><span>Tax (${esc(rate)}%)</span><span>${money(t.tax)}</span></div>` : ""}${delRow}${fromRow}
+    ${t.saved > 0n ? `<div class="saved"><span>Bulk savings (already taken off)</span><span>−${money(t.saved)}</span></div>` : ""}
     <div class="grand"><span>Total</span><span>${money(t.total)}</span></div></div>`;
 }
 const TROLLEY = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 4h2.3l2.4 11.1c.15.7.77 1.2 1.48 1.2h8.9c.7 0 1.3-.47 1.47-1.15L21 8H6.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.3" cy="19.6" r="1.5" fill="currentColor"/><circle cx="17" cy="19.6" r="1.5" fill="currentColor"/></svg>`;
@@ -454,9 +514,10 @@ function renderBasket() {
   } else {
     const bin = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12.2a1 1 0 0 0 1 .8h6a1 1 0 0 0 1-.8L17 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     $("#panel-body").innerHTML = `<div class="cart-top"><span>${n} item${n === 1 ? "" : "s"}</span><button type="button" class="cart-clear" id="cart-clear">${bin}Clear cart</button></div>`
-      + ls.map(l => { const img = photoUrl(l.p.image); return `<div class="cline">
-        <span class="cl-ph">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : iconFor(l.p.name, l.p.category)}</span>
-        <div class="cl-tx"><b>${esc(l.p.name)}</b>${l.size ? `<small>Size: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each</small>
+      + ls.map(l => { const img = photoUrl(l.p.image), nx = l.hamper ? null : bulkTiers(l.p).find(t => t.min > pieces(l.p.uid)); return `<div class="cline${l.hamper ? " hamper" : ""}">
+        <span class="cl-ph">${l.hamper ? iconFor("hamper", "gift") : img ? `<img src="${esc(img)}" alt="" loading="lazy">` : iconFor(l.p.name, l.p.category)}</span>
+        <div class="cl-tx"><b>${esc(l.hamper ? "Custom hamper" : l.p.name)}</b>${l.hamper ? `<small>${esc(l.hamper.box.label)}, with ${esc(hamperText(l.hamper))}${l.hamper.fee > 0n ? `, packed for ${money(l.hamper.fee)}` : ""}</small>` : ""}${l.size ? `<small>Size: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each${l.off ? ` <s>${money(l.base)}</s> <em class="bulk-on">Bulk ${l.off}% off</em>` : ""}</small>
+          ${nx && pieces(l.p.uid) >= nx.min / 5 ? `<small class="bulk-nudge">Add ${nx.min - pieces(l.p.uid)} more to save ${nx.off}% on every piece</small>` : ""}
           <div class="cl-row"><div class="stepper"><button data-m="${esc(l.key)}" aria-label="One less">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}" aria-label="One more">+</button></div>
           <button type="button" class="cl-rm" data-rm="${esc(l.key)}">Remove</button></div></div>
         <b class="cl-tot">${money(l.price * BigInt(l.qty))}</b></div>`; }).join("")
@@ -465,7 +526,7 @@ function renderBasket() {
     const clr = $("#cart-clear");
     clr.onclick = () => {
       if (!clr.classList.contains("sure")) { clr.classList.add("sure"); clr.innerHTML = `${bin}Tap again to empty the cart`; setTimeout(() => { if (clr.isConnected) { clr.classList.remove("sure"); clr.innerHTML = `${bin}Clear cart`; } }, 4000); return; }
-      basket = {}; saveBasket(); renderProducts(); renderCount(); renderBasket(); toast("Your cart is empty");
+      basket = {}; hampers = {}; saveBasket(); saveHampers(); renderProducts(); renderCount(); renderBasket(); toast("Your cart is empty");
     };
   }
   wirePanel();
@@ -500,6 +561,9 @@ function renderCheckout() {
       <div><label for="ph">Phone number</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(d.phone)}"></div></div>
       <label for="em">Email <small>${PAY_ONLINE_NOW() ? "(for your receipt)" : "(optional)"}</small></label><input id="em" type="email" autocomplete="email" value="${esc(d.email)}">
       <label for="nt">Note for the shop <small>(optional)</small></label><textarea id="nt" maxlength="300" placeholder="${delivering() ? "e.g. Call when you're outside" : "e.g. I'll pick up after 5pm"}"></textarea>
+      <label class="gift-tg"><input type="checkbox" id="gf" ${gift.on ? "checked" : ""}><span class="gift-ic">${iconFor("gift", "gift")}</span><span><b>This is a gift</b><small>Add a message card${giftFee() !== null ? ` and gift wrap for ${money(giftFee())}` : ", free"}</small></span></label>
+      ${gift.on ? `<div class="gift-box"><label for="gm">Message for the card <small>(free, up to 200 letters)</small></label><textarea id="gm" maxlength="200" placeholder="e.g. Happy birthday Ama! Love, Kofi">${esc(gift.msg)}</textarea>
+        ${giftFee() !== null ? `<label class="gift-wrap"><input type="checkbox" id="gw" ${gift.wrap ? "checked" : ""}><span>Gift wrap it <b>+${money(giftFee())}</b><small>Wrapped in paper and ribbon, ready to give</small></span></label>` : ""}</div>` : ""}
     </section>
 
     <section class="co-sec"><h3><i>3</i>Payment</h3>
@@ -539,6 +603,9 @@ function renderCheckout() {
   $("#panel-body").querySelectorAll('input[name="pm"]').forEach(r => (r.onchange = () => (payMethod = r.value)));
   $("#panel-body").querySelectorAll('input[name="ff"]').forEach(r => (r.onchange = () => rerender(() => (fulfil = r.value))));
   if ($("#ar")) $("#ar").onchange = () => rerender(() => (deliveryArea = $("#ar").value));
+  $("#gf").onchange = () => rerender(() => (gift.on = $("#gf").checked));
+  if ($("#gm")) $("#gm").oninput = () => (gift.msg = $("#gm").value);
+  if ($("#gw")) $("#gw").onchange = () => rerender(() => (gift.wrap = $("#gw").checked));
   $("#co").onsubmit = async e => {
     e.preventDefault();
     const customer = { name: $("#nm").value.trim(), phone: $("#ph").value.trim(), email: $("#em").value.trim(), note: $("#nt").value.trim() };
@@ -569,7 +636,8 @@ function renderCheckout() {
     const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
     try {
       const out = await call("functions/v1/shop-orders/start", {
-        items: lines().map(l => ({ uid: l.p.uid, size: l.size, qty: l.qty })), customer, ...(delivery ? { delivery } : {}),
+        items: lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty }),
+        customer, ...(delivery ? { delivery } : {}), ...(gift.on ? { gift: { message: gift.msg.trim().slice(0, 200), wrap: gift.wrap && giftFee() !== null } } : {}),
         pay: PAY_ONLINE_NOW() ? "online" : PAY_MOMO_NOW() ? "momo" : "shop", ...(momo ? { momo } : PAYING_LATER() ? { pay_method: payMethod } : {}), return_url: location.href,
       });
       localStorage.setItem("shopweb.lastOrder", out.reference); rememberOrder(out.reference);
@@ -618,14 +686,16 @@ function refreshHelp(reference) {
   }).catch(() => {});
 }
 function placed(o, name, delivery, momo) {
-  const fee = totals(true).fee;
+  const { fee, wrap } = totals(true), card = gift.on && gift.msg.trim();
   const waText = [`Hello ${catalog.shop_name || ""}, I just placed order ${o.reference} on your website.`, "",
-    ...lines().map(l => `${l.qty} × ${l.label}  ${money(l.price * BigInt(l.qty))}`), ...(delivery && fee > 0n ? [`Delivery: ${money(fee)}`] : []),
+    ...lines().map(l => `${l.qty} × ${l.label}  ${money(l.price * BigInt(l.qty))}`), ...(wrap > 0n ? [`Gift wrap: ${money(wrap)}`] : []), ...(card ? [`Gift card message: ${card}`] : []), ...(delivery && fee > 0n ? [`Delivery: ${money(fee)}`] : []),
     `Total: ${CURRENCY} ${o.total}`, "", `Name: ${name}`, delivery ? `Deliver to: ${delivery.address}` : "Pickup at the shop",
     momo ? `MoMo sent, transaction ID ${momo.txid}` : payMethod ? `I'll pay by ${payMethod}` : ""].filter(x => x !== undefined).join("\n");
   const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")
+    + (wrap > 0n ? `<div class="line"><div class="nm">Gift wrap</div><b>${money(wrap)}</b></div>` : "")
+    + (card ? `<div class="line"><div class="nm">Card message<small>${esc(card)}</small></div><b></b></div>` : "")
     + (delivery && fee > 0n ? `<div class="line"><div class="nm">Delivery${delivery.area ? ` (${esc(delivery.area)})` : ""}</div><b>${money(fee)}</b></div>` : "");
-  basket = {}; saveBasket(); renderProducts(); renderCount();
+  basket = {}; hampers = {}; gift = { on: false, wrap: false, msg: "" }; saveBasket(); saveHampers(); renderProducts(); renderCount();
   view = "order"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#panel-title").textContent = "Order received";
   $("#panel-body").innerHTML = thanksHtml({ name, reference: o.reference, total: o.total, items, mode: momo ? "momo" : "later", delivery, momo,
     method: ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[payMethod] });
@@ -797,16 +867,17 @@ function renderProduct() {
         ${p.category ? `<span class="pp-kick">${esc(p.category)}</span>` : ""}
         <h1>${esc(p.name)}</h1>${rateLine(p.uid)}
         <div class="pp-price">${money(unit)}${size ? `<small>${esc(size.name)}</small>` : ""}</div>
+        ${bulkTiers(p).length ? `<div class="pp-bulk"><b>Bulk prices${size ? ` for ${esc(size.name)}` : ""}</b><ul>${bulkTiers(p).map(t => `<li><span>${t.min}+ pieces</span><b>${money(offPrice(unit, t.off))} each</b><small>save ${t.off}%</small></li>`).join("")}</ul><small>Count all sizes of this item together.</small></div>` : ""}
         ${sz.length > 1 ? `<div class="pp-lbl">Size</div><div class="pp-sizes">${sz.map(s => `<button type="button" class="${s === size ? "on" : ""}" data-sz="${esc(s.name)}"><b>${esc(s.name)}</b><span>${money(toCents(s.price))}</span></button>`).join("")}</div>` : ""}
         <div class="pp-lbl">Quantity</div>
         <div class="pp-buy"><div class="stepper pp-qty"><button type="button" id="pp-m" aria-label="One less">−</button><span>${ppQty}</span><button type="button" id="pp-p" aria-label="One more">+</button></div>
-          <button class="btn pp-add" id="pp-add">${TROLLEY}Add to cart · ${money(unit * BigInt(ppQty))}</button></div>
+          <button class="btn pp-add" id="pp-add">${TROLLEY}Add to cart · ${money(offPrice(unit, bulkOff(p, pieces(p.uid) + ppQty)) * BigInt(ppQty))}</button></div>
         <button class="btn ghost pp-now" id="pp-now">Buy now</button>
         ${inCart ? `<p class="pp-in">${BX_IC.check}${inCart} already in your cart. <button type="button" class="linkish" id="pp-cart">View cart</button></p>` : ""}
         <ul class="pp-trust"><li>${BX_IC.van}<span><b>Collect or delivery</b>Pick up at the shop or have it delivered</span></li>
           <li>${BX_IC.check}<span><b>Pay your way</b>MoMo, card or cash</span></li>
           <li>${BX_IC.palette}<span><b>Make it yours</b>Ask us about printing your logo or message</span></li></ul>
-        <div class="pp-acts"><button type="button" class="pp-share" id="pp-share">${SHARE_IC}Share</button>
+        <div class="pp-acts"><button type="button" class="pp-share pp-wish${wished(p.uid) ? " on" : ""}" id="pp-wish" aria-pressed="${wished(p.uid)}">${HEART(wished(p.uid))}${wished(p.uid) ? "Saved" : "Save"}</button><button type="button" class="pp-share" id="pp-share">${SHARE_IC}Share</button>
           ${waNumber() ? `<a class="pp-share" href="${esc(waLink(`Hello, I have a question about ${p.name}: ${location.origin}${productPath(p).replace("?demo", "")}`))}" target="_blank" rel="noopener">${WA_ICON()}Ask on WhatsApp</a>` : ""}</div>
         <section class="pp-about"><h2>About this product</h2><p>${esc(productBlurb(p))}</p></section>
       </div>
@@ -829,6 +900,7 @@ function renderProduct() {
   body.querySelector("[data-home]").onclick = e => { e.preventDefault(); closePanel(); };
   const cat = body.querySelector("[data-cat]");
   if (cat) cat.onclick = e => { e.preventDefault(); closePanel(); setTimeout(() => showCategory(cat.dataset.cat), 50); };
+  $("#pp-wish").onclick = () => { toggleWish(p.uid); renderProduct(); };
   $("#pp-share").onclick = async () => {
     const url = location.origin + productPath(p).replace("?demo", "");
     try { if (navigator.share) await navigator.share({ title: p.name, text: `${p.name} · ${money(unit)}`, url }); else { await navigator.clipboard.writeText(url); toast("Link copied"); } } catch {}
@@ -839,6 +911,123 @@ addEventListener("popstate", () => {
   if (p) openProduct(p.uid, false);
   else if (!$("#drawer").hidden && view === "product") { $("#drawer").hidden = true; document.body.style.overflow = ""; document.title = HOME_TITLE; }
 });
+
+/* ------------------------------------------------------------ wishlist
+   Hearts on products: saved on this device only, no account needed. */
+const WISH_KEY = "shopweb.wish.v1";
+let wish = (() => { try { const a = JSON.parse(localStorage.getItem(WISH_KEY) || "[]"); return Array.isArray(a) ? a.filter(x => typeof x === "string") : []; } catch { return []; } })();
+const wished = uid => wish.includes(uid);
+const HEART = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-9.2-9.4C1.7 7.5 3.8 4.4 7.1 4.4c2 0 3.6 1.1 4.9 2.9 1.3-1.8 2.9-2.9 4.9-2.9 3.3 0 5.4 3.1 4.3 6.5-1.6 4.8-9.2 9.4-9.2 9.4z" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+const wishBtn = p => `<button type="button" class="wish${wished(p.uid) ? " on" : ""}" data-wish="${esc(p.uid)}" aria-pressed="${wished(p.uid)}" aria-label="${wished(p.uid) ? "Remove from" : "Save to"} wishlist: ${esc(p.name)}">${HEART(wished(p.uid))}</button>`;
+function toggleWish(uid) {
+  wish = wished(uid) ? wish.filter(x => x !== uid) : [uid, ...wish].slice(0, 200);
+  try { localStorage.setItem(WISH_KEY, JSON.stringify(wish)); } catch {}
+  renderWishCount();
+  toast(wished(uid) ? "Saved to your wishlist" : "Removed from your wishlist");
+}
+function wireWish(root) {
+  root.querySelectorAll("[data-wish]").forEach(b => (b.onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    toggleWish(b.dataset.wish);
+    const p = product(b.dataset.wish); if (p) b.outerHTML = wishBtn(p);
+    wireWish(root);
+  }));
+}
+function renderWishCount() {
+  const n = wish.filter(product).length, el = $("#wish-n");
+  if (!el) return;
+  el.textContent = n; el.hidden = !n;
+  $("#open-wish").setAttribute("aria-label", n ? `Saved items, ${n}` : "Saved items");
+}
+function openWish() {
+  view = "wish"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  renderWish();
+}
+function renderWish() {
+  const list = wish.map(product).filter(Boolean);
+  $("#panel-title").textContent = list.length ? `Saved items (${list.length})` : "Saved items";
+  $("#panel-body").innerHTML = !list.length
+    ? `<div class="empty cart-empty"><span class="ce-ic wl-ic">${HEART(false)}</span><h3>No saved items yet</h3><p class="muted">Tap the heart on any product to keep it here for later.</p><button class="btn" data-close>Browse products</button></div>`
+    : `<p class="muted wl-note">Saved on this device. Add them to your cart when you're ready.</p>` + list.map(p => {
+      const img = photoUrl(p.image), sz = sizesOf(p);
+      return `<div class="cline wl"><a class="cl-ph" href="${productPath(p)}" data-open="${esc(p.uid)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : iconFor(p.name, p.category)}</a>
+        <div class="cl-tx"><a class="wl-name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a><small>${sz.length > 1 ? "from " : ""}${money(minPrice(p))}${p.category ? ` · ${esc(p.category)}` : ""}</small>
+          <div class="cl-row">${sz.length > 1 ? `<a class="btn sm" href="${productPath(p)}" data-open="${esc(p.uid)}">Choose size</a>` : `<button type="button" class="btn sm" data-wadd="${esc(p.uid)}">${TROLLEY}Add to cart</button>`}
+          <button type="button" class="cl-rm" data-wrm="${esc(p.uid)}">Remove</button></div></div></div>`;
+    }).join("") + `<button class="btn ghost" data-close>Keep shopping</button>`;
+  wirePanel(); wireOpen($("#panel-body"));
+  $("#panel-body").querySelectorAll("[data-wrm]").forEach(b => (b.onclick = () => { toggleWish(b.dataset.wrm); renderWish(); renderProducts(); }));
+  $("#panel-body").querySelectorAll("[data-wadd]").forEach(b => (b.onclick = () => {
+    const p = product(b.dataset.wadd), sz = sizesOf(p), k = keyOf(p.uid, sz.length ? sz[0].name : "");
+    setQty(k, (basket[k] || 0) + 1); bump(); toast("Added to your cart");
+  }));
+}
+$("#open-wish").onclick = openWish;
+
+/* ------------------------------------------------------------ build your own hamper
+   The customer picks one of the shop's boxes and fills it from the owner's list (extras.hamper.items), then
+   adds it to the cart as one line. The owner's packing fee is added once per hamper. */
+let hb = { box: "", items: {}, qty: 1 };
+function renderHamperCta() {
+  const el = $("#hamper-cta");
+  if (!el) return;
+  el.hidden = !hamperOn();
+  if (el.hidden) return;
+  const from = fillers().reduce((m, f) => { const c = toCents(f.price); return m === null || c < m ? c : m; }, null);
+  const boxFrom = hamperBoxes().reduce((m, p) => { const c = minPrice(p); return m === null || c < m ? c : m; }, null);
+  el.innerHTML = `<div class="hc-art" aria-hidden="true">${iconFor("gift", "gift")}</div>
+    <div><span class="qc-kick">New · Build your own</span><h2>Make your own hamper</h2>
+      <p>Pick a box, fill it with treats and gifts, and we'll pack it beautifully for you. You see the price as you go${boxFrom !== null && from !== null ? `, from ${money(boxFrom + from + (toCents(hset().fee) ?? 0n))}` : ""}.</p></div>
+    <button class="cta" type="button" id="hc-go">Start building</button>`;
+  $("#hc-go").onclick = openHamper;
+}
+function openHamper() {
+  view = "hamper"; $("#drawer").classList.add("page"); $(".panel").classList.add("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  renderHamper();
+}
+function renderHamper() {
+  if (!hamperOn()) return closePanel();
+  const x = hset(), fee = toCents(x.fee) ?? 0n;
+  const boxes = hamperBoxes().flatMap(p => sizesOf(p).length ? sizesOf(p).map(z => ({ key: keyOf(p.uid, z.name), p, label: z.name, price: toCents(z.price) })) : [{ key: p.uid, p, label: "", price: toCents(p.price) }]);
+  if (!boxes.some(b => b.key === hb.box)) hb.box = "";
+  const parts = hb.box ? hamperParts({ box: hb.box, items: hb.items }) : null;
+  const box = boxes.find(b => b.key === hb.box);
+  const picked = Object.values(hb.items).reduce((a, q) => a + q, 0);
+  const total = (box ? box.price : 0n) + fillers().reduce((a, f) => a + toCents(f.price) * BigInt(hb.items[f.name] || 0), 0n) + (box || picked ? fee : 0n);
+  $("#panel-title").textContent = "Build your hamper";
+  $("#panel-body").innerHTML = `<div class="hb">
+    <div class="hb-main">
+      <section class="co-sec"><h3><i>1</i>Choose your box</h3><div class="hb-boxes">${boxes.map(b => `<button type="button" class="hb-box${b.key === hb.box ? " on" : ""}" data-box="${esc(b.key)}" aria-pressed="${b.key === hb.box}">
+        <span class="hb-ph">${photoUrl(b.p.image) ? `<img src="${esc(photoUrl(b.p.image))}" alt="" loading="lazy">` : iconFor(b.p.name, b.p.category)}</span><b>${esc(b.p.name)}</b>${b.label ? `<small>${esc(b.label)}</small>` : ""}<span class="hb-pr">${money(b.price)}</span></button>`).join("")}</div></section>
+      <section class="co-sec"><h3><i>2</i>Fill it</h3><p class="co-hint">Add as many of each as you like.</p><div class="hb-items">${fillers().map(f => { const q = hb.items[f.name] || 0; return `<div class="hb-it${q ? " on" : ""}"><span><b>${esc(f.name)}</b><small>${money(toCents(f.price))}</small></span>
+        ${q ? `<div class="stepper"><button type="button" data-fm="${esc(f.name)}" aria-label="One less ${esc(f.name)}">−</button><span>${q}</span><button type="button" data-fp="${esc(f.name)}" aria-label="One more ${esc(f.name)}">+</button></div>` : `<button type="button" class="btn sm ghost" data-fp="${esc(f.name)}">Add</button>`}</div>`; }).join("")}</div></section>
+    </div>
+    <aside class="hb-side co-sec"><h3>Your hamper</h3>
+      <div class="hb-sum">${box ? `<div><span>${esc(box.p.name)}${box.label ? ` (${esc(box.label)})` : ""}</span><span>${money(box.price)}</span></div>` : `<div class="muted"><span>No box chosen yet</span></div>`}
+        ${fillers().filter(f => hb.items[f.name]).map(f => `<div><span>${hb.items[f.name]} × ${esc(f.name)}</span><span>${money(toCents(f.price) * BigInt(hb.items[f.name]))}</span></div>`).join("")}
+        ${fee > 0n ? `<div><span>Packing and ribbon</span><span>${money(fee)}</span></div>` : ""}</div>
+      <div class="totals"><div class="grand"><span>Hamper price</span><span>${money(total)}</span></div></div>
+      <div class="hb-qty"><span>How many hampers like this?</span><div class="stepper"><button type="button" id="hq-m" aria-label="One less">−</button><span>${hb.qty}</span><button type="button" id="hq-p" aria-label="One more">+</button></div></div>
+      <p class="err" id="hb-err"></p>
+      <button class="btn" id="hb-add" type="button">${TROLLEY}Add to cart · ${money(total * BigInt(hb.qty))}</button>
+      <button class="btn ghost" data-close type="button">Cancel</button></aside></div>`;
+  wirePanel();
+  const body = $("#panel-body");
+  body.querySelectorAll("[data-box]").forEach(b => (b.onclick = () => { hb.box = b.dataset.box; renderHamper(); }));
+  body.querySelectorAll("[data-fp]").forEach(b => (b.onclick = () => { hb.items[b.dataset.fp] = Math.min(20, (hb.items[b.dataset.fp] || 0) + 1); renderHamper(); }));
+  body.querySelectorAll("[data-fm]").forEach(b => (b.onclick = () => { const n = (hb.items[b.dataset.fm] || 0) - 1; if (n > 0) hb.items[b.dataset.fm] = n; else delete hb.items[b.dataset.fm]; renderHamper(); }));
+  $("#hq-m").onclick = () => { hb.qty = Math.max(1, hb.qty - 1); renderHamper(); };
+  $("#hq-p").onclick = () => { hb.qty = Math.min(50, hb.qty + 1); renderHamper(); };
+  $("#hb-add").onclick = () => {
+    if (!box) return ($("#hb-err").textContent = "Please choose a box first.");
+    if (!parts) return ($("#hb-err").textContent = "Please add at least one item to fill your hamper.");
+    const id = "hamper#" + Date.now().toString(36);
+    hampers[id] = { box: hb.box, items: { ...hb.items } }; saveHampers();
+    basket[id] = hb.qty; saveBasket();
+    hb = { box: "", items: {}, qty: 1 };
+    renderCount(); bump(); toast("Your hamper is in the cart"); openPanel("basket");
+  };
+}
 
 /* ------------------------------------------------------------ My orders
    No passwords: every order placed on this phone or laptop is remembered here, with its progress (received,
@@ -885,12 +1074,12 @@ function orderCard(o) {
     [o.delivery ? "Delivered" : "Collected", ["collected", "delivered"].includes(o.stage)],
   ];
   const when = new Date(o.created_at);
-  const items = (o.items || []).filter(i => i.product_uid && i.product_uid !== "delivery");
+  const items = (o.items || []).filter(i => i.product_uid && product(i.product_uid) && !/^Hamper \d/.test(i.name));
   const canRate = o.stage === "collected" || o.stage === "delivered", done = reviewedSet();
   return `<article class="mo">
     <header class="mo-top"><div><b>${esc(o.reference)}</b><small>${isNaN(when) ? "" : when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · ${CURRENCY} ${esc(o.total)}</small></div><span class="mo-pill ${tone}">${label}</span></header>
     ${steps ? `<ol class="mo-steps">${steps.map(([t, on], i) => `<li class="${on ? "on" : ""}${on && !(steps[i + 1] || [])[1] ? " now" : ""}"><i></i><span>${esc(t)}</span></li>`).join("")}</ol>` : ""}
-    <ul class="mo-items">${(o.items || []).map(i => `<li><span>${i.quantity} × ${esc(i.name)}${canRate && i.product_uid && i.product_uid !== "delivery" ? (done.has(`${o.reference}:${i.product_uid}`) ? ` <em class="mo-rated">${BX_IC.check}Reviewed</em>` : ` <button type="button" class="mo-rate" data-rate="${esc(o.reference)}" data-item="${esc(i.product_uid)}">★ Rate</button>`) : ""}</span><b>${CURRENCY} ${esc(i.line_total)}</b></li>`).join("")}</ul>
+    <ul class="mo-items">${(o.items || []).map(i => `<li><span>${i.quantity} × ${esc(i.name)}${canRate && i.product_uid && product(i.product_uid) ? (done.has(`${o.reference}:${i.product_uid}`) ? ` <em class="mo-rated">${BX_IC.check}Reviewed</em>` : ` <button type="button" class="mo-rate" data-rate="${esc(o.reference)}" data-item="${esc(i.product_uid)}">★ Rate</button>`) : ""}</span><b>${CURRENCY} ${esc(i.line_total)}</b></li>`).join("")}</ul>
     <div class="mo-acts">${items.length ? `<button type="button" class="btn ghost" data-again="${esc(o.reference)}">Order again</button>` : ""}
       ${waNumber() ? `<a class="btn ghost" href="${esc(waLink(`Hello, I'm asking about my order ${o.reference}.`))}" target="_blank" rel="noopener">${WA_ICON()} Ask about it</a>` : ""}</div>
   </article>`;
@@ -921,7 +1110,7 @@ function renderOrders(err = "") {
   $("#panel-body").querySelectorAll("[data-again]").forEach(b => (b.onclick = () => {
     const o = (myOrders || []).find(x => x.reference === b.dataset.again); let n = 0;
     for (const i of (o.items || [])) {
-      const p = catalog.products.find(x => x.uid === i.product_uid); if (!p) continue;
+      const p = catalog.products.find(x => x.uid === i.product_uid); if (!p || /^Hamper \d/.test(i.name)) continue;
       const sz = sizesOf(p), m = String(i.name).match(/\(([^)]+)\)\s*$/);
       const size = sz.length ? (sz.find(s => m && s.name === m[1]) || null) : null;
       if (sz.length && !size) continue;

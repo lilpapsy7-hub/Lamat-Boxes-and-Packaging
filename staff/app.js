@@ -1126,6 +1126,8 @@ function renderToday() {
       : `<div class="muted">No sales ${period === "Today" ? "yet today" : esc(label)}.</div>`}</div>
     ${owner ? `<div class="panel"><h3>Customer reviews${pendingReviews().length ? ` <span class="chip due">${pendingReviews().length} to check</span>` : ""}</h3><div class="muted" style="margin-bottom:10px">${esc(reviewsSummary())}</div>
       <button class="btn ${pendingReviews().length ? "pink" : "ghost"} wide" id="revbtn">${pendingReviews().length ? "Check new reviews" : "See reviews"}</button></div>
+    <div class="panel"><h3>Gifts, hampers and bulk prices</h3><div class="muted" style="margin-bottom:10px">${esc(extrasSummary())}</div>
+      <button class="btn ghost wide" id="extraset">Change gift wrap, hampers and bulk prices</button></div>
     <div class="panel"><h3>Website delivery</h3><div class="muted" style="margin-bottom:10px">${esc(deliverySummary())}</div>
       <button class="btn ghost wide" id="delset">Change delivery options</button></div>
     <div class="panel"><h3>Website MoMo payments</h3><div class="muted" style="margin-bottom:10px">${esc(momoSummary())}</div>
@@ -1147,6 +1149,7 @@ function renderToday() {
   if (owner) {
     document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos(); waPanel(); document.getElementById("aboutset").onclick = aboutSheet; document.getElementById("bookset").onclick = bookingsSheet;
     document.getElementById("revbtn").onclick = reviewsSheet;
+    document.getElementById("extraset").onclick = extrasSheet;
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
   }
   document.querySelector(".cartbar")?.remove();
@@ -1180,13 +1183,20 @@ function deliverySheet() {
   const d = deliverySetting();
   const bg = sheet(`<h2>Website delivery</h2>
     <div class="modes">${Object.entries(DEL_MODES).map(([k, t]) => `<label><input type="radio" name="dm" value="${k}" ${d.mode === k ? "checked" : ""}> ${t}</label>`).join("")}</div>
-    <div id="dm-areas"><label>Areas and fees, one per line</label><textarea id="areas" rows="6" placeholder="Osu 20\nEast Legon 30\nTema 40">${esc((d.areas || []).map(a => `${a.name} ${a.fee}`).join("\n"))}</textarea></div>
+    <div id="dm-areas"><label>Areas and fees, one per line</label><textarea id="areas" rows="8" placeholder="Osu 20\nEast Legon 30\nTema 40">${esc((d.areas || []).map(a => `${a.name} ${a.fee}`).join("\n"))}</textarea>
+      <button type="button" class="btn ghost wide" id="sugareas" style="margin-top:8px">Fill in suggested Accra areas</button>
+      <div class="muted" style="font-size:13px;margin-top:6px">Suggestions only: check each fee against what your rider charges, change or delete lines, then Save.</div></div>
     <div id="dm-flat"><label>Delivery fee (${CURRENCY})</label><input id="flat" inputmode="decimal" value="${esc(d.flat_fee && d.flat_fee !== "0" ? d.flat_fee : "")}"></div>
     <p class="error" id="derr"></p>
     <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
   const mode = () => bg.querySelector('input[name="dm"]:checked')?.value || "off";
   const show = () => { bg.querySelector("#dm-areas").hidden = mode() !== "areas"; bg.querySelector("#dm-flat").hidden = mode() !== "flat"; };
   bg.querySelectorAll('input[name="dm"]').forEach(r => (r.onchange = show)); show();
+  bg.querySelector("#sugareas").onclick = () => {
+    const ta = bg.querySelector("#areas");
+    if (ta.value.trim() && !confirm("Replace the areas you typed with the suggested list?")) return;
+    ta.value = SUGGESTED_AREAS.join("\n");
+  };
   bg.querySelector("#cancel").onclick = () => bg.remove();
   bg.querySelector("#ok").onclick = () => {
     const err = t => (bg.querySelector("#derr").textContent = t);
@@ -1208,6 +1218,94 @@ function deliverySheet() {
     }
     const rec = { kind: "setting", uid: "delivery", updated_at: nowUtc(), device: S.device, data: { value } };
     S.records["setting:delivery"] = rec;
+    S.outbox.push(rec);
+    save();
+    bg.remove();
+    renderMain(); backgroundSync();
+    toast("Saved. The website shows it within a minute.");
+  };
+}
+
+// Suggested starting fees for Accra, roughly by distance from the city centre. The owner edits them before saving.
+const SUGGESTED_AREAS = ["Accra Central 25", "Osu 30", "Labone 30", "Cantonments 30", "Airport Residential 35", "Dzorwulu 35", "Achimota 40", "Dansoman 40",
+  "East Legon 40", "Spintex 45", "Teshie 45", "Madina 45", "Adenta 50", "Tema 60", "Kasoa 60"];
+
+/* ------------------------------------------------------------ gifts, hampers and bulk prices (owner only)
+   Stored as the "extras" setting. The website and the shop-orders server both price orders from it:
+     gift: {on, wrap_fee}                                 gift wrap at checkout (the card message is always free)
+     hamper: {on, fee, box_words, items:[{name, price}]}  build-your-own hamper: a box from the shop + these fillers + packing fee
+     bulk: {on, words, tiers:[{min, off}]}                 off% per piece when a customer buys min+ of one product
+   Until the owner saves, the suggested values below apply (the same ones the website uses). */
+const EXTRAS_DEFAULT = { gift: { on: true, wrap_fee: "10.00" }, hamper: { on: true, fee: "20.00", box_words: "box", items: [] },
+  bulk: { on: true, words: "bag, box", tiers: [{ min: 50, off: 5 }, { min: 100, off: 10 }, { min: 500, off: 15 }] } };
+const SUGGESTED_FILLERS = ["Ferrero Rocher (16 pcs) 120", "Assorted chocolates 80", "Red wine 150", "Non-alcoholic wine 90", "Scented candle 60", "Mug 45",
+  "Teddy bear 80", "Fresh flowers 100", "Biscuits and cookies 50", "Greeting card 15"];
+function extrasSetting() {
+  const v = setting("extras", null);
+  return v && typeof v === "object" ? { ...EXTRAS_DEFAULT, ...v } : EXTRAS_DEFAULT;
+}
+function extrasSummary() {
+  const x = extrasSetting(), out = [];
+  out.push(x.gift?.on ? `Gift wrap ${CURRENCY} ${x.gift.wrap_fee}` : "Gift wrap off");
+  const n = (x.hamper?.items || []).length;
+  out.push(!x.hamper?.on ? "Hamper builder off" : n ? `Hamper builder on, ${n} items to choose from` : "Hamper builder: add items to switch it on");
+  out.push(x.bulk?.on && (x.bulk.tiers || []).length ? `Bulk prices: ${(x.bulk.tiers || []).map(t => `${t.min}+ ${t.off}% off`).join(", ")}` : "Bulk prices off");
+  return out.join(". ") + (setting("extras", null) ? "." : ". (Suggested settings, not saved yet.)");
+}
+function extrasSheet() {
+  const x = extrasSetting();
+  const bg = sheet(`<h2>Gifts, hampers and bulk prices</h2>
+    <h3 style="margin:14px 0 4px">Gift wrap</h3>
+    <label class="check"><input type="checkbox" id="g-on" ${x.gift?.on ? "checked" : ""}> Offer gift wrap at checkout</label>
+    <label>Gift wrap price (${CURRENCY})</label><input id="g-fee" inputmode="decimal" value="${esc(x.gift?.wrap_fee || "")}">
+    <div class="muted" style="font-size:13px">Customers can always add a free message for the card. It shows in the order note.</div>
+    <h3 style="margin:18px 0 4px">Build-your-own hamper</h3>
+    <label class="check"><input type="checkbox" id="h-on" ${x.hamper?.on ? "checked" : ""}> Show "Make your own hamper" on the website</label>
+    <label>Packing fee per hamper (${CURRENCY})</label><input id="h-fee" inputmode="decimal" value="${esc(x.hamper?.fee || "")}">
+    <label>Boxes customers can choose: categories containing</label><input id="h-box" value="${esc(x.hamper?.box_words || "")}" placeholder="box">
+    <label>Things to put inside, one per line with the price</label><textarea id="h-items" rows="7" placeholder="Ferrero Rocher (16 pcs) 120\nRed wine 150">${esc((x.hamper?.items || []).map(i => `${i.name} ${i.price}`).join("\n"))}</textarea>
+    <button type="button" class="btn ghost wide" id="h-sug" style="margin-top:8px">Fill in suggested items</button>
+    <div class="muted" style="font-size:13px;margin-top:6px">Only list things you keep in stock. Suggested prices are guesses: change them to yours. The builder appears once there is at least one item.</div>
+    <h3 style="margin:18px 0 4px">Bulk prices</h3>
+    <label class="check"><input type="checkbox" id="b-on" ${x.bulk?.on ? "checked" : ""}> Give a discount per piece on big orders</label>
+    <label>For categories containing (empty means everything)</label><input id="b-words" value="${esc(x.bulk?.words || "")}" placeholder="bag, box">
+    <label>Discounts, one per line: pieces, then % off</label><textarea id="b-tiers" rows="4" placeholder="50 5\n100 10\n500 15">${esc((x.bulk?.tiers || []).map(t => `${t.min} ${t.off}`).join("\n"))}</textarea>
+    <div class="muted" style="font-size:13px">"100 10" means: buy 100 or more of one product (all sizes together) and each piece is 10% cheaper.</div>
+    <p class="error" id="xerr"></p>
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
+  const $s = q => bg.querySelector(q);
+  $s("#cancel").onclick = () => bg.remove();
+  $s("#h-sug").onclick = () => { if ($s("#h-items").value.trim() && !confirm("Replace the items you typed with the suggested list?")) return; $s("#h-items").value = SUGGESTED_FILLERS.join("\n"); };
+  $s("#ok").onclick = () => {
+    const err = t => ($s("#xerr").textContent = t);
+    const money = (id, what) => { const c = toCents($s(id).value); return c === null ? null : fixed(c); };
+    const wrap = money("#g-fee"); if ($s("#g-on").checked && wrap === null) return err("Type the gift wrap price, like 10.");
+    const hfee = money("#h-fee") ?? "0.00";
+    const items = [];
+    for (const raw of $s("#h-items").value.split("\n")) {
+      const line = raw.trim(); if (!line) continue;
+      const m = line.match(/^(.*?)[\s:,\-–]+(?:GHS|GH₵|₵)?\s*(\d+(?:\.\d{1,2})?)$/i);
+      if (!m || !m[1].trim()) return err(`"${line}" needs a name and a price, like "Red wine 150".`);
+      if (items.some(i => i.name === m[1].trim())) return err(`"${m[1].trim()}" is listed twice.`);
+      items.push({ name: m[1].trim().slice(0, 60), price: fixed(toCents(m[2])) });
+    }
+    if (items.length > 60) return err("Please keep the hamper list to 60 items or fewer.");
+    const tiers = [];
+    for (const raw of $s("#b-tiers").value.split("\n")) {
+      const line = raw.trim(); if (!line) continue;
+      const m = line.match(/^(\d+)\D+(\d+)\s*%?(?:\s*off)?$/i);
+      if (!m || Number(m[1]) < 2 || Number(m[2]) < 1 || Number(m[2]) > 90) return err(`"${line}" should be pieces then % off, like "100 10".`);
+      tiers.push({ min: Number(m[1]), off: Number(m[2]) });
+    }
+    tiers.sort((a, b) => a.min - b.min);
+    if ($s("#b-on").checked && !tiers.length) return err("Add at least one bulk discount, like \"100 10\", or untick bulk prices.");
+    const value = {
+      gift: { on: $s("#g-on").checked, wrap_fee: wrap ?? "0.00" },
+      hamper: { on: $s("#h-on").checked, fee: hfee, box_words: $s("#h-box").value.trim().slice(0, 80), items },
+      bulk: { on: $s("#b-on").checked, words: $s("#b-words").value.trim().slice(0, 80), tiers },
+    };
+    const rec = { kind: "setting", uid: "extras", updated_at: nowUtc(), device: S.device, data: { value } };
+    S.records["setting:extras"] = rec;
     S.outbox.push(rec);
     save();
     bg.remove();

@@ -1188,3 +1188,82 @@ a.thumb { display: grid; color: inherit; text-decoration: none; }
 .rvf textarea { width: 100%; box-sizing: border-box; }
 .rvf-note { font-size: 13px; }
 @media (max-width: 760px) { .rv-sum { grid-template-columns: 1fr; gap: 14px; } }
+
+/* ---------- wishlist hearts */
+.card { position: relative; }
+.wish { position: absolute; top: 8px; right: 8px; z-index: 2; width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255,255,255,.94); color: var(--navy); display: grid; place-items: center; cursor: pointer; box-shadow: 0 2px 8px rgba(42,16,56,.16); transition: transform .15s, color .15s; }
+.wish svg { width: 19px; height: 19px; }
+.wish:hover { transform: scale(1.08); color: var(--pink); }
+.wish.on { color: var(--pink); animation: wishpop .35s ease; }
+@keyframes wishpop { 50% { transform: scale(1.25); } }
+.hwish { position: relative; }
+.hwish b { position: absolute; top: 2px; left: 22px; background: var(--pink); color: #fff; border-radius: 999px; min-width: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; text-align: center; }
+.pp-wish.on { color: var(--pink-dark); border-color: var(--pink-soft); background: var(--pink-soft); }
+.pp-wish svg { color: var(--pink); }
+.wl-note { margin: 0 0 4px; font-size: 13.5px; }
+.cline.wl { grid-template-columns: 68px 1fr; }
+.cline.wl .cl-ph { text-decoration: none; }
+.wl-name { color: var(--navy); font-weight: 700; text-decoration: none; display: block; }
+.wl-name:hover { color: var(--pink-dark); text-decoration: underline; }
+.btn.sm { width: auto; padding: 8px 14px; font-size: 14px; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; margin: 0; }
+.btn.sm svg { width: 16px; height: 16px; }
+.wl-ic { color: var(--pink); }
+
+/* ---------- bulk prices */
+.bulk-hint { display: inline-block; align-self: flex-start; margin: 2px 4px 4px; padding: 2px 8px; border-radius: 6px; background: #E9F7EF; color: #17703F; font-size: 12px; font-weight: 700; }
+.pp-bulk { margin: 10px 0 4px; padding: 12px 14px; border-radius: 12px; background: #F2FBF6; border: 1px solid #CBEBD8; }
+.pp-bulk > b { color: #17703F; font-size: 14px; }
+.pp-bulk ul { list-style: none; margin: 8px 0 6px; padding: 0; display: grid; gap: 4px; }
+.pp-bulk li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; font-size: 14px; }
+.pp-bulk li small { color: #17703F; font-weight: 700; }
+.pp-bulk > small { color: var(--muted); font-size: 12.5px; }
+.bulk-on { font-style: normal; color: #17703F; font-weight: 700; }
+.cl-tx s { color: var(--muted); }
+.bulk-nudge { color: #17703F !important; font-weight: 600; }
+.totals .saved { color: #17703F; font-weight: 700; }
+.totals .del-from span:last-child { font-size: 13.5px; text-align: right; }
+
+/* ---------- gift message and wrap */
+.gift-tg { display: flex; align-items: center; gap: 12px; margin: 14px 0 0; padding: 12px 14px; border: 1.5px dashed #E7B8CC; border-radius: 12px; background: #FFF8FB; cursor: pointer; }
+.gift-tg input { width: 20px; height: 20px; accent-color: var(--pink); margin: 0; }
+.gift-tg .gift-ic { width: 34px; height: 34px; color: var(--pink); flex: none; }
+.gift-tg .gift-ic svg { width: 34px; height: 34px; }
+.gift-tg b { display: block; color: var(--navy); }
+.gift-tg small { color: var(--muted); }
+.gift-box { margin-top: 10px; padding: 4px 2px 0; }
+.gift-wrap { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; cursor: pointer; }
+.gift-wrap input { width: 20px; height: 20px; accent-color: var(--pink); margin: 2px 0 0; }
+.gift-wrap small { display: block; color: var(--muted); font-weight: 400; }
+
+/* ---------- build your own hamper */
+.hamper-cta { background: linear-gradient(120deg, #B0044C, #E64A8A); }
+.hamper-cta .hc-art { width: 76px; height: 76px; border-radius: 20px; background: rgba(255,255,255,.16); display: grid; place-items: center; color: #fff; flex: none; }
+.hamper-cta .hc-art svg { width: 48px; height: 48px; }
+.hamper-cta > div:nth-child(2) { flex: 1; min-width: 220px; }
+.hamper-cta p { color: #FFE3EE; }
+.hamper-cta .cta { border: 0; cursor: pointer; }
+.hb { display: grid; grid-template-columns: 1fr 340px; gap: 18px; align-items: start; }
+.hb-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.hb-box { display: flex; flex-direction: column; gap: 3px; text-align: left; background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 8px; cursor: pointer; font: inherit; color: var(--ink); }
+.hb-box.on { border-color: var(--pink); box-shadow: 0 0 0 3px var(--pink-soft); }
+.hb-box b { font-size: 13.5px; line-height: 1.25; }
+.hb-box small { color: var(--muted); }
+.hb-ph { height: 84px; border-radius: 10px; background: var(--pink-soft); color: var(--pink); display: grid; place-items: center; overflow: hidden; margin-bottom: 4px; }
+.hb-ph img { width: 100%; height: 100%; object-fit: cover; }
+.hb-ph svg { width: 44px; height: 44px; }
+.hb-pr { font-weight: 800; color: var(--pink); }
+.hb-items { display: grid; gap: 8px; }
+.hb-it { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.hb-it.on { border-color: #E7B8CC; background: #FFF8FB; }
+.hb-it b { display: block; color: var(--navy); }
+.hb-it small { color: var(--muted); }
+.hb-it .stepper { grid-template-columns: 34px 34px 34px; }
+.hb-side { position: sticky; top: 0; }
+.hb-sum div { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 14.5px; }
+.hb-qty { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0 4px; font-weight: 600; }
+.hb-qty .stepper { grid-template-columns: 34px 34px 34px; }
+.cline.hamper .cl-ph { background: var(--pink-soft); color: var(--pink); border-radius: 12px; display: grid; place-items: center; }
+@media (max-width: 900px) { .hb { grid-template-columns: 1fr; } .hb-side { position: static; } }
+.card .badge.in { right: auto; left: 10px; top: auto; bottom: 10px; }
+.hb-side .btn { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.hb-side .btn svg { width: 20px; height: 20px; flex: none; }

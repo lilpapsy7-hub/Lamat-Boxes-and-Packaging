@@ -444,3 +444,5 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
 .rev-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .rev-acts .btn { width: auto; padding: 8px 14px; }
 .rev-form { margin-top: 10px; } .rev-form textarea { width: 100%; box-sizing: border-box; }
+.sheet label.check { display: flex; gap: 10px; align-items: center; font-weight: 600; margin: 6px 0; }
+.sheet label.check input { width: 20px; height: 20px; flex: none; }
