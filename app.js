@@ -687,10 +687,12 @@ function refreshHelp(reference) {
 }
 function placed(o, name, delivery, momo) {
   const { fee, wrap } = totals(true), card = gift.on && gift.msg.trim();
-  const waText = [`Hello ${catalog.shop_name || ""}, I just placed order ${o.reference} on your website.`, "",
-    ...lines().map(l => `${l.qty} × ${l.label}  ${money(l.price * BigInt(l.qty))}`), ...(wrap > 0n ? [`Gift wrap: ${money(wrap)}`] : []), ...(card ? [`Gift card message: ${card}`] : []), ...(delivery && fee > 0n ? [`Delivery: ${money(fee)}`] : []),
-    `Total: ${CURRENCY} ${o.total}`, "", `Name: ${name}`, delivery ? `Deliver to: ${delivery.address}` : "Pickup at the shop",
-    momo ? `MoMo sent, transaction ID ${momo.txid}` : payMethod ? `I'll pay by ${payMethod}` : ""].filter(x => x !== undefined).join("\n");
+  const waText = waReceipt({ title: "ORDER RECEIPT", sub: "Placed on the website", ref: o.reference,
+    sections: [[...lines().map(l => [`${l.qty} x ${l.label}`, money(l.price * BigInt(l.qty))]), ...(wrap > 0n ? [["Gift wrap", money(wrap)]] : []),
+      ...(delivery && fee > 0n ? [[`Delivery${delivery.area ? " (" + delivery.area + ")" : ""}`, money(fee)]] : [])],
+      [["Name", name], ["Get it by", delivery ? "Delivery" : "Pickup at the shop"], ["Payment", momo ? `MoMo sent, ID ${momo.txid}` : payMethod ? `${payMethod}, on ${delivery ? "delivery" : "collection"}` : ""]]],
+    total: `${CURRENCY} ${o.total}`, notes: [delivery ? `Deliver to ${delivery.address}` : "", card ? `Card message: "${card}"` : ""].filter(Boolean).join(". "),
+    foot: "Sent from the website so your team sees it straight away." });
   const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")
     + (wrap > 0n ? `<div class="line"><div class="nm">Gift wrap</div><b>${money(wrap)}</b></div>` : "")
     + (card ? `<div class="line"><div class="nm">Card message<small>${esc(card)}</small></div><b></b></div>` : "")
@@ -741,10 +743,9 @@ const waLink = text => `https://wa.me/${waNumber()}?text=${encodeURIComponent(te
 const WA_ICON = () => `<svg class="wa-i" viewBox="0 0 24 24" aria-hidden="true"><path d="${SOCIAL_ICONS.whatsapp}"/></svg>`;
 function basketWhatsApp() {
   const t = totals();
-  return waLink([`Hello ${catalog.shop_name || ""}, I would like to order:`, "",
-    ...lines().map(l => `• ${l.qty} × ${l.label}: ${money(l.price * BigInt(l.qty))}`), "",
-    ...(t.tax > 0n ? [`Subtotal: ${money(t.sub)}`, `Tax: ${money(t.tax)}`] : []), `Total: ${money(t.total)}`, "",
-    "Please let me know how to pay and when I can collect. Thank you."].join("\n"));
+  return waLink(waReceipt({ title: "ORDER REQUEST", sections: [lines().map(l => [`${l.qty} x ${l.label}`, money(l.price * BigInt(l.qty))]),
+      t.tax > 0n ? [["Subtotal", money(t.sub)], ["Tax", money(t.tax)]] : []], total: money(t.total),
+    foot: "Please let me know how to pay and when I can collect. Thank you." }));
 }
 
 /* ------------------------------------------------------------ reviews
@@ -1098,8 +1099,8 @@ function renderOrders(err = "") {
     ${ordersErr ? `<p class="err">${esc(ordersErr)}</p>` : ""}
     <form class="mo-find" id="mo-find" novalidate><h2 class="mo-h">Track another order</h2>
       <p class="muted">Ordered on another phone? Type the order number from your receipt and the phone number you ordered with.</p>
-      <div class="bx-two"><div><label for="mo-ref">Order number</label><input id="mo-ref" placeholder="WEB…" autocapitalize="characters" maxlength="20"></div>
-      <div><label for="mo-ph">Phone</label><input id="mo-ph" type="tel" inputmode="tel" placeholder="024 000 0000" value="${esc(d.phone || "")}"></div></div>
+      <div class="bx-two"><div><label for="mo-ref">Order number</label><input id="mo-ref" autocapitalize="characters" autocomplete="off" maxlength="20"></div>
+      <div><label for="mo-ph">Phone</label><input id="mo-ph" type="tel" inputmode="tel" autocomplete="tel" value="${esc(d.phone || "")}"></div></div>
       <div class="err" id="mo-err">${esc(err)}</div><button class="btn" type="submit">Track order</button></form>
   </div>`;
   wirePanel();
@@ -1832,6 +1833,17 @@ function festive() {
 /* ------------------------------------------------------------ branded packaging quote
    Businesses ask for bags or boxes with their logo. The form gathers what the team needs to price it and
    sends it as a WhatsApp message (the logo goes in the same chat), so nothing new is stored online. */
+/* WhatsApp messages laid out like a receipt: a bold heading, then lined-up rows in WhatsApp's fixed-width
+   text (``` ... ```), split by rules. WhatsApp shows *text* as bold and ``` blocks in a typewriter font. */
+const RULE = "-".repeat(28);
+function waReceipt({ title, sub = "", ref = "", sections = [], total = "", notes = "", foot = "" }) {
+  const row = (k, v) => { k = String(k); v = String(v); const room = 28 - k.length - 1; return v.length <= room ? k + " ".repeat(28 - k.length - v.length) + v : `${k}\n${v.padStart(28)}`; };
+  const day = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const body = sections.map(rows => rows.filter(r => r && r[1] !== "" && r[1] != null).map(([k, v]) => row(k, v)).join("\n")).filter(Boolean);
+  return [`*${(catalog.shop_name || "Lamat Boxes and Decor").toUpperCase()}*`, `*${title}*${sub ? `\n_${sub}_` : ""}`, "",
+    "```", row(ref ? `Ref ${ref}` : "Date", day), RULE, body.join("\n" + RULE + "\n"), ...(total ? [RULE, row("TOTAL", total)] : []), RULE, "```",
+    ...(notes ? ["", `*Notes:* ${notes}`] : []), ...(foot ? ["", foot] : [])].join("\n");
+}
 function openQuote() {
   view = "quote"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
   $("#panel-title").textContent = "Get a quote";
@@ -1860,9 +1872,12 @@ function openQuote() {
     err.textContent = "";
     localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name, phone }));
     const item = ($("#qf").querySelector("input[name=qi]:checked") || {}).value || "";
-    const msg = [`Hello ${catalog.shop_name || "Lamat"}, I'd like a quote for custom branded packaging.`,
-      `Item: ${item}`, `Quantity: ${qty}`, v("#qs") && `Size/colour: ${v("#qs")}`, v("#qd") && `Needed by: ${v("#qd")}`,
-      v("#qn") && `Notes: ${v("#qn")}`, `Name: ${name}`, `Phone: ${phone}`, "I'll send my logo here."].filter(Boolean).join("\n");
+    const ref = "Q" + Date.now().toString(36).slice(-6).toUpperCase();
+    const nice = iso => new Date(iso + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    const msg = waReceipt({ title: "QUOTE REQUEST", sub: "Custom branded packaging", ref,
+      sections: [[["Item", item], ["Quantity", qty], ["Size/colour", v("#qs")], ["Needed by", v("#qd") && nice(v("#qd"))]],
+        [["Name", name], ["Phone", phone]]],
+      notes: v("#qn"), foot: "My logo follows in this chat. Please send me a price and a mock-up. Thank you!" });
     if (DEMO) return (err.textContent = "This is the demo shop, so nothing is sent.");
     if (!waNumber()) { const c = contact(); return (err.textContent = c.phone ? `Please call us on ${c.phone} with these details.` : "Please contact us with these details."); }
     window.open(waLink(msg), "_blank", "noopener");
