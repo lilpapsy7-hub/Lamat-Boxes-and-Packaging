@@ -827,7 +827,7 @@ function renderChatThread(c) {
     <div class="quick cquick">${["Hello! How can I help you?", "Let me check that for you.", "Please send your order number.", "Thank you! Anything else?"].map(q => `<button type="button">${esc(q)}</button>`).join("")}</div>`;
   const th = document.getElementById("cthread"); th.scrollTop = th.scrollHeight;
   document.getElementById("cback").onclick = () => { view.chat = ""; renderMain(); };
-  document.getElementById("cstat").onclick = () => { saveChat(c, c.data.status === "closed" ? { status: "open" } : { status: "closed", closed_at: nowUtc() }); renderMain(); backgroundSync(); };
+  document.getElementById("cstat").onclick = () => { saveChat(c, c.data.status === "closed" ? { status: "open", reopened_at: nowUtc(), closed_by: "" } : { status: "closed", closed_at: nowUtc(), closed_by: "staff" }); renderMain(); backgroundSync(); };
   const ta = document.getElementById("ctext");
   ta.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("creply").requestSubmit(); } };
   main.querySelectorAll(".cquick button").forEach(b => (b.onclick = () => { ta.value = b.textContent; ta.focus(); }));
@@ -837,7 +837,7 @@ function renderChatThread(c) {
     const at = nowUtc(), uid = "cm" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
     const rec = { kind: "chat_msg", uid, updated_at: at, device: S.device, data: { chat: c.uid, from: "staff", staff_name: user.data.name, text: text.slice(0, 600), at } };
     S.records["chat_msg:" + uid] = rec; S.outbox.push(rec);
-    if (!c.data.handled_by || c.data.status === "closed") saveChat(c, { handled_by: c.data.handled_by || user.data.name, status: "open" }); else save();
+    if (!c.data.handled_by || c.data.status === "closed") saveChat(c, { handled_by: c.data.handled_by || user.data.name, status: "open", closed_by: "" }); else save();
     renderMain(); const t2 = document.getElementById("ctext"); if (t2) t2.focus();
     syncNow().then(refreshThread, refreshThread);
   };
@@ -854,6 +854,22 @@ function saveChat(c, changes) {
   S.records["chat:" + c.uid] = rec; S.outbox.push(rec); save();
   return rec;
 }
+// A website chat closes by itself after 5 minutes with no message from either side (the website does the same
+// when the customer is still on the page). Staff can still reopen it and reply.
+const CHAT_IDLE_MS = 5 * 60 * 1000;
+const atMs = t => Date.parse(String(t || "").slice(0, 19) + "Z") || 0;
+function chatLastAt(c) { const m = chatMsgs(c.uid).slice(-1)[0]; return Math.max(atMs(m && (m.data.at || m.updated_at)), atMs(c.data.reopened_at)); }
+function autoCloseChats() {
+  if (!user) return;
+  let n = 0;
+  for (const c of chatList()) {
+    if (c.data.status === "closed") continue;
+    const last = chatLastAt(c);
+    if (last && Date.now() - last > CHAT_IDLE_MS) { saveChat(c, { status: "closed", closed_at: nowUtc(), closed_by: "timeout" }); n++; }
+  }
+  if (n) { backgroundSync(); if (view.tab === "chats" && !document.querySelector(".sheet-bg") && !(document.activeElement && document.activeElement.tagName === "TEXTAREA")) renderMain(); }
+}
+setInterval(autoCloseChats, 30000);
 // While someone is on the Chats tab, check for new messages every few seconds.
 let chatsSeen = -1;
 setInterval(() => {

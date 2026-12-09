@@ -1432,6 +1432,12 @@ async function livePoll(first = false) {
     for (const m of out.messages || []) botLog.push(m.from === "staff" ? { staff: m.name, text: m.text } : { me: true, text: m.text });
     fresh = 0;
   }
+  if (out.status === "closed" && out.closed_by === "timeout") { // closed after 5 minutes with no messages
+    botLog.push({ sys: true, text: "This chat closed after 5 minutes without messages. Lamin is here again, and you can start a new chat with the team any time." });
+    if (waNumber()) botLog.push({ text: "Still need help? Continue on WhatsApp:", handoff: true, wa: botSummary() });
+    if (!botOpen) $("#bot-fab").classList.add("ping");
+    return liveEnd(true);
+  }
   if (out.status === "closed" && !live.closedShown) { live.closedShown = true; botLog.push({ sys: true, text: "Our team has closed this chat. Send a message any time to open it again." }); fresh++; }
   const waited = Date.now() - liveSentAt > 3 * 60000 && !(out.messages || []).slice(-1).some(m => m.from === "staff");
   if (waited && !liveWaitNote && waNumber()) { liveWaitNote = true; botLog.push({ text: "Our team may be busy right now. You can wait here, or continue on WhatsApp:", handoff: true, wa: botSummary() }); fresh++; }
