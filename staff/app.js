@@ -1178,7 +1178,7 @@ function renderToday() {
     <div class="panel"><h3>Website MoMo payments</h3><div class="muted" style="margin-bottom:10px">${esc(momoSummary())}</div>
       <button class="btn ghost wide" id="momoset">${momoSetting().number ? "Change MoMo number" : "Set up MoMo payments"}</button></div>
     <div class="panel"><h3>Message after an order</h3><div class="muted" style="margin-bottom:10px">${esc(contactSummary())}</div>
-      <button class="btn ghost wide" id="contactset">Edit the message and contact details</button></div>
+      <button class="btn ghost wide" id="contactset">Edit contact details, address and hours</button></div>
     <div class="panel"><h3>Decor and picnic bookings</h3><div class="muted" style="margin-bottom:10px">${esc(bookingsSummary())}</div>
       <button class="btn ghost wide" id="bookset">${bookingsSetting().types.length ? "Edit setups and prices" : "Add decor and picnic setups"}</button></div>
     <div class="panel"><h3>About the CEO and social media</h3><div class="muted" style="margin-bottom:10px">${esc(aboutSummary())}</div>
@@ -1474,28 +1474,35 @@ function momoSheet() {
 }
 
 /* ------------------------------------------------------------ message after an order (owner only) */
-// Stored as the "contact" setting: {thanks, phone, whatsapp}. The website shows it on the thank-you page.
+// Stored as the "contact" setting: {thanks, phone, whatsapp, address, hours, map}. The website shows it on the
+// thank-you page, in the footer ("Where to find us") and on the help pages.
 const DEFAULT_THANKS = "Your order has been received. We appreciate your business and will be in touch shortly.";
 function contactSetting() {
   const v = setting("contact", null);
-  return v && typeof v === "object" ? v : { thanks: "", phone: "", whatsapp: "" };
+  const d = { thanks: "", phone: "", whatsapp: "", address: "", hours: "", map: "" };
+  return v && typeof v === "object" ? { ...d, ...v } : d;
 }
 function contactSummary() {
   const c = contactSetting();
-  return `“${c.thanks || DEFAULT_THANKS}”${c.phone ? ` · Call ${c.phone}` : ""}${c.whatsapp ? ` · WhatsApp ${c.whatsapp}` : ""}`;
+  return `“${c.thanks || DEFAULT_THANKS}”${c.phone ? ` · Call ${c.phone}` : ""}${c.whatsapp ? ` · WhatsApp ${c.whatsapp}` : ""}${c.address ? ` · ${c.address}` : " · No shop address yet"}`;
 }
 function contactSheet() {
   const c = contactSetting();
-  const bg = sheet(`<h2>Message after an order</h2>
+  const bg = sheet(`<h2>Shop contact details</h2>
     <p class="muted">Customers see this on the thank-you page after they order, with their order number and what happens next.</p>
     <label>Thank-you message</label><textarea id="cthanks" rows="3" maxlength="240" placeholder="${esc(DEFAULT_THANKS)}">${esc(c.thanks)}</textarea>
     <label>Shop phone number (for a Call button)</label><input id="cphone" type="tel" inputmode="tel" value="${esc(c.phone)}" placeholder="024 000 0000">
     <label>WhatsApp number (for a WhatsApp button)</label><input id="cwa" type="tel" inputmode="tel" value="${esc(c.whatsapp)}" placeholder="024 000 0000">
+    <label>Shop address or area (shown as "Where to find us")</label><input id="caddr" maxlength="140" value="${esc(c.address)}" placeholder="e.g. Shop 12, Madina Market, Accra">
+    <label>Opening hours</label><input id="chours" maxlength="120" value="${esc(c.hours)}" placeholder="e.g. Mon–Sat 8am–7pm, Sun closed">
+    <label>Google Maps link <small>(optional)</small></label><input id="cmap" type="url" maxlength="300" value="${esc(c.map)}" placeholder="https://maps.app.goo.gl/…">
     <p class="error" id="cerr"></p>
     <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
   bg.querySelector("#cancel").onclick = () => bg.remove();
   bg.querySelector("#ok").onclick = () => {
-    const v = { thanks: bg.querySelector("#cthanks").value.trim().slice(0, 240), phone: bg.querySelector("#cphone").value.trim().slice(0, 20), whatsapp: bg.querySelector("#cwa").value.trim().slice(0, 20) };
+    const v = { thanks: bg.querySelector("#cthanks").value.trim().slice(0, 240), phone: bg.querySelector("#cphone").value.trim().slice(0, 20), whatsapp: bg.querySelector("#cwa").value.trim().slice(0, 20),
+      address: bg.querySelector("#caddr").value.trim().slice(0, 140), hours: bg.querySelector("#chours").value.trim().slice(0, 120), map: bg.querySelector("#cmap").value.trim().slice(0, 300) };
+    if (v.map && !/^https:\/\/\S+$/i.test(v.map)) return (bg.querySelector("#cerr").textContent = "The map link should start with https://");
     for (const n of [v.phone, v.whatsapp]) if (n && n.replace(/\D/g, "").length < 9) return (bg.querySelector("#cerr").textContent = `"${n}" looks too short for a phone number.`);
     const rec = { kind: "setting", uid: "contact", updated_at: nowUtc(), device: S.device, data: { value: v } };
     S.records["setting:contact"] = rec;

@@ -2,7 +2,7 @@
 // This small worker only answers the addresses that are not files:
 //   /p/<name>-<id>  a product's own page: the shop page with that product's title, description, photo and price
 //                   filled in, so Google and WhatsApp / Facebook link previews show the product. app.js then opens it.
-//   /sitemap.xml    every product page, for search engines.
+//   /sitemap.xml    the home and help pages and every product page, for search engines.
 const SUPA = "https://dkcbbdrlytsevnvlabdp.supabase.co";
 const ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrY2JiZHJseXRzZXZudmxhYmRwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzgxNzksImV4cCI6MjExMjE1NDE3OX0.MrthrpPgChfgWeFBwDk_p26p1kIY_U9j1W4QnI249AA";
 
@@ -82,7 +82,7 @@ async function sitemap(url, env) {
   try { cat = await catalog(env); } catch {}
   const loc = u => `<url><loc>${u.replace(/&/g, "&amp;")}</loc></url>`;
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`
-    + loc(url.origin + "/") + (cat.products || []).map(p => loc(url.origin + pathOf(p))).join("") + "</urlset>";
+    + ["/", "/faq", "/delivery-and-refunds", "/privacy"].map(u => loc(url.origin + u)).join("") + (cat.products || []).map(p => loc(url.origin + pathOf(p))).join("") + "</urlset>";
   return new Response(xml, { headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
 }
 

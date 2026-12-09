@@ -1,0 +1,46 @@
+/* Help pages (FAQ, delivery & refunds, privacy) and the 404 page. Same colours and fonts as the shop. */
+@font-face { font-family: "Outfit"; src: url("fonts/outfit.woff2") format("woff2"); font-weight: 500 800; font-display: swap; }
+@font-face { font-family: "Figtree"; src: url("fonts/figtree.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+:root { --navy:#4A0A6E; --pink:#D6085E; --pink-dark:#B0044C; --pink-soft:#FCE4EE; --ink:#2A1038; --muted:#6E5A78; --line:#EFDDE3; --mist:#FDF5F1;
+  --display:"Outfit","Segoe UI",system-ui,sans-serif; --text:"Figtree","Segoe UI",system-ui,-apple-system,sans-serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font: 17px/1.6 var(--text); color: var(--ink); background: var(--mist); -webkit-font-smoothing: antialiased; }
+[hidden] { display: none !important; }
+a { color: var(--pink-dark); }
+h1, h2 { font-family: var(--display); color: var(--navy); letter-spacing: -.01em; line-height: 1.2; }
+h1 { font-size: clamp(28px, 5vw, 40px); margin: 8px 0 6px; }
+h2 { font-size: 21px; margin: 30px 0 8px; }
+.lg-wrap { max-width: 780px; margin: 0 auto; padding: 0 20px; }
+.lg-top { background: var(--navy); color: #fff; position: sticky; top: 0; z-index: 5; }
+.lg-top .lg-wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; }
+.lg-brand { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font: 700 17px var(--display); min-width: 0; }
+.lg-brand span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-brand img { border-radius: 8px; background: #fff; flex: none; }
+.lg-back { color: #fff; text-decoration: none; font-weight: 600; font-size: 15px; white-space: nowrap; opacity: .9; }
+.lg-back:hover { opacity: 1; text-decoration: underline; }
+.lg-main { padding-top: 18px; padding-bottom: 40px; }
+.lg-tabs { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 14px; scrollbar-width: none; }
+.lg-tabs a { flex: none; padding: 8px 16px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-weight: 600; font-size: 15px; }
+.lg-tabs a[aria-current] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.lg-lead { font-size: 19px; color: var(--muted); margin: 0 0 18px; }
+ul { padding-left: 22px; } li { margin: 6px 0; }
+details { background: #fff; border: 1px solid var(--line); border-radius: 14px; margin: 10px 0; }
+summary { cursor: pointer; padding: 15px 18px; font-weight: 700; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; color: var(--pink); font-size: 22px; line-height: 1; }
+details[open] summary::after { content: "−"; }
+details p { margin: 0; padding: 0 18px 16px; }
+.lg-contact { margin-top: 36px; background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 6px 22px 14px; }
+.lg-contact h2 { margin-top: 18px; }
+.lg-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.lg-btn { display: inline-flex; align-items: center; min-height: 46px; padding: 0 20px; border-radius: 999px; background: var(--pink); color: #fff; font-weight: 700; text-decoration: none; }
+.lg-btn:hover { background: var(--pink-dark); }
+.lg-btn.ghost { background: #fff; color: var(--navy); border: 1.5px solid var(--line); }
+.lg-btn.ghost:hover { border-color: var(--navy); }
+.lg-small { color: var(--muted); font-size: 14px; }
+.lg-foot { color: var(--muted); font-size: 14px; padding: 18px 0 30px; border-top: 1px solid var(--line); }
+.lg-404 { text-align: center; padding: 60px 0 30px; }
+.lg-404 .lg-btns { justify-content: center; }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+@media (max-width: 520px) { .lg-back { font-size: 0; } .lg-back::before { content: "← Shop"; font-size: 15px; } }

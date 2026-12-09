@@ -326,10 +326,27 @@ function renderDeals() {
   if (deliveryOn()) $("#trust-del").textContent = "Delivery available";
 }
 function renderFooter() {
-  const c = contact();
+  const c = contact(), map = safeLink(c.map);
   $("#foot-contact").innerHTML = [c.phone ? `<li><a href="tel:${esc(c.phone)}">Call ${esc(c.phone)}</a></li>` : "",
     waNumber() ? `<li><a href="https://wa.me/${waNumber()}" target="_blank" rel="noopener">WhatsApp us</a></li>` : "",
+    c.address ? `<li class="fc-where"><b>Where to find us</b>${esc(c.address)}${map ? `<br><a href="${esc(map)}" target="_blank" rel="noopener">Get directions →</a>` : ""}</li>` : "",
+    c.hours ? `<li class="fc-where"><b>Opening hours</b>${esc(c.hours)}</li>` : "",
     `<li>Order online any time</li>`].join("");
+  shopData();
+}
+// Shop details for Google (name, logo, phone, address, hours, social pages), so search and Maps show the shop properly.
+function shopData() {
+  const c = contact(), soc = ((catalog.about || {}).social) || {}, url = location.origin + "/";
+  const same = [soc.tiktok && `https://www.tiktok.com/@${String(soc.tiktok).replace(/^@/, "")}`, soc.instagram && socialUrl("instagram", soc.instagram),
+    soc.facebook && socialUrl("facebook", soc.facebook)].filter(Boolean);
+  const ld = { "@context": "https://schema.org", "@type": "Store", name: catalog.shop_name || "Lamat Boxes and Decor", url,
+    logo: url + "icon-192.png", image: url + "img/share.jpg", priceRange: "GHS", currenciesAccepted: "GHS", paymentAccepted: "Cash, Mobile Money, Card",
+    ...(c.phone ? { telephone: "+" + intlPhone(c.phone) } : {}), ...(same.length ? { sameAs: same } : {}),
+    address: { "@type": "PostalAddress", addressCountry: "GH", ...(c.address ? { streetAddress: c.address } : {}) },
+    ...(c.hours ? { openingHours: c.hours } : {}), ...(safeLink(c.map) ? { hasMap: safeLink(c.map) } : {}) };
+  let el = document.getElementById("shop-ld");
+  if (!el) { el = document.createElement("script"); el.type = "application/ld+json"; el.id = "shop-ld"; document.head.append(el); }
+  el.textContent = JSON.stringify(ld).replace(/</g, "\\u003c");
 }
 /* ------------------------------------------------------------ promotions */
 // Flyers and videos the owner adds in the staff app. Files must come from the shop's promos storage;
@@ -1887,9 +1904,34 @@ function openQuote() {
   };
 }
 document.addEventListener("click", e => { const a = e.target.closest("[data-quote]"); if (a) { e.preventDefault(); openQuote(); } });
+
+/* Phones: tuck the header's search away while scrolling down, bring it back when scrolling up.
+   The header is in the page flow, so tucking it moves the page by the search bar's height; scroll
+   changes in the moment after a toggle are that jump, not the customer, and are ignored. */
+(() => {
+  let lastY = scrollY, ticking = false, quietUntil = 0;
+  const head = document.querySelector("header.top");
+  const set = on => {
+    if (head.classList.contains("tuck") === on) return;
+    head.classList.toggle("tuck", on); document.body.classList.toggle("scrolling-down", on);
+    quietUntil = performance.now() + 450;
+  };
+  const onScroll = () => {
+    ticking = false;
+    const y = scrollY;
+    if (performance.now() < quietUntil) { lastY = y; return; }
+    const down = y > lastY + 12, up = y < lastY - 12;
+    const typing = document.activeElement && document.activeElement.id === "search";
+    if (y < 140 || up || typing) set(false);
+    else if (down) set(true);
+    if (down || up) lastY = y;
+  };
+  addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(onScroll); } }, { passive: true });
+})();
 festive();
 wireSearch(); wireBot();
 $("#open-orders").onclick = openOrders;
+$("#foot-orders").onclick = openOrders;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
 wirePanel();
 const checkOnline = DEMO ? Promise.resolve(params.has("pay"))
@@ -1907,4 +1949,5 @@ loadCatalog().then(() => {
   const ref = params.get("order") || params.get("reference");
   if (ref && !DEMO) showOrder(ref);
   else if (location.hash === "#quote") openQuote();
+  else if (location.hash === "#orders") { history.replaceState(null, "", location.pathname + location.search); openOrders(); }
 });
