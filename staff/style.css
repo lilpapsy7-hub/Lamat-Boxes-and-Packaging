@@ -432,3 +432,15 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
 .bio-go { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
 .bio-go svg { width: 22px; height: 22px; }
 .linkish { background: none; border: 0; color: var(--muted, #777); text-decoration: underline; font-size: 13px; margin-top: 10px; padding: 4px; cursor: pointer; }
+.revs { display: grid; gap: 10px; max-height: 60vh; overflow: auto; margin: 10px 0; }
+.rev { border: 1px solid #eee; border-radius: 12px; padding: 12px; background: #fff; }
+.rev.pending { border-color: var(--pink); }
+.rev.hidden { opacity: .6; }
+.rev-top { display: flex; justify-content: space-between; align-items: center; }
+.rev-st { color: #E9A100; font-size: 18px; letter-spacing: 1px; }
+.rev-p { font-size: 13px; color: var(--muted, #777); margin-top: 2px; }
+.rev-t { margin: 8px 0 0; }
+.rev-reply { margin: 8px 0 0; font-size: 14px; background: #F7F2FA; padding: 8px 10px; border-radius: 8px; }
+.rev-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.rev-acts .btn { width: auto; padding: 8px 14px; }
+.rev-form { margin-top: 10px; } .rev-form textarea { width: 100%; box-sizing: border-box; }

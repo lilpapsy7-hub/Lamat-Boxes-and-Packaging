@@ -369,7 +369,7 @@ function card(p) {
   const plus = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
   return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}"><a class="thumb ${tone}${img ? " has-photo" : ""}" href="${productPath(p)}" data-open="${esc(p.uid)}" aria-label="${esc(p.name)}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" decoding="async" width="300" height="300" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
       ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</a>
-    <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>
+    <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>${rateLine(p.uid, true)}
     ${sizes.length ? `<div class="price">${sizes.length > 1 ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
       ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="Size for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>`
         : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select><div class="one-size">${esc(sizes[0].name)}</div>`}
@@ -677,6 +677,74 @@ function basketWhatsApp() {
     "Please let me know how to pay and when I can collect. Thank you."].join("\n"));
 }
 
+/* ------------------------------------------------------------ reviews
+   Customers who received an order rate its items from "My orders". The owner approves each review in the
+   staff app before it shows here (catalog.reviews holds only approved ones). */
+const reviewsFor = uid => (catalog.reviews || []).filter(r => r.product_uid === uid && r.rating >= 1 && r.rating <= 5);
+function ratingOf(uid) { const rs = reviewsFor(uid); return { count: rs.length, avg: rs.length ? rs.reduce((a, r) => a + r.rating, 0) / rs.length : 0 }; }
+const starsHtml = (n, cls = "") => `<span class="stars ${cls}" style="--r:${Number(n).toFixed(2)}" role="img" aria-label="${Number(n).toFixed(1)} out of 5 stars"></span>`;
+function rateLine(uid, small = false) {
+  const r = ratingOf(uid); if (!r.count) return "";
+  return small ? `<div class="crate">${starsHtml(r.avg)}<small>${r.avg.toFixed(1)} (${r.count})</small></div>`
+    : `<a class="pp-rate" href="#pp-revs" data-revs>${starsHtml(r.avg)}<b>${r.avg.toFixed(1)}</b><span>${r.count} review${r.count === 1 ? "" : "s"}</span></a>`;
+}
+function reviewsHtml(p) {
+  const rs = reviewsFor(p.uid), r = ratingOf(p.uid);
+  const bars = [5, 4, 3, 2, 1].map(n => { const k = rs.filter(x => x.rating === n).length; return `<div class="rv-bar"><span>${n}★</span><i><b style="width:${rs.length ? k / rs.length * 100 : 0}%"></b></i><small>${k}</small></div>`; }).join("");
+  return `<section class="pp-revs" id="pp-revs"><h2>Customer reviews</h2>
+    ${rs.length ? `<div class="rv-sum"><div class="rv-big"><b>${r.avg.toFixed(1)}</b>${starsHtml(r.avg, "lg")}<span>${r.count} review${r.count === 1 ? "" : "s"} from customers who bought this</span></div><div class="rv-bars">${bars}</div></div>
+      <div class="rv-list">${rs.slice(0, 30).map(x => `<article class="rv"><div class="rv-top">${starsHtml(x.rating)}<b>${esc(x.name || "Customer")}</b><span class="rv-ok">${BX_IC.check}Verified order</span></div>
+        <small>${esc(new Date(String(x.created_at).slice(0, 10)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }))}</small>
+        ${x.text ? `<p>${esc(x.text)}</p>` : ""}${x.reply ? `<div class="rv-reply"><b>Reply from ${esc(catalog.shop_name || "Lamat")}</b>${esc(x.reply)}</div>` : ""}</article>`).join("")}</div>`
+    : `<p class="muted">No reviews yet.</p>`}
+    <p class="rv-how">Bought this? Once your order is collected or delivered, rate it from <button type="button" class="linkish" data-myorders>My orders</button>.</p></section>`;
+}
+let reviewing = null; // { o: order, item }
+function renderReviewForm(err = "") {
+  const { o, item } = reviewing, d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
+  const p = catalog.products.find(x => x.uid === item.product_uid);
+  const img = p && photoUrl(p.image);
+  $("#panel-title").textContent = "Rate your item";
+  $("#panel-body").innerHTML = `<form class="mos rvf" id="rvf" novalidate>
+    <button type="button" class="linkish rvf-back" id="rvf-back">‹ Back to My orders</button>
+    <div class="rvf-item"><span class="pp-mi">${img ? `<img src="${esc(img)}" alt="">` : iconFor(item.name, p ? p.category : "")}</span><div><b>${esc(String(item.name).replace(/\s*\([^)]*\)\s*$/, ""))}</b><small>Order ${esc(o.reference)}</small></div></div>
+    <label>How would you rate it?</label>
+    <div class="rvf-stars" role="radiogroup" aria-label="Stars">${[1, 2, 3, 4, 5].map(n => `<button type="button" role="radio" aria-checked="false" data-st="${n}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div>
+    <div class="rvf-word" id="rvf-word">Tap a star</div>
+    <label for="rvf-t">Tell other customers about it <small>(optional)</small></label>
+    <textarea id="rvf-t" rows="4" maxlength="500" placeholder="Quality, size, how it looked at your event…"></textarea>
+    <div class="bx-two"><div><label for="rvf-n">Your name</label><input id="rvf-n" maxlength="60" value="${esc(d.name || o.name || "")}" autocomplete="name"></div>
+      <div><label for="rvf-ph">Phone you ordered with</label><input id="rvf-ph" type="tel" inputmode="tel" value="${esc(d.phone || "")}"></div></div>
+    <p class="muted rvf-note">We show your first name and initial only. Reviews appear once our team has checked them.</p>
+    <div class="err" id="rvf-err">${esc(err)}</div>
+    <button class="btn" type="submit">Send review</button></form>`;
+  let rating = 0;
+  const words = ["", "Poor", "Fair", "Good", "Very good", "Excellent"];
+  $("#panel-body").querySelectorAll("[data-st]").forEach(b => (b.onclick = () => {
+    rating = Number(b.dataset.st); $("#rvf-word").textContent = words[rating];
+    $("#panel-body").querySelectorAll("[data-st]").forEach(x => { const on = Number(x.dataset.st) <= rating; x.classList.toggle("on", on); x.setAttribute("aria-checked", String(Number(x.dataset.st) === rating)); });
+  }));
+  $("#rvf-back").onclick = () => { view = "orders"; $("#panel-title").textContent = "My orders"; renderOrders(); };
+  $("#rvf").onsubmit = async e => {
+    e.preventDefault();
+    if (!rating) return ($("#rvf-err").textContent = "Please tap a star rating.");
+    const phone = $("#rvf-ph").value.trim();
+    if (phone.replace(/\D/g, "").length < 9) return ($("#rvf-err").textContent = "Type the phone number you ordered with.");
+    const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Sending…";
+    try {
+      if (!DEMO) await call("functions/v1/shop-orders/review", { reference: o.reference, phone, product_uid: item.product_uid, rating, text: $("#rvf-t").value.trim(), name: $("#rvf-n").value.trim() });
+      markReviewed(o.reference, item.product_uid);
+      view = "orders"; $("#panel-title").textContent = "My orders"; renderOrders(); toast("Thank you! Your review will show once our team has checked it.");
+    } catch (ex) {
+      if (/already reviewed/i.test(ex.message)) { markReviewed(o.reference, item.product_uid); view = "orders"; renderOrders(); return toast(ex.message); }
+      $("#rvf-err").textContent = ex.message; btn.disabled = false; btn.textContent = "Send review";
+    }
+  };
+}
+const REVIEWED_KEY = "shopweb.reviewed";
+const reviewedSet = () => { try { return new Set(JSON.parse(localStorage.getItem(REVIEWED_KEY) || "[]")); } catch { return new Set(); } };
+function markReviewed(ref, uid) { const s = reviewedSet(); s.add(`${ref}:${uid}`); localStorage.setItem(REVIEWED_KEY, JSON.stringify([...s].slice(-200))); }
+
 /* ------------------------------------------------------------ product pages
    Every product has its own address, /p/<name>-<first 8 of its id>, so it can be shared and found on Google.
    The server (worker.js) fills in the page title, description, photo and price for search engines and link
@@ -727,7 +795,7 @@ function renderProduct() {
       <figure class="pp-ph${img ? "" : " none"}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" width="900" height="900">` : iconFor(p.name, p.category)}</figure>
       <div class="pp-info">
         ${p.category ? `<span class="pp-kick">${esc(p.category)}</span>` : ""}
-        <h1>${esc(p.name)}</h1>
+        <h1>${esc(p.name)}</h1>${rateLine(p.uid)}
         <div class="pp-price">${money(unit)}${size ? `<small>${esc(size.name)}</small>` : ""}</div>
         ${sz.length > 1 ? `<div class="pp-lbl">Size</div><div class="pp-sizes">${sz.map(s => `<button type="button" class="${s === size ? "on" : ""}" data-sz="${esc(s.name)}"><b>${esc(s.name)}</b><span>${money(toCents(s.price))}</span></button>`).join("")}</div>` : ""}
         <div class="pp-lbl">Quantity</div>
@@ -743,10 +811,14 @@ function renderProduct() {
         <section class="pp-about"><h2>About this product</h2><p>${esc(productBlurb(p))}</p></section>
       </div>
     </div>
+    ${reviewsHtml(p)}
     ${more.length ? `<section class="pp-more"><h2>You may also like</h2><div class="pp-row">${more.map(x => `<a class="pp-mc" href="${productPath(x)}" data-open="${esc(x.uid)}"><span class="pp-mi">${photoUrl(x.image) ? `<img src="${esc(photoUrl(x.image))}" alt="" loading="lazy">` : iconFor(x.name, x.category)}</span><b>${esc(x.name)}</b><span>${sizesOf(x).length > 1 ? "from " : ""}${money(minPrice(x))}</span></a>`).join("")}</div></section>` : ""}
   </div>`;
   const body = $("#panel-body");
   wireOpen(body);
+  const mo = body.querySelector("[data-myorders]"); if (mo) mo.onclick = openOrders;
+  const jump = body.querySelector("[data-revs]");
+  if (jump) jump.onclick = e => { e.preventDefault(); $("#pp-revs").scrollIntoView({ behavior: "smooth", block: "start" }); };
   body.querySelectorAll("[data-sz]").forEach(b => (b.onclick = () => { ppSize[p.uid] = chosenSize[p.uid] = b.dataset.sz; renderProduct(); }));
   $("#pp-m").onclick = () => { ppQty = Math.max(1, ppQty - 1); renderProduct(); };
   $("#pp-p").onclick = () => { ppQty = Math.min(999, ppQty + 1); renderProduct(); };
@@ -813,11 +885,12 @@ function orderCard(o) {
     [o.delivery ? "Delivered" : "Collected", ["collected", "delivered"].includes(o.stage)],
   ];
   const when = new Date(o.created_at);
-  const items = (o.items || []).filter(i => i.product_uid);
+  const items = (o.items || []).filter(i => i.product_uid && i.product_uid !== "delivery");
+  const canRate = o.stage === "collected" || o.stage === "delivered", done = reviewedSet();
   return `<article class="mo">
     <header class="mo-top"><div><b>${esc(o.reference)}</b><small>${isNaN(when) ? "" : when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · ${CURRENCY} ${esc(o.total)}</small></div><span class="mo-pill ${tone}">${label}</span></header>
     ${steps ? `<ol class="mo-steps">${steps.map(([t, on], i) => `<li class="${on ? "on" : ""}${on && !(steps[i + 1] || [])[1] ? " now" : ""}"><i></i><span>${esc(t)}</span></li>`).join("")}</ol>` : ""}
-    <ul class="mo-items">${(o.items || []).map(i => `<li><span>${i.quantity} × ${esc(i.name)}</span><b>${CURRENCY} ${esc(i.line_total)}</b></li>`).join("")}</ul>
+    <ul class="mo-items">${(o.items || []).map(i => `<li><span>${i.quantity} × ${esc(i.name)}${canRate && i.product_uid && i.product_uid !== "delivery" ? (done.has(`${o.reference}:${i.product_uid}`) ? ` <em class="mo-rated">${BX_IC.check}Reviewed</em>` : ` <button type="button" class="mo-rate" data-rate="${esc(o.reference)}" data-item="${esc(i.product_uid)}">★ Rate</button>`) : ""}</span><b>${CURRENCY} ${esc(i.line_total)}</b></li>`).join("")}</ul>
     <div class="mo-acts">${items.length ? `<button type="button" class="btn ghost" data-again="${esc(o.reference)}">Order again</button>` : ""}
       ${waNumber() ? `<a class="btn ghost" href="${esc(waLink(`Hello, I'm asking about my order ${o.reference}.`))}" target="_blank" rel="noopener">${WA_ICON()} Ask about it</a>` : ""}</div>
   </article>`;
@@ -841,6 +914,10 @@ function renderOrders(err = "") {
       <div class="err" id="mo-err">${esc(err)}</div><button class="btn" type="submit">Track order</button></form>
   </div>`;
   wirePanel();
+  $("#panel-body").querySelectorAll("[data-rate]").forEach(b => (b.onclick = () => {
+    const o = (myOrders || []).find(x => x.reference === b.dataset.rate), item = o && (o.items || []).find(i => i.product_uid === b.dataset.item);
+    if (!item) return; reviewing = { o, item }; view = "review"; renderReviewForm(); $("#panel-body").scrollTop = 0;
+  }));
   $("#panel-body").querySelectorAll("[data-again]").forEach(b => (b.onclick = () => {
     const o = (myOrders || []).find(x => x.reference === b.dataset.again); let n = 0;
     for (const i of (o.items || [])) {

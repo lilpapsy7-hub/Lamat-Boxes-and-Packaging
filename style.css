@@ -1153,3 +1153,38 @@ a.thumb { display: grid; color: inherit; text-decoration: none; }
 .quote .btn .wa-i, .done .btn .wa-i { width: 18px; height: 18px; fill: currentColor; }
 .muted.small { font-size: 13px; margin-top: 8px; }
 @media (max-width: 600px) { .quote-cta { padding: 22px 20px; } .quote-cta .cta { width: 100%; justify-content: center; } }
+/* Reviews */
+.stars { position: relative; display: inline-block; font-size: 14px; line-height: 1; letter-spacing: 1px; color: #E5DCE5; white-space: nowrap; vertical-align: -1px; }
+.stars::before { content: "★★★★★"; }
+.stars::after { content: "★★★★★"; position: absolute; left: 0; top: 0; width: calc(var(--r) / 5 * 100%); overflow: hidden; color: #F5A400; }
+.stars.lg { font-size: 20px; }
+.crate { display: flex; align-items: center; gap: 5px; padding: 2px 4px 0; } .crate small { font-size: 12.5px; color: var(--muted); }
+.pp-rate { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--navy); margin: -2px 0 12px; font-size: 14px; }
+.pp-rate .stars { font-size: 17px; } .pp-rate span { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.pp-revs { margin-top: 34px; border-top: 1px solid var(--line); padding-top: 6px; scroll-margin-top: 10px; }
+.pp-revs h2 { font: 800 22px var(--display); color: var(--navy); margin: 18px 0 12px; }
+.rv-sum { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 28px; align-items: center; padding: 18px; border-radius: 18px; background: #fff; border: 1px solid var(--line); margin-bottom: 16px; }
+.rv-big { display: grid; justify-items: start; gap: 4px; } .rv-big b { font: 800 44px/1 var(--display); color: var(--navy); } .rv-big span { font-size: 13px; color: var(--muted); max-width: 170px; }
+.rv-bars { display: grid; gap: 6px; }
+.rv-bar { display: grid; grid-template-columns: 30px 1fr 24px; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.rv-bar i { height: 8px; border-radius: 99px; background: #F1E9F0; overflow: hidden; } .rv-bar i b { display: block; height: 100%; background: #F5A400; border-radius: 99px; }
+.rv-list { display: grid; gap: 12px; }
+.rv { padding: 14px 16px; border-radius: 16px; background: #fff; border: 1px solid var(--line); }
+.rv-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .rv-top b { color: var(--navy); font-size: 14.5px; }
+.rv-ok { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #127A4A; font-weight: 600; } .rv-ok svg { width: 14px; height: 14px; }
+.rv small { color: var(--muted); font-size: 12.5px; } .rv p { margin: 8px 0 0; line-height: 1.55; color: #3B2A40; }
+.rv-reply { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #F7F2FA; font-size: 14px; color: #3B2A40; } .rv-reply b { display: block; font-size: 13px; color: var(--navy); margin-bottom: 2px; }
+.rv-how { font-size: 14px; color: var(--muted); margin-top: 14px; }
+.mo-rate { margin-left: 6px; border: 1px solid #F5A400; color: #9A6A00; background: #FFF8E6; border-radius: 999px; font-size: 12.5px; font-weight: 700; padding: 3px 10px; cursor: pointer; }
+.mo-rated { margin-left: 6px; font-style: normal; font-size: 12.5px; color: #127A4A; display: inline-flex; align-items: center; gap: 3px; } .mo-rated svg { width: 14px; height: 14px; }
+.rvf label { display: block; font-weight: 700; color: var(--navy); margin: 16px 0 6px; }
+.rvf-back { margin-bottom: 8px; }
+.rvf-item { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: center; padding: 12px; border-radius: 16px; background: #fff; border: 1px solid var(--line); }
+.rvf-item .pp-mi { width: 64px; } .rvf-item b { color: var(--navy); display: block; } .rvf-item small { color: var(--muted); }
+.rvf-stars { display: flex; gap: 6px; }
+.rvf-stars button { font-size: 38px; line-height: 1; background: none; border: 0; color: #E5DCE5; cursor: pointer; padding: 0 2px; transition: transform .15s; }
+.rvf-stars button.on { color: #F5A400; } .rvf-stars button:active { transform: scale(1.2); }
+.rvf-word { font-weight: 700; color: #9A6A00; min-height: 20px; }
+.rvf textarea { width: 100%; box-sizing: border-box; }
+.rvf-note { font-size: 13px; }
+@media (max-width: 760px) { .rv-sum { grid-template-columns: 1fr; gap: 14px; } }

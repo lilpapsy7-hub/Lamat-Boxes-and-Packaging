@@ -49,6 +49,12 @@ async function productPage(req, url, id, env) {
       ? { "@type": "AggregateOffer", priceCurrency: "GHS", lowPrice: ghs(low), highPrice: ghs(high), offerCount: sz.length, availability: "https://schema.org/InStock", url: link }
       : { "@type": "Offer", priceCurrency: "GHS", price: ghs(low), availability: "https://schema.org/InStock", url: link },
   };
+  const revs = (cat.reviews || []).filter(r => r.product_uid === p.uid && r.rating >= 1 && r.rating <= 5);
+  if (revs.length) {
+    ld.aggregateRating = { "@type": "AggregateRating", ratingValue: (revs.reduce((a, r) => a + r.rating, 0) / revs.length).toFixed(1), reviewCount: revs.length, bestRating: 5, worstRating: 1 };
+    ld.review = revs.slice(0, 10).map(r => ({ "@type": "Review", author: { "@type": "Person", name: r.name || "Customer" }, datePublished: String(r.created_at || "").slice(0, 10),
+      reviewRating: { "@type": "Rating", ratingValue: r.rating, bestRating: 5 }, ...(r.text ? { reviewBody: r.text } : {}) }));
+  }
   const crumbs = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
     { "@type": "ListItem", position: 1, name: "Home", item: url.origin + "/" },
     ...(p.category ? [{ "@type": "ListItem", position: 2, name: p.category, item: url.origin + "/#products" }] : []),
