@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .db import (BOOKING_STATUSES, CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMENT_METHODS, CartLine, NeedsOnlineSignIn,
+from .db import (BACKUP_KEEP_DAYS, BOOKING_STATUSES, CURRENCY, DELIVERY_MODES, MY_SALES_PERIODS, NEW_PIN_MIN, PAYMENT_METHODS, CartLine, NeedsOnlineSignIn,
                  Product, ShopDB, ShopError, Staff, cart_totals, delivery_line, money, parse_discount, parse_money,
                  period_range)
 from . import biometrics
@@ -84,9 +84,18 @@ class ShopApp(tk.Tk):
         for seq in ("<KeyPress>", "<ButtonPress>", "<Motion>", "<MouseWheel>"):
             self.bind_all(seq, self._note_use, add="+")
         self.after(IDLE_CHECK_MS, self._idle_check)
+        self.after(10_000, self._daily_backup)
         if updater.running_as_exe():
             updater.cleanup_old()
             self.after(4000, self._update_timer)
+
+    def _daily_backup(self):
+        """A copy of the shop's data once a day (kept 14 days), so a broken or lost file isn't the end of the sales."""
+        try:
+            self.db.backup_daily()
+        except Exception:  # a full disk or a locked folder must never stop the till
+            pass
+        self.after(60 * 60 * 1000, self._daily_backup)  # checks hourly, copies once a day
 
     # ---------- background work ----------
     def in_background(self, work, done, failed=None):
@@ -3013,10 +3022,12 @@ class SettingsTab(ttk.Frame):
         self.tax = ttk.Entry(shop, width=8)
         self.tax.grid(row=1, column=1, sticky="w", padx=6, pady=3)
         ttk.Button(shop, text="Save", command=self.save_shop).grid(row=1, column=1, sticky="e", padx=6, pady=3)
-        ttk.Label(shop, text=f"Version {__version__} · {COPYRIGHT}\nSales are saved on this PC in:\n{app.db.path}", foreground=MUTED).grid(
+        ttk.Label(shop, text=f"Version {__version__} · {COPYRIGHT}\nSales are saved on this PC in:\n{app.db.path}\n"
+                             f"A copy is made every day in the Backups folder (last {BACKUP_KEEP_DAYS} days).", foreground=MUTED).grid(
             row=0, column=2, rowspan=2, padx=20, sticky="w")
         ttk.Button(shop, text="Check for updates", style="Pink.TButton",
-                   command=lambda: app.check_for_update(quiet=False)).grid(row=0, column=3, rowspan=2, sticky="e")
+                   command=lambda: app.check_for_update(quiet=False)).grid(row=0, column=3, sticky="e")
+        ttk.Button(shop, text="Open backups folder", command=self.open_backups).grid(row=1, column=3, sticky="e", pady=(4, 0))
         shop.columnconfigure(3, weight=1)
 
         row2 = ttk.Frame(self)
@@ -3174,6 +3185,19 @@ class SettingsTab(ttk.Frame):
         self.app.request_sync(on_done=lambda ok, msg: (
             self.refresh(),
             messagebox.showinfo("Sync", msg, parent=self) if ok else messagebox.showerror("Sync", msg, parent=self)))
+
+    def open_backups(self):
+        folder = self.app.db.backups_folder()
+        try:
+            self.app.db.backup_daily()  # make sure there's today's copy to look at
+            folder.mkdir(parents=True, exist_ok=True)
+            import os, subprocess, sys
+            if sys.platform == "win32":
+                os.startfile(str(folder))  # noqa: S606 - opens Explorer on the app's own folder
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
+        except Exception as e:
+            messagebox.showinfo("Backups", f"Backups are kept in:\n{folder}\n\n({e})", parent=self)
 
     def save_shop(self):
         self.app.db.set_tax_rate(self.tax.get())

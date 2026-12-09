@@ -4,7 +4,8 @@ A Windows sales app for the counter: staff sign in with a PIN, tap products to f
 and record whether the customer paid by Cash, MoMo or Card. The owner manages products, staff,
 tax rate and reports (daily close by payment method, sales by staff, best sellers, CSV download).
 
-Sales are saved on the PC in `%APPDATA%\ShopSales\shop.db`. Back up that file to keep your sales safe.
+Sales are saved on the PC in `%APPDATA%\ShopSales\shop.db`. A copy is made every day in the `Backups` folder
+next to it (the last 14 days are kept); Settings > **Open backups folder** shows them.
 
 ## Make the .exe (once)
 1. Install Python from https://www.python.org/downloads/ and tick **Add python.exe to PATH**.
