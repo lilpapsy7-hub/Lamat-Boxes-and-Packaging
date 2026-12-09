@@ -1,5 +1,11 @@
 # Changes
 
+## 0.6.1
+- **Automatic daily backup.** Once a day Shop Sales copies all your sales, products, staff and settings into a
+  **Backups** folder next to the shop's data (`shop-2026-12-09.db` and so on) and keeps the last 14 days. In
+  Settings, **Open backups folder** shows them. To restore one, close Shop Sales, copy the backup over `shop.db`
+  and rename it `shop.db`. For a copy off the PC, drag the Backups folder into OneDrive or Google Drive now and then.
+
 ## 0.6.0
 - **Sign in with a fingerprint or face**: Windows Hello on Windows, Touch ID on a Mac. In Settings, Staff, the
   owner selects a person and clicks **Fingerprint on/off**. That person touches the reader once to check it

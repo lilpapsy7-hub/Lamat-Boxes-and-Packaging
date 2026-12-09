@@ -211,6 +211,7 @@ def _hash_pin(pin: str, salt: str) -> str:
     return hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 120_000).hex()
 
 
+BACKUP_KEEP_DAYS = 14  # daily copies of the shop data kept in the Backups folder
 NEW_PIN_MIN = 6  # new and changed PINs; older 4-digit PINs still sign in until they're changed
 PIN_TRIES, PIN_LOCK_MINUTES = 5, 15
 
@@ -428,6 +429,35 @@ class ShopDB:
 
     def close(self):
         self.conn.close()
+
+    # ---------- daily backup ----------
+    def backups_folder(self) -> Path:
+        return Path(self.path).parent / "Backups"
+
+    def backup_daily(self, today: date | None = None, keep: int = BACKUP_KEEP_DAYS) -> Path | None:
+        """Copy the shop's data to Backups/shop-YYYY-MM-DD.db once a day and keep the newest `keep` copies.
+        Uses SQLite's own backup, so it is safe while the till and the sync are working. Returns the new copy,
+        or None when today's copy already exists (or there is nothing on disk to copy)."""
+        if self.path == ":memory:":
+            return None
+        folder = self.backups_folder()
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"shop-{(today or date.today()).isoformat()}.db"
+        if target.exists():
+            return None
+        tmp = target.with_name(target.name + ".part")
+        dst = sqlite3.connect(str(tmp))
+        try:
+            self.conn.backup(dst)
+        finally:
+            dst.close()
+        os.replace(tmp, target)
+        for old in sorted(folder.glob("shop-????-??-??.db"))[:-keep]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        return target
 
     # ---------- settings ----------
     def get_setting(self, key: str) -> str:
