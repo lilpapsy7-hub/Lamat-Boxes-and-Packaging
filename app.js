@@ -7,6 +7,9 @@
 const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co";
 const ONLINE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrY2JiZHJseXRzZXZudmxhYmRwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzgxNzksImV4cCI6MjExMjE1NDE3OX0.MrthrpPgChfgWeFBwDk_p26p1kIY_U9j1W4QnI249AA";
 const CURRENCY = "GHS";
+// The main web address and the shop's address, used for Google when the staff app has none saved. Change SITE when the shop gets its own .com.
+const SITE = "https://lamat-boxes-and-packaging.lamatboxes.workers.dev";
+const SHOP_ADDRESS = "Tema Newtown, opposite Bellas Cafe and Lounge";
 // Online payment switches on by itself once the Paystack secret key is saved in Supabase.
 // Customers can then choose to pay now (MoMo/card through Paystack) or pay when they collect.
 let onlineAvailable = false;
@@ -254,7 +257,7 @@ function showCatalog(data, fromCache) {
     const tidy = c => { c = c.replace(/^./, x => x.toUpperCase()); return c === c.toUpperCase() ? c : c[0] + c.slice(1).replace(/ [A-Z](?=[a-z])/g, x => x.toLowerCase()); };
     for (const p of catalog.products) p.category = catName[catKey(p.category)] ? tidy(catName[catKey(p.category)]) : "";
   } catch (e) { return; }
-  document.title = `${catalog.shop_name} · Paper bags, gift boxes, hampers & decor`;
+  if (!location.pathname.startsWith("/p/")) document.title = homeTitle(); // a product page keeps the title the server gave it
   $("#shop-name").textContent = catalog.shop_name;
   $("#foot-name").textContent = catalog.shop_name;
   if (!fromCache) { // only the latest list decides what is sold out or gone
@@ -336,13 +339,15 @@ function renderFooter() {
 }
 // Shop details for Google (name, logo, phone, address, hours, social pages), so search and Maps show the shop properly.
 function shopData() {
-  const c = contact(), soc = ((catalog.about || {}).social) || {}, url = location.origin + "/";
+  const c = contact(), soc = ((catalog.about || {}).social) || {}, url = SITE + "/";
   const same = [soc.tiktok && `https://www.tiktok.com/@${String(soc.tiktok).replace(/^@/, "")}`, soc.instagram && socialUrl("instagram", soc.instagram),
     soc.facebook && socialUrl("facebook", soc.facebook)].filter(Boolean);
-  const ld = { "@context": "https://schema.org", "@type": "Store", name: catalog.shop_name || "Lamat Boxes and Decor", url,
+  const ld = { "@context": "https://schema.org", "@type": "Store", "@id": url + "#shop", name: catalog.shop_name || "Lamat Boxes and Decor", url,
     logo: url + "icon-192.png", image: url + "img/share.jpg", priceRange: "GHS", currenciesAccepted: "GHS", paymentAccepted: "Cash, Mobile Money, Card",
+    description: "Gift boxes, paper bags, packaging, hampers and decor setups in Tema and Accra, with custom branded packaging for businesses.",
     ...(c.phone ? { telephone: "+" + intlPhone(c.phone) } : {}), ...(same.length ? { sameAs: same } : {}),
-    address: { "@type": "PostalAddress", addressCountry: "GH", ...(c.address ? { streetAddress: c.address } : {}) },
+    address: { "@type": "PostalAddress", streetAddress: c.address || SHOP_ADDRESS, addressLocality: "Tema", addressRegion: "Greater Accra", addressCountry: "GH" },
+    areaServed: [{ "@type": "City", name: "Tema" }, { "@type": "City", name: "Accra" }],
     ...(c.hours ? { openingHours: c.hours } : {}), ...(safeLink(c.map) ? { hasMap: safeLink(c.map) } : {}) };
   let el = document.getElementById("shop-ld");
   if (!el) { el = document.createElement("script"); el.type = "application/ld+json"; el.id = "shop-ld"; document.head.append(el); }
@@ -508,7 +513,7 @@ function closePanel() {
   $("#drawer").hidden = true; document.body.style.overflow = "";
   if (location.pathname.startsWith("/p/")) {
     if (history.state && history.state.product) return history.back();
-    history.replaceState(null, "", "/" + (DEMO ? "?demo" : "")); document.title = HOME_TITLE;
+    history.replaceState(null, "", "/" + (DEMO ? "?demo" : "")); document.title = homeTitle();
   }
   if (params.has("order")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
 }
@@ -837,7 +842,8 @@ function markReviewed(ref, uid) { const s = reviewedSet(); s.add(`${ref}:${uid}`
    Every product has its own address, /p/<name>-<first 8 of its id>, so it can be shared and found on Google.
    The server (worker.js) fills in the page title, description, photo and price for search engines and link
    previews; this draws the page itself. */
-const HOME_TITLE = document.title;
+// Same wording as <title> in index.html: what people type into Google, and where the shop is.
+function homeTitle() { return `Gift Boxes, Paper Bags & Packaging in Tema, Accra · ${catalog.shop_name || "Lamat Boxes and Decor"}`; }
 const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
 const productPath = p => `/p/${slugify(p.name)}-${String(p.uid).slice(0, 8)}${DEMO ? "?demo" : ""}`;
 const productFromPath = () => { const m = location.pathname.match(/^\/p\/(?:.*-)?([A-Za-z0-9]{1,8})\/?$/); return m ? catalog.products.find(p => String(p.uid).slice(0, 8) === m[1]) : null; };
@@ -927,7 +933,7 @@ function renderProduct() {
 addEventListener("popstate", () => {
   const p = catalog.products.length && productFromPath();
   if (p) openProduct(p.uid, false);
-  else if (!$("#drawer").hidden && view === "product") { $("#drawer").hidden = true; document.body.style.overflow = ""; document.title = HOME_TITLE; }
+  else if (!$("#drawer").hidden && view === "product") { $("#drawer").hidden = true; document.body.style.overflow = ""; document.title = homeTitle(); }
 });
 
 /* ------------------------------------------------------------ wishlist

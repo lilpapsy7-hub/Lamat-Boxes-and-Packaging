@@ -26,7 +26,7 @@ const blurb = (p, shop) => {
   const sz = sizesOf(p);
   return `${p.name} from ${shop}${p.category ? `, part of our ${p.category.toLowerCase()} range` : ""}. `
     + (sz.length > 1 ? `Available in ${sz.length} sizes: ${sz.map(s => s.name).join(", ")}. ` : "")
-    + "Custom branding available. Order online and pay with MoMo, card or cash, then collect or get it delivered.";
+    + "Custom branding available. Order online and pay with MoMo, card or cash, then collect at our Tema Newtown shop or get it delivered in Tema and Accra.";
 };
 
 async function productPage(req, url, id, env) {
@@ -67,8 +67,9 @@ async function productPage(req, url, id, env) {
     .on('meta[property="og:type"]', meta(0, "product"))
     .on('meta[property="og:title"]', meta(0, `${p.name} · GHS ${ghs(low)}${sz.length > 1 ? "+" : ""}`))
     .on('meta[property="og:description"]', meta(0, desc))
-    .on("head", { element: e => e.append(`<link rel="canonical" href="${link}"><meta property="og:url" content="${link}">`
-      + `<script type="application/ld+json">${safe(ld)}</script><script type="application/ld+json">${safe(crumbs)}</script>`, { html: true }) });
+    .on('link[rel="canonical"]', { element: e => e.setAttribute("href", link) })
+    .on('meta[property="og:url"]', meta(0, link))
+    .on("head", { element: e => e.append(`<script type="application/ld+json">${safe(ld)}</script><script type="application/ld+json">${safe(crumbs)}</script>`, { html: true }) });
   if (img) rw = rw.on('meta[property="og:image"]', meta(0, img)).on('meta[property="og:image:width"]', { element: e => e.remove() })
     .on('meta[property="og:image:height"]', { element: e => e.remove() });
   const out = rw.transform(home);
