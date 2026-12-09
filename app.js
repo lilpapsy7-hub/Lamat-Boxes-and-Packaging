@@ -1562,6 +1562,50 @@ function festive() {
   const snow = () => { const h = document.querySelector(".deal-main"); if (h && !h.querySelector(".fest-snow")) h.insertAdjacentHTML("afterbegin", `<div class="fest-snow" aria-hidden="true"><i></i><i></i><i></i></div>`); };
   snow(); setTimeout(snow, 1500);
 }
+
+/* ------------------------------------------------------------ branded packaging quote
+   Businesses ask for bags or boxes with their logo. The form gathers what the team needs to price it and
+   sends it as a WhatsApp message (the logo goes in the same chat), so nothing new is stored online. */
+function openQuote() {
+  view = "quote"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  $("#panel-title").textContent = "Get a quote";
+  const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
+  const opt = (name, list) => list.map((x, i) => `<label><input type="radio" name="${name}" value="${esc(x)}"${i ? "" : " checked"}> ${esc(x)}</label>`).join("");
+  $("#panel-body").innerHTML = `<form id="qf" class="co quote" novalidate>
+    <p class="muted">Bags and boxes printed with your logo, for shops, brands, weddings and events.</p>
+    <label>What do you need?</label><div class="choice three">${opt("qi", ["Paper bags", "Gift boxes", "Both"])}</div>
+    <div class="co-two"><div><label for="qq">How many?</label><input id="qq" inputmode="numeric" placeholder="e.g. 200"></div>
+      <div><label for="qd">Needed by <small>(optional)</small></label><input id="qd" type="date"></div></div>
+    <label for="qs">Size and colour <small>(optional)</small></label><input id="qs" placeholder="e.g. A4 bags, white, gold print">
+    <label for="qn">Anything else? <small>(optional)</small></label><textarea id="qn" placeholder="Your business name, the event, the budget…"></textarea>
+    <div class="co-two"><div><label for="qnm">Your name</label><input id="qnm" autocomplete="name" value="${esc(d.name || "")}"></div>
+      <div><label for="qph">Phone</label><input id="qph" type="tel" autocomplete="tel" value="${esc(d.phone || "")}"></div></div>
+    <p class="err" id="qerr" role="alert"></p>
+    <button class="btn" type="submit">${waNumber() ? `${WA_ICON()} Send on WhatsApp` : "Send"}</button>
+    <p class="muted small">${waNumber() ? "WhatsApp opens with your request ready to send. Add your logo in the same chat." : ""}</p></form>`;
+  $("#qd").min = new Date().toISOString().slice(0, 10);
+  $("#qf").onsubmit = e => {
+    e.preventDefault();
+    const v = id => $(id).value.trim(), err = $("#qerr");
+    const qty = v("#qq"), name = v("#qnm"), phone = v("#qph");
+    if (!/^\d{1,6}$/.test(qty.replace(/[\s,]/g, ""))) return (err.textContent = "Please say roughly how many you need.");
+    if (!name) return (err.textContent = "Please type your name.");
+    if (phone.replace(/\D/g, "").length < 9) return (err.textContent = "Please type a phone number we can reach you on.");
+    err.textContent = "";
+    localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name, phone }));
+    const item = ($("#qf").querySelector("input[name=qi]:checked") || {}).value || "";
+    const msg = [`Hello ${catalog.shop_name || "Lamat"}, I'd like a quote for custom branded packaging.`,
+      `Item: ${item}`, `Quantity: ${qty}`, v("#qs") && `Size/colour: ${v("#qs")}`, v("#qd") && `Needed by: ${v("#qd")}`,
+      v("#qn") && `Notes: ${v("#qn")}`, `Name: ${name}`, `Phone: ${phone}`, "I'll send my logo here."].filter(Boolean).join("\n");
+    if (DEMO) return (err.textContent = "This is the demo shop, so nothing is sent.");
+    if (!waNumber()) { const c = contact(); return (err.textContent = c.phone ? `Please call us on ${c.phone} with these details.` : "Please contact us with these details."); }
+    window.open(waLink(msg), "_blank", "noopener");
+    $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Almost done, ${esc(name)}</h3>
+      <p class="muted">Press send in WhatsApp and add your logo. We'll reply with a price and a mock-up.</p>
+      <p><a class="btn" href="${esc(waLink(msg))}" target="_blank" rel="noopener">${WA_ICON()} Open WhatsApp again</a></p></div>`;
+  };
+}
+document.addEventListener("click", e => { const a = e.target.closest("[data-quote]"); if (a) { e.preventDefault(); openQuote(); } });
 festive();
 wireSearch(); wireBot();
 $("#open-orders").onclick = openOrders;
@@ -1581,4 +1625,5 @@ loadCatalog().then(() => {
   else if (location.pathname.startsWith("/p/")) history.replaceState(null, "", "/" + location.search);
   const ref = params.get("order") || params.get("reference");
   if (ref && !DEMO) showOrder(ref);
+  else if (location.hash === "#quote") openQuote();
 });
