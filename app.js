@@ -10,6 +10,7 @@ const CURRENCY = "GHS";
 // The main web address and the shop's address, used for Google when the staff app has none saved. Change SITE when the shop gets its own .com.
 const SITE = "https://lamat-boxes-and-packaging.lamatboxes.workers.dev";
 const SHOP_ADDRESS = "Tema Newtown, opposite Bellas Cafe and Lounge";
+const SHOP_INSTAGRAM = "lamatboxes"; // instagram.com/lamatboxes, used when the staff app has no Instagram saved
 // Online payment switches on by itself once the Paystack secret key is saved in Supabase.
 // Customers can then choose to pay now (MoMo/card through Paystack) or pay when they collect.
 let onlineAvailable = false;
@@ -339,7 +340,7 @@ function renderFooter() {
 }
 // Shop details for Google (name, logo, phone, address, hours, social pages), so search and Maps show the shop properly.
 function shopData() {
-  const c = contact(), soc = ((catalog.about || {}).social) || {}, url = SITE + "/";
+  const c = contact(), soc = socials(), url = SITE + "/";
   const same = [soc.tiktok && `https://www.tiktok.com/@${String(soc.tiktok).replace(/^@/, "")}`, soc.instagram && socialUrl("instagram", soc.instagram),
     soc.facebook && socialUrl("facebook", soc.facebook)].filter(Boolean);
   const ld = { "@context": "https://schema.org", "@type": "Store", "@id": url + "#shop", name: catalog.shop_name || "Lamat Boxes and Decor", url,
@@ -384,8 +385,13 @@ function socialUrl(kind, v) {
   return { whatsapp: `https://wa.me/${intlPhone(v)}`, tiktok: `https://www.tiktok.com/@${h}`, instagram: `https://www.instagram.com/${h}`,
     facebook: `https://www.facebook.com/${h}`, snapchat: `https://www.snapchat.com/add/${h}`, x: `https://x.com/${h}` }[kind] || "";
 }
-function socialHtml() {
+// The social pages saved in the staff app, with the shop's Instagram filled in if none is saved.
+function socials() {
   const s = (catalog.about && catalog.about.social) || {};
+  return { ...s, instagram: String(s.instagram || "").trim() || SHOP_INSTAGRAM };
+}
+function socialHtml() {
+  const s = socials();
   return Object.keys(SOCIAL_NAMES).map(k => [k, socialUrl(k, s[k])]).filter(([, u]) => u)
     .map(([k, u]) => `<a class="soc soc-${k}" href="${esc(u)}" target="_blank" rel="noopener" aria-label="${SOCIAL_NAMES[k]}" title="${SOCIAL_NAMES[k]}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SOCIAL_ICONS[k]}"/></svg></a>`).join("");
 }
