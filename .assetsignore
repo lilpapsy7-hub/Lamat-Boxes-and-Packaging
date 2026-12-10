@@ -9,3 +9,4 @@ market/sql
 market/functions
 market
 worker.js
+supabase

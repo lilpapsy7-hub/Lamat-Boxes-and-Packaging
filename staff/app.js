@@ -130,21 +130,38 @@ async function ensureKey() {
   }
   S.code = ""; S.cursor = 0; save();
 }
-async function serverSignIn(staffUid, pin) {
+// The shop-auth function: sign-in, the WhatsApp code step and (owner only) the shop WhatsApp number.
+async function authCall(path, body, offlineMsg = "No internet. Connect and try again.", timeoutMs = 30000) {
   let res;
   try {
-    res = await fetch(`${ONLINE_URL}/functions/v1/shop-auth/signin`, {
+    res = await fetch(`${ONLINE_URL}/functions/v1/shop-auth/${path}`, {
       method: "POST",
       headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ device_key: S.key, staff_uid: staffUid, pin }),
+      body: JSON.stringify({ device_key: S.key, ...body }),
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
     });
-  } catch (e) { throw new Error("The owner's sign-in needs internet. Connect and try again."); }
+  } catch (e) { const err = new Error(offlineMsg); err.offline = true; throw err; }
   const out = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (/removed from the shop/.test(out.error || "")) forgetShop(out.error, true);
-    throw new Error(out.error || `Sign-in failed (${res.status}). Try again.`);
+    const err = new Error(out.error || `Sign-in failed (${res.status}). Try again.`);
+    err.status = res.status;
+    throw err;
   }
   return out;
+}
+// Step two of sign-in. Returns a session ({token, ...}) or, while WhatsApp codes are on, {need_code, challenge,
+// sent_to}: the server checked the PIN and sent a code to the shop WhatsApp number.
+const serverSignIn = (staffUid, pin, offlineMsg = "The owner's sign-in needs internet. Connect and try again.") =>
+  authCall("signin", { staff_uid: staffUid, pin, wa_code: true }, offlineMsg);
+// Whether the owner turned on WhatsApp sign-in codes. Kept on the phone so a staff sign-in with no internet
+// knows it can't skip the code.
+async function refreshWaStatus(timeoutMs = 8000) {
+  if (!S.key) return;
+  try {
+    const out = await authCall("status", {}, "offline", timeoutMs);
+    if (!!out.wa_code_on !== !!S.waOn) { S.waOn = !!out.wa_code_on; save(); }
+  } catch (e) { /* keep what we knew */ }
 }
 
 let syncing = null;
@@ -164,6 +181,7 @@ function syncNow() {
         if (rows.length < 500) break;
       }
       S.cursor = cursor;
+      await refreshWaStatus();
       const sending = S.outbox.slice(), held = new Set();
       const keyOf = r => r.kind + ":" + r.uid + ":" + r.updated_at;
       for (let i = 0; i < sending.length; i += 200) {
@@ -258,7 +276,7 @@ function signOut(note = "") {
   if (tok) rpc("sign_out", { p_key: S.key, p_session: tok }).catch(() => {});
   S.session = null; save();
   document.querySelectorAll(".sheet-bg").forEach(x => x.remove());
-  user = null; cart = []; ringing = null; view.pin = "";
+  user = null; cart = []; ringing = null; view.pin = ""; view.code = null;
   if (note) renderSignIn(note); else render();
 }
 // Signs the person out after 5 minutes without a tap, click or key press, so nobody can use someone else's
@@ -272,7 +290,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) idle
 addEventListener("pageshow", idleCheck);
 function render() {
   if ((!S.key && !S.code) || !staffList().length) return renderJoin();
-  if (!user) return renderSignIn();
+  if (!user) return view.code ? renderCode() : renderSignIn();
   return renderMain();
 }
 
@@ -343,6 +361,7 @@ function renderSignIn(err = "") {
       view.pin = "";
       if (!rec || pin.length < 4) return renderSignIn("Name or PIN is wrong.");
       const err = await checkPin(rec, pin);
+      if (err && err.need_code) return startCode(rec, pin, err, false);
       if (err !== null) return err === false ? render() : renderSignIn(err);
       return finishSignIn(rec, pin);
     }
@@ -354,13 +373,16 @@ function renderSignIn(err = "") {
   if (bioOff) bioOff.onclick = () => { const r = people.find(p => p.data.name === view.signName); bioForget(r.uid); renderSignIn(); toast("Fingerprint / face sign-in turned off for " + r.data.name + " on this device."); };
 }
 // Checks a PIN the same way for typed PINs and fingerprint / face sign-in. Returns null when it is right,
-// an error message when it is wrong, or false when the phone was removed from the shop.
+// an error message when it is wrong, false when the phone was removed from the shop, or {need_code, ...}
+// when the PIN was right and a WhatsApp code was sent (see startCode).
 async function checkPin(rec, pin) {
-  if (rec.data.role === "owner") { // checked on the server, which locks the owner out after wrong PINs
+  if (rec.data.role !== "owner" && S.key) await refreshWaStatus(5000);
+  if (rec.data.role === "owner" || (S.waOn && S.key)) { // checked on the server, which locks people out after wrong PINs
     try {
-      const out = await serverSignIn(rec.uid, pin);
-      S.session = { token: out.token, expires_at: out.expires_at, uid: rec.uid }; save();
-      if (out.short_pin) setTimeout(() => toast("Tip: change your PIN to 6 digits on the shop PC (Settings, Staff)."), 900);
+      const out = await serverSignIn(rec.uid, pin, rec.data.role === "owner" ? undefined : "Sign-in needs internet while WhatsApp sign-in codes are on. Connect and try again.");
+      if (out.need_code) return out;
+      if (rec.data.role !== "owner") return null; // staff: this phone needs no server session
+      ownerSession(rec, out);
       return null;
     } catch (e) { return S.key ? e.message : false; }
   }
@@ -369,6 +391,72 @@ async function checkPin(rec, pin) {
   if (!(await pinMatches(pin, rec.data.pin_salt, rec.data.pin_hash))) { fails.push(Date.now()); save(); return "Name or PIN is wrong."; }
   delete S.pinFails[rec.uid]; save();
   return null;
+}
+function ownerSession(rec, out) {
+  S.session = { token: out.token, expires_at: out.expires_at, uid: rec.uid }; save();
+  if (out.short_pin) setTimeout(() => toast("Tip: change your PIN to 6 digits on the shop PC (Settings, Staff)."), 900);
+}
+
+/* ------------------------------------------------------------ WhatsApp sign-in code (step three)
+   After the device key and PIN, the server sends a 6-digit code to the shop WhatsApp number. The PIN is kept in
+   memory only while this screen is up, so "Send a new code" can ask again; it is never saved. */
+function startCode(rec, pin, info, fromBio) {
+  view.code = { rec, pin, info, fromBio, typed: "", err: "" };
+  if (info.short_pin && rec.data.role === "owner") setTimeout(() => toast("Tip: change your PIN to 6 digits on the shop PC (Settings, Staff)."), 900);
+  renderCode();
+}
+function renderCode() {
+  const c = view.code;
+  if (!c) return renderSignIn();
+  app.innerHTML = `<div class="signin"><div class="brandband"><div class="logoband"><img src="img/lamat-logo.webp" alt="LAMAT Boxes and Decor" width="800" height="628"></div><h1>${esc(setting("shop_name", "My Shop"))}</h1><p>Staff sign in</p></div>
+    <div class="card"><h2 class="who-q">WhatsApp code for ${esc(c.rec.data.name)}</h2>
+    <p class="muted">We sent a 6-digit code to the shop WhatsApp number ending ${esc(String(c.info.sent_to || "").replace("…", ""))}. Type it here. It works for 5 minutes.</p>
+    <div class="pin-dots code-dots" aria-label="Code">${Array.from({ length: 6 }, (_, i) => `<span class="${i < c.typed.length ? "on" : ""}"></span>`).join("")}</div><p class="error">${esc(c.err)}</p>
+    <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join("")}
+      <button data-k="del">⌫</button><button data-k="0">0</button><button class="go" data-k="go">Check</button></div>
+    <div class="row2" style="margin-top:14px"><button class="btn ghost" id="code-back">Back</button><button class="btn ghost" id="code-new">Send a new code</button></div></div></div>`;
+  app.querySelectorAll(".keypad button").forEach(b => (b.onclick = async () => {
+    const k = b.dataset.k;
+    if (k === "del") c.typed = c.typed.slice(0, -1);
+    else if (k !== "go") { if (c.typed.length < 6) c.typed += k; }
+    if (k === "go" || (k !== "del" && c.typed.length === 6)) return checkCode();
+    c.err = ""; renderCode();
+  }));
+  document.getElementById("code-back").onclick = () => { view.code = null; renderSignIn(); };
+  document.getElementById("code-new").onclick = async e => {
+    e.target.disabled = true; e.target.textContent = "Sending…";
+    try {
+      const out = await serverSignIn(c.rec.uid, c.pin, "No internet. Connect and try again.");
+      if (!out.need_code) { // the owner turned codes off meanwhile
+        view.code = null;
+        if (c.rec.data.role === "owner") ownerSession(c.rec, out);
+        return finishSignIn(c.rec, c.fromBio ? "" : c.pin);
+      }
+      c.info = out; c.typed = ""; c.err = ""; toast("New code sent. Use the newest one.");
+    } catch (err) {
+      if (/PIN is wrong|removed from the shop|Unknown device/.test(err.message)) { view.code = null; return S.key ? renderSignIn(err.message) : render(); }
+      c.err = err.message;
+    }
+    renderCode();
+  };
+}
+async function checkCode() {
+  const c = view.code;
+  if (!c) return;
+  if (c.typed.length !== 6) { c.err = "Type all 6 digits."; return renderCode(); }
+  const code = c.typed;
+  c.typed = ""; c.err = "Checking…"; renderCode();
+  try {
+    const out = await authCall("verify", { challenge: c.info.challenge, code });
+    if (view.code !== c) return;
+    view.code = null;
+    if (c.rec.data.role === "owner") ownerSession(c.rec, out);
+    finishSignIn(c.rec, c.fromBio ? "" : c.pin);
+  } catch (e) {
+    if (view.code !== c) return;
+    if (!S.key) { view.code = null; return render(); }
+    c.err = e.message; renderCode();
+  }
 }
 function finishSignIn(rec, pin) {
   user = rec; view.tab = "sell"; cart = [];
@@ -461,6 +549,7 @@ async function bioSignIn(rec) {
   }
   const err = await checkPin(rec, pin);
   if (err === false) return render();
+  if (err && err.need_code) return startCode(rec, pin, err, true);
   if (err !== null) {
     if (/wrong/i.test(err)) { bioForget(rec.uid); return renderSignIn("Your PIN was changed. Type the new PIN, then turn fingerprint / face sign-in on again."); }
     return renderSignIn(err);
@@ -1187,6 +1276,8 @@ function renderToday() {
       <button class="btn ghost wide" id="waadd">Add a staff member</button></div>
     <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
       <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>
+    <div class="panel"><h3>WhatsApp sign-in code</h3><div class="muted" id="wacodeline" style="margin-bottom:10px">${S.waOn ? "On: every sign-in needs a code from the shop WhatsApp." : "Off: sign-in is the device and PIN."}</div>
+      <button class="btn ghost wide" id="wacodeset">${S.waOn ? "Change or turn off" : "Set up"}</button></div>
     <div class="panel"><h3>Devices and security</h3><div class="muted" style="margin-bottom:10px">Add a phone or PC with a one-time join code, remove a lost phone, and see every change made to the shop.</div>
       <div class="row2"><button class="btn ghost" id="devbtn">Devices</button><button class="btn ghost" id="histbtn">Change history</button></div></div>` : ""}
     <button class="btn ghost wide" id="syncbtn">Sync now</button>
@@ -1197,6 +1288,7 @@ function renderToday() {
     document.getElementById("extraset").onclick = extrasSheet;
     document.getElementById("insbtn").onclick = () => insightsSheet();
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
+    document.getElementById("wacodeset").onclick = waCodeSheet;
   }
   document.querySelector(".cartbar")?.remove();
   document.querySelectorAll("#periods button").forEach(b => (b.onclick = () => { view.period = b.dataset.p; renderToday(); }));
@@ -1727,6 +1819,76 @@ function waSheet() {
       bg.remove(); waPanel(out.people); toast("Added. A test message is on its way to their WhatsApp.");
     } catch (e) { err.textContent = e.message; ok.disabled = false; ok.textContent = "Add and send a test"; }
   };
+}
+
+/* ------------------------------------------------------------ WhatsApp sign-in code (owner only) */
+// One shop WhatsApp number gets every sign-in code (CallMeBot, like the order alerts). The number and key stay
+// on the server; the app only sees the last 4 digits. The owner checks the number with a test code first, and
+// can only turn the code on once the number works.
+const waAuth = (path, body = {}) => authCall(path, { session: ownerToken(), ...body }, "No internet. Try again when you're online.");
+async function waCodeSheet() {
+  const bg = sheet(`<h2>WhatsApp sign-in code</h2><div id="wcbody" class="muted">Loading…</div>`);
+  const body = () => bg.querySelector("#wcbody");
+  const draw = async st => {
+    if (!st) { try { st = await waAuth("wa-status"); } catch (e) { body().textContent = e.message; return; } }
+    S.waOn = !!st.on; save();
+    const line = document.getElementById("wacodeline");
+    if (line) line.textContent = S.waOn ? "On: every sign-in needs a code from the shop WhatsApp." : "Off: sign-in is the device and PIN.";
+    body().innerHTML = `
+      <p>${st.on ? `<b>On.</b> Every sign-in, on every phone, sends a code to the shop WhatsApp number ending ${esc(st.sent_to.replace("…", ""))}. Staff get their code from whoever has that phone.`
+        : st.linked ? `<b>Off.</b> The shop WhatsApp number ending ${esc(st.sent_to.replace("…", ""))} is checked and ready.`
+        : `<b>Off.</b> First link the WhatsApp number that should get every sign-in code.`}</p>
+      ${st.on ? `<p class="muted">With no internet, nobody can sign in until it comes back. If the WhatsApp bot stops working, you can turn this off here while you are still signed in.</p>` : ""}
+      <div class="row2">${st.linked ? `<button class="btn ghost" id="wcrelink">Change number</button>` : `<span></span>`}
+        ${st.on ? `<button class="btn ghost" id="wcoff">Turn off</button>` : st.linked ? `<button class="btn pink" id="wcon">Turn on</button>` : `<button class="btn pink" id="wclink">Link the number</button>`}</div>
+      <button class="btn ghost wide" id="wcclose" style="margin-top:10px">Close</button>`;
+    bg.querySelector("#wcclose").onclick = () => bg.remove();
+    bg.querySelector("#wclink")?.addEventListener("click", linkForm);
+    bg.querySelector("#wcrelink")?.addEventListener("click", linkForm);
+    bg.querySelector("#wcon")?.addEventListener("click", async e => {
+      if (!confirm(`Turn on WhatsApp sign-in codes?\n\nEveryone else is signed out now. From now on every sign-in sends a code to the number ending ${st.sent_to.replace("…", "")}, and nobody can sign in without internet.\n\nUpdate the shop PC app first: older apps can't sign in while this is on.`)) return;
+      e.target.disabled = true;
+      try { await draw(await waAuth("wa-on")); toast("WhatsApp sign-in codes are on."); } catch (err) { e.target.disabled = false; toast(err.message); }
+    });
+    bg.querySelector("#wcoff")?.addEventListener("click", async e => {
+      if (!confirm("Turn off WhatsApp sign-in codes? Sign-in goes back to the device and PIN.")) return;
+      e.target.disabled = true;
+      try { await draw(await waAuth("wa-off")); toast("WhatsApp sign-in codes are off."); } catch (err) { e.target.disabled = false; toast(err.message); }
+    });
+  };
+  const linkForm = () => {
+    body().innerHTML = `<p class="muted">On the phone that should get every sign-in code, do this once:</p>
+      <ol class="wasteps"><li>Open <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">CallMeBot's WhatsApp page</a> and save the bot's number in the contacts.</li>
+        <li>Send the bot this message on WhatsApp: <b>I allow callmebot to send me messages</b></li>
+        <li>The bot replies with an API key. Type it below.</li></ol>
+      <label>WhatsApp number</label><input id="wcphone" type="tel" inputmode="tel" placeholder="024 123 4567">
+      <label>API key from the bot</label><input id="wckey" autocomplete="off" inputmode="numeric" placeholder="e.g. 123456">
+      <p class="error" id="wcerr"></p>
+      <div class="row2"><button class="btn ghost" id="wcback">Back</button><button class="btn pink" id="wcsend">Send a test code</button></div>`;
+    bg.querySelector("#wcback").onclick = () => draw();
+    bg.querySelector("#wcsend").onclick = async e => {
+      const err = bg.querySelector("#wcerr");
+      err.textContent = ""; e.target.disabled = true; e.target.textContent = "Sending…";
+      try {
+        const out = await waAuth("wa-link", { phone: bg.querySelector("#wcphone").value, apikey: bg.querySelector("#wckey").value });
+        checkForm(out);
+      } catch (x) { err.textContent = x.message; e.target.disabled = false; e.target.textContent = "Send a test code"; }
+    };
+  };
+  const checkForm = sent => {
+    body().innerHTML = `<p>A test code went to the number ending ${esc(sent.sent_to.replace("…", ""))}. Type it here to finish linking.</p>
+      <label>Code</label><input id="wccode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits">
+      <p class="error" id="wcerr"></p>
+      <div class="row2"><button class="btn ghost" id="wcback">Back</button><button class="btn pink" id="wccheck">Check and save</button></div>`;
+    bg.querySelector("#wcback").onclick = () => draw();
+    bg.querySelector("#wccheck").onclick = async e => {
+      const err = bg.querySelector("#wcerr");
+      err.textContent = ""; e.target.disabled = true;
+      try { await draw(await waAuth("wa-link-verify", { challenge: sent.challenge, code: bg.querySelector("#wccode").value })); toast("Number linked."); }
+      catch (x) { err.textContent = x.message; e.target.disabled = false; }
+    };
+  };
+  draw();
 }
 
 /* ------------------------------------------------------------ website promotions (owner only) */
