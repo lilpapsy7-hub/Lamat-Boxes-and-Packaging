@@ -1293,3 +1293,9 @@ a.thumb { display: grid; color: inherit; text-decoration: none; }
 .foot-col .fc-where b { display: block; color: #fff; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 2px; }
 @media (max-width: 1060px) { .foot-cols { grid-template-columns: 1fr 1fr 1fr; } .foot-about { grid-column: 1 / -1; } }
 .foot-col li:has(> [hidden]) { display: none; } /* no empty gap when bookings are off */
+
+/* Offline mode: a note under the header, and in the cart and checkout, when the shop shows saved prices */
+.netnote { background: #FFF3D6; color: #5A3B00; font-size: 14px; line-height: 1.4; border-top: 1px solid #F1D28A; }
+.netnote .wrap { padding-top: 8px; padding-bottom: 8px; }
+.net-inline { background: #FFF3D6; color: #5A3B00; border: 1px solid #F1D28A; border-radius: 10px; padding: 9px 12px; font-size: 14px; line-height: 1.4; margin: 12px 0; }
+.net-inline[hidden], .netnote[hidden] { display: none; }

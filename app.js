@@ -231,20 +231,65 @@ const CATALOG_KEY = "shopweb.catalog.v1";
 // "LAMAT BOXES AND DECOR" -> "Lamat Boxes and Decor": capitals get cut off on phones and read as shouting.
 const niceName = n => { n = String(n || "").trim(); if (!n || n !== n.toUpperCase() || !/[A-Z]/.test(n)) return n;
   return n.toLowerCase().replace(/\S+/g, (w, i) => i && /^(and|of|the|for|in|at)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)); };
-async function loadCatalog() {
+// Offline mode: sw.js keeps the shop's pages on the phone, and this saved price list lets customers browse with no
+// internet. Saved prices are never shown as current without a note (netNote), and checkout re-checks them online first.
+const CATALOG_AT_KEY = "shopweb.catalogAt.v1"; // when the saved price list was last fetched
+let priceState = "loading"; // "fresh" once the latest list loaded, "stale" while only the saved copy could be shown
+let priceVersion = 0;       // goes up each time newer prices replace the ones on screen
+let lastCatalogText = null;
+async function loadCatalog(again = false) {
   let cached = null;
-  if (!DEMO) try { cached = localStorage.getItem(CATALOG_KEY); if (cached) showCatalog(JSON.parse(cached), true); } catch (e) { cached = null; }
+  if (!DEMO) try { cached = localStorage.getItem(CATALOG_KEY); if (cached && !again) showCatalog(JSON.parse(cached), true); } catch (e) { cached = null; }
+  if (!again) lastCatalogText = cached;
   let fresh;
   try { fresh = DEMO ? DEMO_CATALOG : await call("rest/v1/rpc/shop_catalog"); }
   catch (e) {
-    if (cached) return; // keep showing the saved copy
-    $("#products").innerHTML = `<div class="empty"><h3>We couldn't load the products</h3><p class="muted">${esc(e.message)}</p>
+    if (lastCatalogText) { priceState = "stale"; netNote(); return false; } // keep showing the saved copy, with a note
+    netNote();
+    if (again) return false;
+    const off = !navigator.onLine;
+    $("#products").innerHTML = `<div class="empty"><h3>${off ? "You're offline" : "We couldn't load the products"}</h3><p class="muted">${off
+      ? "Connect to the internet once to load the shop. After that it opens on this phone even without internet." : esc(e.message)}</p>
       <button class="btn" style="max-width:220px" onclick="location.reload()">Try again</button></div>`;
-    return;
+    return false;
   }
+  priceState = "fresh";
   const text = JSON.stringify(fresh);
-  if (!DEMO) try { localStorage.setItem(CATALOG_KEY, text); } catch (e) { /* storage full: fine */ }
-  if (text !== cached) showCatalog(fresh, false);
+  if (!DEMO) try { localStorage.setItem(CATALOG_KEY, text); localStorage.setItem(CATALOG_AT_KEY, String(Date.now())); } catch (e) { /* storage full: fine */ }
+  const changed = text !== lastCatalogText;
+  lastCatalogText = text;
+  if (changed) { priceVersion++; showCatalog(fresh, false); }
+  netNote();
+  return changed ? "changed" : true;
+}
+// "today at 09:40", "yesterday at 18:05" or "on 3 Dec": when the saved prices were last checked.
+function savedWhen() {
+  const at = Number(localStorage.getItem(CATALOG_AT_KEY) || 0);
+  if (!at) return "";
+  const d = new Date(at), day = x => new Date(x).toDateString(), time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (day(at) === day(Date.now())) return `today at ${time}`;
+  if (day(at) === day(Date.now() - 864e5)) return `yesterday at ${time}`;
+  return `on ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
+}
+// The words for the offline note, or "" when the shop is online with the latest prices.
+function netNoteText() {
+  if (DEMO) return "";
+  const off = !navigator.onLine, stale = priceState === "stale" || (off && priceState !== "fresh");
+  if (!off && !stale) return "";
+  const when = savedWhen();
+  return `${off ? "You're offline." : "We couldn't reach the shop just now."} `
+    + (stale || off ? `Prices were last checked ${when || "on your last visit"} and may have changed. ` : "")
+    + (off ? "You can still browse and fill your cart, and place your order once you're back online." : "We'll check them again before you order.");
+}
+function netNote() {
+  const text = netNoteText();
+  let el = $("#netnote");
+  if (!el && text) {
+    el = document.createElement("div"); el.id = "netnote"; el.className = "netnote"; el.setAttribute("role", "status");
+    $("header.top").append(el);
+  }
+  if (el) { el.hidden = !text; el.innerHTML = text ? `<div class="wrap">${esc(text)}</div>` : ""; }
+  document.querySelectorAll("[data-netnote]").forEach(n => { n.hidden = !text; n.textContent = text; });
 }
 function showCatalog(data, fromCache) {
   try {
@@ -549,6 +594,7 @@ function renderBasket() {
           <div class="cl-row"><div class="stepper"><button data-m="${esc(l.key)}" aria-label="One less">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}" aria-label="One more">+</button></div>
           <button type="button" class="cl-rm" data-rm="${esc(l.key)}">Remove</button></div></div>
         <b class="cl-tot">${money(l.price * BigInt(l.qty))}</b></div>`; }).join("")
+      + `<p class="net-inline" data-netnote${netNoteText() ? "" : " hidden"}>${esc(netNoteText())}</p>`
       + totalsHtml() + `<button class="btn" id="to-checkout">Checkout · ${money(totals().total)}</button>${waNumber() ? `<a class="btn wa" href="${esc(basketWhatsApp())}" target="_blank" rel="noopener">${WA_ICON()}Order on WhatsApp</a>` : ""}<button class="btn ghost" data-close>Keep shopping</button>`;
     $("#to-checkout").onclick = () => openPanel("checkout");
     const clr = $("#cart-clear");
@@ -613,11 +659,13 @@ function renderCheckout() {
       <div class="co-items">${ls.map(l => `<div class="co-item"><span class="co-ic">${photoUrl(l.p.image) ? `<img src="${esc(photoUrl(l.p.image))}" alt="">` : iconFor(l.p.name, l.p.category)}<i>${l.qty}</i></span><span class="nm">${esc(l.label)}<small>${money(l.price)} each</small></span><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")}</div></details>
     <section class="co-sec co-totals">${totalsHtml(true)}</section>
     <div class="co-bar">
+      <p class="net-inline" data-netnote${netNoteText() ? "" : " hidden"}>${esc(netNoteText())}</p>
       <div class="err" id="err"></div>
       <button class="btn" id="pay" type="submit">${payLabel()}</button>
       <div class="pay-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>${PAY_ONLINE_NOW() ? "Secure payment through Paystack" : "Your details are only used for this order"}</div>
       <ul class="co-trust"><li>Packed with care in Ghana</li><li>We call to confirm every order</li><li>${deliveryOn() ? "Pickup or delivery" : "Pickup at the shop"}</li></ul>
       </div></aside></form>`;
+  const shownPrices = priceVersion;
   $("#back").onclick = () => openPanel("basket");
   addressAssist($("#ad"));
   const rerender = change => {
@@ -661,7 +709,22 @@ function renderCheckout() {
     const saved = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
     localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: delivery ? $("#ad").value.trim() : saved.address || "", landmark: delivery ? $("#lm").value.trim() : saved.landmark || "" }));
     if (DEMO) return (err.textContent = "This is the demo shop, so no order is sent.");
-    const btn = $("#pay"); btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
+    // Offline: the order is not queued, because prices, stock and payment must be checked while the customer is here.
+    if (!navigator.onLine) return (err.textContent = "You're offline. Your cart and details are saved on this phone, so you can place your order once you're back online.");
+    const btn = $("#pay");
+    if (priceState !== "fresh") { // saved prices: check the latest ones before anything is sent
+      btn.disabled = true; btn.textContent = "Checking the latest prices…";
+      const ok = await loadCatalog(true);
+      btn.disabled = false; btn.textContent = payLabel();
+      if (ok === false) return (err.textContent = "We couldn't check the latest prices. Please check your internet connection and try again.");
+    }
+    if (shownPrices !== priceVersion) { // prices changed since this form was drawn: show the new total first
+      if (!lines().length) return openPanel("basket");
+      rerender(() => {});
+      if ($("#err")) $("#err").textContent = "Prices have been updated since you last went online. Please check your total, then place your order.";
+      return;
+    }
+    btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
     try {
       const out = await call("functions/v1/shop-orders/start", {
         items: lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty }),
@@ -1946,9 +2009,9 @@ $("#open-orders").onclick = openOrders;
 $("#foot-orders").onclick = openOrders;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
 wirePanel();
-const checkOnline = DEMO ? Promise.resolve(params.has("pay"))
-  : call("functions/v1/shop-orders/info").then(r => !!r.pay_online).catch(() => false);
-checkOnline.then(v => {
+const checkOnline = () => (DEMO ? Promise.resolve(params.has("pay"))
+  : call("functions/v1/shop-orders/info").then(r => !!r.pay_online).catch(() => false));
+checkOnline().then(v => {
   onlineAvailable = v;
   if (v) {
     $("#hero-text").innerHTML = "Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. Pay securely online with <b>MoMo</b> or <b>card</b>, or pay when you collect.";
@@ -1963,3 +2026,12 @@ loadCatalog().then(() => {
   else if (location.hash === "#quote") openQuote();
   else if (location.hash === "#orders") { history.replaceState(null, "", location.pathname + location.search); openOrders(); }
 });
+// Offline mode: keep the note in step with the connection, and fetch the latest prices as soon as it is back.
+addEventListener("offline", netNote);
+addEventListener("online", () => {
+  netNote();
+  if (DEMO) return;
+  checkOnline().then(v => { if (v) onlineAvailable = true; });
+  loadCatalog(true).then(r => { if (r === "changed" && view === "basket" && !$("#drawer").hidden) renderBasket(); });
+});
+if ("serviceWorker" in navigator && isSecureContext) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
