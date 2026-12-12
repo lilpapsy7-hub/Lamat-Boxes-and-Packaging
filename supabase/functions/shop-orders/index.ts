@@ -1,0 +1,733 @@
+// Customer website orders, paid online with Paystack (MoMo or card, in GHS).
+//   POST /shop-orders/start    {items:[{uid,size,qty} | {hamper:{box:{uid,size},items:[{name,qty}]},qty}], gift?:{message,wrap}, customer:{name,phone,email,note}, pay:"shop"|"online"|"momo",
+//                               pay_method:"Cash"|"MoMo"|"Card" (pay "shop" only: how the customer will pay),
+//                               delivery:{area,address} (leave out for pickup), return_url}
+//        Delivery fees come from the shop's "delivery" setting; a fee is added as a line "Delivery (Area)".
+//        pay "shop": the order is placed for collection and paid at the shop. It appears in the
+//        phone app's Orders tab (a "web_order" record); staff take payment when the customer collects.
+//        -> prices are looked up here (never trusted from the browser), order saved as pending,
+//           returns the Paystack checkout link.
+//        pay "momo": manual Mobile Money. The customer sends the total to the shop's MoMo number (the
+//        "momo" setting) and gives the transaction ID {momo:{txid, sender}}. The order goes to the Orders
+//        tab as "MoMo sent, check it"; staff confirm it once the money shows on the shop's MoMo, which
+//        records the sale as MoMo.
+//   POST /shop-orders/book     {setup, date, time, location, landmark, map, guests, customer:{name,phone,note}}
+//        A decor or picnic booking: saved as a "booking" record (source "website") for the shop apps.
+//   POST /shop-orders/chat-start {name, phone, message, transcript, page} -> {id, token}: a live chat with staff
+//   POST /shop-orders/chat-send  {id, token, text}    POST /shop-orders/chat-poll {id, token} -> {status, messages}
+//        Saved as "chat" and "chat_msg" records; staff reply from the staff app's Chats tab.
+//        A chat closes by itself after 5 minutes with no message from either side (closed_by "timeout").
+//   POST /shop-orders/places   {q} -> {results:[{label, lat, lon}]}, or {lat, lon, reverse:true} -> {label}: address help
+//   POST /shop-orders/status   {reference}  -> checks with Paystack, returns the order summary.
+//   POST /shop-orders/track    {refs:[...]} -> "My orders" on the customer's device: each order's progress.
+//                              {reference, phone} -> the same for one order, when the phone matches (adds it to "My orders").
+//   POST /shop-orders/review   {reference, phone, product_uid, rating 1-5, text, name} -> a customer's review of an item
+//                              from an order they have received. Saved as a "review" record, status "pending",
+//                              until the owner approves it in the staff app; approved ones appear in shop_catalog.
+//   POST /shop-orders/webhook  (Paystack calls this; signature checked)
+//   POST /shop-orders/info     -> {pay_online}: true once the Paystack key is set
+// When an order is paid online it is written as a "sale" record (payment MoMo or Card, served by
+// "Website") so it shows in the Windows and phone apps and in the reports, plus a "web_order" record
+// marked paid so staff see it in the phone app's Orders tab and hand it over.
+// The Windows app only accepts the payments Cash, MoMo and Card, so never write anything else.
+// Visitor check: start, book and chat-start also take {human}, the token from the Cloudflare Turnstile box on
+// the website. Once TURNSTILE_SECRET_KEY is set, a request without a good token is refused, so scripts can't
+// flood the Orders tab or the staff's WhatsApp. If Cloudflare can't be reached, the request goes through.
+// Limits per connection use the visitor's real address (cf-connecting-ip), not the x-forwarded-for header,
+// whose first value the visitor can write themselves.
+// Secrets: PAYSTACK_SECRET_KEY and TURNSTILE_SECRET_KEY (set in Supabase > Edge Functions > Secrets).
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false },
+});
+const PAYSTACK = "https://api.paystack.co";
+// Trimmed, and any quotes around it removed, in case it was pasted with a space or in quotes.
+const secret = () => (Deno.env.get("PAYSTACK_SECRET_KEY") ?? "").trim().replace(/^["']|["']$/g, "").trim();
+const keyShape = () => { // for the logs only: never the key itself
+  const k = secret();
+  const names = Object.keys(Deno.env.toObject()).filter((n) => /paystack/i.test(n));
+  return `paystack key: ${k ? (k.startsWith("sk_test_") ? "test secret" : k.startsWith("sk_live_") ? "live secret" : k.startsWith("pk_") ? "PUBLIC key (wrong one)" : "unexpected format") + `, ${k.length} chars` : "missing"}; env names: ${names.join(", ") || "none"}`;
+};
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+const fail = (message: string, status = 400) => json({ error: message }, status);
+
+/* Visitor check (Cloudflare Turnstile). Returns "" when the visitor may go on, or a message for them. */
+const turnstileSecret = () => (Deno.env.get("TURNSTILE_SECRET_KEY") ?? "").trim().replace(/^["']|["']$/g, "").trim();
+async function verifyHuman(token: unknown, ip: string): Promise<string> {
+  const key = turnstileSecret();
+  if (!key) return ""; // not switched on yet
+  const t = typeof token === "string" ? token.trim() : "";
+  if (!t || t.length > 2048) return "Please wait for the security check under the form to finish, then try again.";
+  const form = new FormData();
+  form.append("secret", key);
+  form.append("response", t);
+  if (ip) form.append("remoteip", ip);
+  let out: any;
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: form, signal: AbortSignal.timeout(6000) });
+    out = await res.json();
+  } catch (e) {
+    console.error("turnstile unreachable, letting the request through", String(e).slice(0, 120));
+    return "";
+  }
+  if (out?.success === true) return "";
+  const codes: string[] = Array.isArray(out?.["error-codes"]) ? out["error-codes"] : [];
+  if (codes.some((c) => /secret|internal-error/.test(c))) { // our side, not the visitor's
+    console.error("turnstile setup problem, letting the request through:", codes.join(","));
+    return "";
+  }
+  console.log("turnstile refused:", codes.join(",") || "no reason");
+  return "The security check didn't go through. Please refresh the page and try again, or call the shop.";
+}
+
+/* The visitor's own address. Cloudflare sets cf-connecting-ip itself; the first x-forwarded-for value can be
+   anything the visitor sends, so it is only the last resort. */
+function clientIp(req: Request) {
+  const h = (n: string) => (req.headers.get(n) ?? "").trim();
+  return (h("cf-connecting-ip") || h("x-real-ip") || h("x-forwarded-for").split(",")[0].trim()).slice(0, 64);
+}
+
+/* money in whole pesewas */
+function toCents(text: string): bigint | null {
+  const m = String(text ?? "").trim().replace(/,/g, "").match(/^(\d*)(?:\.(\d*))?$/);
+  if (!m || (m[1] === "" && !m[2])) return null;
+  const frac = (m[2] || "").padEnd(3, "0");
+  let c = BigInt(m[1] || "0") * 100n + BigInt(frac.slice(0, 2));
+  if (Number(frac[2]) >= 5) c += 1n;
+  return c;
+}
+const fixed = (c: bigint) => `${c / 100n}.${String(c % 100n).padStart(2, "0")}`;
+function taxCents(sub: bigint, rateText: string): bigint {
+  const [w, f = ""] = String(rateText).split(".");
+  const scale = 10n ** BigInt(f.length);
+  const rate = BigInt(w || "0") * scale + BigInt(f || "0");
+  const den = 100n * scale;
+  return (sub * rate * 2n + den) / (2n * den);
+}
+const nowUtc = () => new Date().toISOString().slice(0, 23) + "000+00:00";
+const ghanaStamp = () => new Date().toISOString().slice(0, 19); // Ghana is on GMT all year
+
+const PAY_LATER = ["Cash", "MoMo", "Card"];
+
+/* Limits so nobody can flood the Orders tab with fake orders. */
+const since = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+async function tooMany(ip: string, phone: string): Promise<string> {
+  if (ip) {
+    const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true })
+      .eq("what", "order").eq("who", ip).gt("at", since(30));
+    if ((count ?? 0) >= 10) return "Too many orders from this connection. Please wait a little, or call the shop.";
+  }
+  const { count: all } = await db.from("web_orders").select("reference", { count: "exact", head: true }).gt("created_at", since(60));
+  if ((all ?? 0) >= 60) return "The shop is getting a lot of orders right now. Please try again in a few minutes, or call the shop.";
+  const { count: mine } = await db.from("web_orders").select("reference", { count: "exact", head: true })
+    .eq("customer->>phone", phone).in("status", ["placed", "pending"]).gt("created_at", since(24 * 60));
+  if ((mine ?? 0) >= 5) return "You already have several orders waiting. Please call the shop to add to them.";
+  return "";
+}
+
+async function start(body: any, ip = "") {
+  const payOnline = body?.pay === "online";
+  const payMomo = body?.pay === "momo";
+  let momo: any = null;
+  if (payMomo) {
+    const txid = String(body?.momo?.txid ?? "").trim().replace(/\s+/g, "").slice(0, 40);
+    const sender = String(body?.momo?.sender ?? "").replace(/[^\d+]/g, "").slice(0, 16);
+    if (!/^[A-Za-z0-9.\-]{5,40}$/.test(txid)) return fail("Please type the MoMo transaction ID from your confirmation message.");
+    momo = { txid, sender };
+  }
+  // Paying later: the customer says how (Cash, MoMo or Card, the only values the Windows app accepts).
+  const payMethod = payOnline ? "" : payMomo ? "MoMo" : PAY_LATER.find((m) => m.toLowerCase() === String(body?.pay_method ?? "").toLowerCase()) ?? "";
+  if (!payOnline && !payMomo && body?.pay_method !== undefined && !payMethod) return fail("Please choose cash, MoMo or card.");
+  if (payOnline && !secret()) return fail("Online payment is not switched on yet. Please call the shop.", 503);
+  const c = body?.customer ?? {};
+  const name = String(c.name ?? "").trim().slice(0, 80);
+  const phone = String(c.phone ?? "").replace(/[^\d+]/g, "").slice(0, 16);
+  const email = String(c.email ?? "").trim().slice(0, 120);
+  const noteIn = String(c.note ?? "").trim().slice(0, 300);
+  if (!name) return fail("Please type your name.");
+  if (phone.replace(/\D/g, "").length < 9) return fail("Please type a phone number we can call.");
+  const limit = await tooMany(ip, phone);
+  if (limit) return fail(limit, 429);
+  if (payMomo) { // each MoMo payment can only pay for one order
+    const { count } = await db.from("web_orders").select("reference", { count: "exact", head: true }).eq("customer->momo->>txid", momo.txid);
+    if ((count ?? 0) > 0) return fail("That MoMo transaction ID has already been used for an order. Please check the ID in your MoMo message, or call the shop.");
+  }
+  if ((payOnline || email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Please type a correct email address.");
+  const wanted = Array.isArray(body?.items) ? body.items : [];
+  if (!wanted.length || wanted.length > 100) return fail("Your basket is empty.");
+  const human = await verifyHuman(body?.human, ip);
+  if (human) return fail(human, 403);
+
+  const { data: cat, error } = await db.rpc("shop_catalog");
+  if (error) return fail("Could not load prices. Try again.", 500);
+  if (payMomo) {
+    if (!cat.momo?.number) return fail("Paying by MoMo transfer is not switched on. Please choose another way to pay.");
+    momo.to = cat.momo.number;
+  }
+  const byUid = new Map((cat.products as any[]).map((p) => [p.uid, p]));
+  // Owner's extras (same rules as the website's app.js): bulk prices, hampers, gift wrap.
+  const ex = cat.extras ?? {};
+  const wordsOf = (s: any) => String(s ?? "").toLowerCase().split(",").map((w) => w.trim().replace(/(es|s)$/, "")).filter(Boolean);
+  const catHas = (p: any, words: string[]) => !words.length || words.some((w) => String(p.category ?? "").toLowerCase().includes(w));
+  const bulkOff = (p: any, n: number) => {
+    const b = ex.bulk;
+    if (!b?.on || !catHas(p, wordsOf(b.words))) return 0;
+    const tiers = (Array.isArray(b.tiers) ? b.tiers : []).map((t: any) => ({ min: Number(t.min), off: Number(t.off) }))
+      .filter((t: any) => Number.isInteger(t.min) && t.min > 1 && Number.isInteger(t.off) && t.off > 0 && t.off < 100).sort((a: any, b: any) => a.min - b.min);
+    return tiers.reduce((o: number, t: any) => (n >= t.min ? t.off : o), 0);
+  };
+  const priceOf = (p: any, sizeName: string): { name: string; price: bigint } | string => {
+    // A product with sizes is sold per size: line "Product (Size)" at that size's price, same product_uid.
+    const sizes = (Array.isArray(p.sizes) ? p.sizes : []).filter((s: any) => s && s.name && toCents(s.price) !== null);
+    let name = p.name, priceText = p.price;
+    if (sizes.length) {
+      const s = sizes.find((x: any) => x.name === sizeName);
+      if (!s) return `Please choose a size for ${p.name}. Refresh the page if sizes have changed.`;
+      name = `${p.name} (${s.name})`; priceText = s.price;
+    } else if (sizeName) return "Sizes have changed. Please refresh the page.";
+    const price = toCents(priceText);
+    return price === null ? "A price is missing. Please call the shop." : { name, price };
+  };
+  const pieces = new Map<string, number>(); // bulk prices count every size of a product together
+  for (const w of wanted) if (!w?.hamper) pieces.set(String(w?.uid), (pieces.get(String(w?.uid)) ?? 0) + (Number(w?.qty) || 0));
+  const items = [];
+  let sub = 0n, hamperNo = 0;
+  for (const w of wanted) {
+    const qty = Number(w?.qty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 999) return fail("Quantities must be whole numbers.");
+    if (w?.hamper) { // build-your-own hamper: the box, each filler and the packing fee, as separate lines
+      const h = ex.hamper;
+      if (!h?.on) return fail("Custom hampers are not available right now. Please remove the hamper from your cart.");
+      const bp = byUid.get(String(w.hamper.box?.uid));
+      if (!bp || !catHas(bp, wordsOf(h.box_words))) return fail("The hamper box is no longer sold. Please build your hamper again.");
+      const box = priceOf(bp, String(w.hamper.box?.size ?? ""));
+      if (typeof box === "string") return fail(box);
+      const list = (Array.isArray(h.items) ? h.items : []).filter((i: any) => i && i.name && toCents(i.price) !== null);
+      const want = Array.isArray(w.hamper.items) ? w.hamper.items.slice(0, 40) : [];
+      if (!want.length) return fail("Your hamper is empty. Please add something to it.");
+      if (qty > 50) return fail("Please call the shop for more than 50 hampers.");
+      const n = ++hamperNo, tag = `Hamper ${n}`;
+      const add = (uid: string, name: string, price: bigint, q: number) => {
+        const line = price * BigInt(q); sub += line;
+        items.push({ product_uid: uid, name, price: fixed(price), quantity: q, line_total: fixed(line) });
+      };
+      add(bp.uid, `${tag} box: ${box.name}`, box.price, qty);
+      for (const it of want) {
+        const f = list.find((x: any) => x.name === String(it?.name));
+        const q = Number(it?.qty);
+        if (!f) return fail("The hamper items have changed. Please build your hamper again.");
+        if (!Number.isInteger(q) || q < 1 || q > 20) return fail("Quantities must be whole numbers.");
+        add("hamper-item", `${tag}: ${f.name}`, toCents(f.price)!, q * qty);
+      }
+      const fee = toCents(h.fee) ?? 0n;
+      if (fee > 0n) add("hamper", `${tag} packing`, fee, qty);
+      continue;
+    }
+    const p = byUid.get(String(w.uid));
+    if (!p) return fail("Something in your basket is no longer sold. Please refresh the page.");
+    const pr = priceOf(p, String(w.size ?? ""));
+    if (typeof pr === "string") return fail(pr);
+    const off = bulkOff(p, pieces.get(p.uid) ?? 0);
+    const price = off ? (pr.price * BigInt(100 - off) + 50n) / 100n : pr.price;
+    const line = price * BigInt(qty);
+    sub += line;
+    items.push({ product_uid: p.uid, name: pr.name, price: fixed(price), quantity: qty, line_total: fixed(line) });
+  }
+  // Gift: a free card message (added to the note for the shop) and, if the owner offers it, gift wrap.
+  let note = noteIn, giftMsg = "";
+  if (body?.gift) {
+    giftMsg = String(body.gift.message ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (giftMsg) note = (note ? note + "\n" : "") + `Gift card message: ${giftMsg}`;
+    else note = (note ? note + "\n" : "") + "This is a gift.";
+    if (body.gift.wrap) {
+      const fee = ex.gift?.on ? toCents(ex.gift.wrap_fee) : null;
+      if (fee === null) return fail("Gift wrap is not available right now. Please untick it.");
+      if (fee > 0n) { sub += fee; items.push({ product_uid: "giftwrap", name: "Gift wrap", price: fixed(fee), quantity: 1, line_total: fixed(fee) }); }
+      note += " Please gift wrap it.";
+    }
+  }
+  // Delivery: checked against the owner's settings, never trusted from the browser.
+  const dset = cat.delivery ?? { mode: "off" };
+  let delivery: any = null, deliveryFee = 0n;
+  if (body?.delivery) {
+    const address = String(body.delivery.address ?? "").trim().slice(0, 300);
+    const areaName = String(body.delivery.area ?? "").trim();
+    if (!["areas", "flat", "free", "rider"].includes(dset.mode)) return fail("Sorry, we don't deliver right now. Please choose pickup.");
+    if (address.length < 5) return fail("Please type the delivery address, with a landmark.");
+    let fee: bigint | null = 0n, area = "";
+    if (dset.mode === "areas") {
+      const a = (dset.areas ?? []).find((x: any) => x.name === areaName);
+      if (!a) return fail("Please choose your delivery area. Refresh the page if the areas have changed.");
+      area = a.name; fee = toCents(a.fee);
+    } else if (dset.mode === "flat") fee = toCents(dset.flat_fee);
+    if (fee === null) return fail("A delivery fee is missing. Please call the shop.");
+    delivery = { mode: dset.mode, area, address, fee: fixed(fee) };
+    if (fee > 0n) {
+      deliveryFee = fee; // not taxed
+      items.push({ product_uid: "delivery", name: area ? `Delivery (${area})` : "Delivery", price: fixed(fee), quantity: 1, line_total: fixed(fee) });
+    }
+  }
+  const rate = String(cat.tax_rate ?? "0");
+  const tax = taxCents(sub, rate);
+  sub += deliveryFee;
+  const total = sub + tax;
+  if (total <= 0n) return fail("The total must be more than zero.");
+
+  const reference = "WEB" + crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
+  const ins = await db.from("web_orders").insert({
+    reference, customer: { name, phone, email, note, delivery, ...(payMethod ? { pay_method: payMethod } : {}), ...(momo ? { momo } : {}) }, items,
+    subtotal: fixed(sub), tax_rate: rate, tax: fixed(tax), total: fixed(total), amount_pesewas: Number(total),
+    status: payOnline ? "pending" : "placed",
+  });
+  if (ins.error) return fail("Could not save your order. Try again.", 500);
+  if (ip) await db.from("auth_failures").insert({ what: "order", who: ip }); // counts orders per connection
+
+  if (!payOnline) {
+    const rec = await db.from("records").insert({
+      kind: "web_order", uid: reference.toLowerCase(), updated_at: nowUtc(), device: "website",
+      data: {
+        reference, created_at: ghanaStamp(), status: "new", paid: false, delivery, pay_method: payMethod, ...(momo ? { momo } : {}),
+        customer: { name, phone, note }, items, subtotal: fixed(sub), tax_rate: rate, tax: fixed(tax), total: fixed(total),
+      },
+    });
+    if (rec.error) return fail("Could not send your order to the shop. Try again.", 500);
+    inBackground(notifyStaff(orderAlert({
+      reference, name, phone, items, total: fixed(total), delivery, note,
+      pay: momo ? `Payment: MoMo sent, ID ${momo.txid}${momo.sender ? " from " + momo.sender : ""}. Check it arrived, then confirm in the app.`
+        : `Payment: on ${delivery ? "delivery" : "collection"}${payMethod ? ", by " + payMethod : ""}`,
+    })));
+    return json({ reference, status: "placed", total: fixed(total) });
+  }
+
+  let returnUrl = "";
+  try { const u = new URL(String(body?.return_url)); if (u.protocol === "https:") returnUrl = u.origin + u.pathname; } catch { /* none */ }
+  const res = await fetch(`${PAYSTACK}/transaction/initialize`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${secret()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email, amount: Number(total), currency: "GHS", reference,
+      channels: ["mobile_money", "card"],
+      ...(returnUrl ? { callback_url: `${returnUrl}?order=${reference}` } : {}),
+      metadata: { shop_order: reference, customer_name: name, customer_phone: phone },
+    }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || !out?.data?.authorization_url) {
+    await db.from("web_orders").update({ status: "failed", paystack: out }).eq("reference", reference);
+    return fail("The payment page could not open. Try again in a minute.", 502);
+  }
+  return json({ reference, pay_url: out.data.authorization_url, total: fixed(total) });
+}
+
+/* Mark paid once, and add the sale so the shop apps see it. Safe to call many times. */
+async function settle(reference: string, tx: any) {
+  const { data: order } = await db.from("web_orders").select("*").eq("reference", reference).maybeSingle();
+  if (!order) return null;
+  if (order.status !== "pending") return order;
+  if (tx?.status !== "success") return order;
+  if (Number(tx.amount) !== Number(order.amount_pesewas) || String(tx.currency).toUpperCase() !== "GHS") {
+    await db.from("web_orders").update({ status: "failed", paystack: tx }).eq("reference", reference);
+    return { ...order, status: "failed" };
+  }
+  const upd = await db.from("web_orders").update({ status: "paid", paid_at: new Date().toISOString(), paystack: tx })
+    .eq("reference", reference).eq("status", "pending").select().maybeSingle();
+  if (!upd.data) return (await db.from("web_orders").select("*").eq("reference", reference).maybeSingle()).data;
+  const c = order.customer;
+  const payment = tx.channel === "card" ? "Card" : "MoMo";
+  const saleUid = reference.toLowerCase();
+  await db.from("records").upsert({
+    kind: "sale", uid: saleUid, updated_at: nowUtc(), device: "website",
+    data: {
+      created_at: ghanaStamp(), staff_uid: "website", staff_name: "Website",
+      subtotal: order.subtotal, tax_rate: order.tax_rate, tax: order.tax, total: order.total,
+      payment, cash_given: null, change_given: null,
+      reference: `Web order ${reference}, paid online (Paystack ${tx.channel || ""}) by ${c.name}, ${c.phone}${c.delivery ? `. Deliver to ${c.delivery.area ? c.delivery.area + ": " : ""}${c.delivery.address}` : ""}`.slice(0, 400),
+      voided: 0, void_reason: "", items: order.items,
+    },
+  }, { onConflict: "kind,uid", ignoreDuplicates: true });
+  await db.from("records").upsert({
+    kind: "web_order", uid: saleUid, updated_at: nowUtc(), device: "website",
+    data: {
+      reference, created_at: ghanaStamp(), status: "new", paid: true, payment, sale_uid: saleUid, delivery: c.delivery ?? null,
+      customer: { name: c.name, phone: c.phone, note: c.note }, items: order.items,
+      subtotal: order.subtotal, tax_rate: order.tax_rate, tax: order.tax, total: order.total,
+    },
+  }, { onConflict: "kind,uid", ignoreDuplicates: true });
+  inBackground(notifyStaff(orderAlert({
+    reference, name: c.name, phone: c.phone, items: order.items, total: order.total, delivery: c.delivery ?? null, note: c.note,
+    pay: `Payment: PAID online by ${payment}`,
+  })));
+  return upd.data;
+}
+
+async function verify(reference: string) {
+  const res = await fetch(`${PAYSTACK}/transaction/verify/${encodeURIComponent(reference)}`, {
+    headers: { Authorization: `Bearer ${secret()}` },
+  });
+  const out = await res.json().catch(() => ({}));
+  return out?.data;
+}
+
+async function status(body: any) {
+  const reference = String(body?.reference ?? "");
+  if (!/^WEB[0-9A-F]{12}$/.test(reference)) return fail("Unknown order.", 404);
+  let { data: order } = await db.from("web_orders").select("*").eq("reference", reference).maybeSingle();
+  if (!order) return fail("Unknown order.", 404);
+  if (order.status === "pending" && secret()) order = await settle(reference, await verify(reference)) ?? order;
+  return json({
+    reference, status: order.status, total: order.total, items: order.items,
+    name: order.customer?.name ?? "", created_at: order.created_at,
+  });
+}
+
+/* ------------------------------------------------------------ order tracking ("My orders") */
+const lastDigits = (p: string) => String(p ?? "").replace(/\D/g, "").slice(-9);
+async function trackOne(order: any) {
+  const { data: rec } = await db.from("records").select("data").eq("kind", "web_order").eq("uid", order.reference.toLowerCase()).maybeSingle();
+  const r = rec?.data ?? {}, c = order.customer ?? {};
+  const delivery = !!c.delivery;
+  const stage = order.status === "failed" ? "failed" : order.status === "pending" ? "awaiting_payment"
+    : r.status === "cancelled" ? "cancelled" : r.status === "collected" ? (delivery ? "delivered" : "collected")
+    : rec ? "preparing" : "received";
+  return {
+    reference: order.reference, created_at: order.created_at, total: order.total, items: order.items, stage,
+    paid: order.status === "paid" || !!r.paid, delivery, pay_method: c.pay_method ?? (c.momo ? "MoMo" : order.status === "paid" ? "Online" : ""),
+    done_at: r.handled_at ?? null, name: c.name ?? "",
+  };
+}
+async function track(body: any, ip: string) {
+  if (Array.isArray(body?.refs)) {
+    const refs = body.refs.map(String).filter((r: string) => /^WEB[0-9A-F]{12}$/.test(r)).slice(0, 30);
+    if (!refs.length) return json({ orders: [] });
+    const { data } = await db.from("web_orders").select("*").in("reference", refs);
+    const orders = await Promise.all((data ?? []).map(trackOne));
+    orders.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    return json({ orders });
+  }
+  const reference = String(body?.reference ?? "").trim().toUpperCase().replace(/\s+/g, "");
+  const phone = lastDigits(body?.phone);
+  if (ip) {
+    const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "track").eq("who", ip).gt("at", since(30));
+    if ((count ?? 0) >= 8) return fail("Too many tries. Please wait 30 minutes, or ask us on WhatsApp.", 429);
+  }
+  const { data: order } = /^WEB[0-9A-F]{12}$/.test(reference) && phone.length === 9
+    ? await db.from("web_orders").select("*").eq("reference", reference).maybeSingle() : { data: null };
+  if (!order || lastDigits(order.customer?.phone) !== phone) {
+    if (ip) await db.from("auth_failures").insert({ what: "track", who: ip });
+    return fail("We couldn't find that order. Check the order number (it starts with WEB) and the phone number you ordered with.", 404);
+  }
+  return json({ orders: [await trackOne(order)] });
+}
+
+/* ------------------------------------------------------------ reviews from customers who received their order */
+async function review(body: any, ip: string) {
+  const reference = String(body?.reference ?? "").trim().toUpperCase().replace(/\s+/g, "");
+  const phone = lastDigits(body?.phone);
+  const productUid = String(body?.product_uid ?? "").slice(0, 64);
+  const rating = Number(body?.rating);
+  const text = cleanText(body?.text, 500);
+  const words = cleanText(body?.name, 60).split(/\s+/).filter(Boolean);
+  const name = words.length ? `${words[0]}${words.length > 1 ? " " + words[words.length - 1][0].toUpperCase() + "." : ""}`.slice(0, 40) : "Customer";
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return fail("Please choose from 1 to 5 stars.");
+  if (ip) {
+    const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "review").eq("who", ip).gt("at", since(60));
+    if ((count ?? 0) >= 12) return fail("Too many reviews from this connection. Please try again later.", 429);
+    await db.from("auth_failures").insert({ what: "review", who: ip });
+  }
+  const { data: order } = /^WEB[0-9A-F]{12}$/.test(reference) && phone.length === 9
+    ? await db.from("web_orders").select("*").eq("reference", reference).maybeSingle() : { data: null };
+  if (!order || lastDigits(order.customer?.phone) !== phone) return fail("We couldn't match this order to your phone number.", 404);
+  const item = (order.items ?? []).find((i: any) => i.product_uid === productUid);
+  if (!item) return fail("That item isn't in this order.", 404);
+  const { data: rec } = await db.from("records").select("data").eq("kind", "web_order").eq("uid", reference.toLowerCase()).maybeSingle();
+  if (rec?.data?.status !== "collected") return fail("You can review this once you've received your order.");
+  const uid = "rv" + (await sha(`${reference}:${productUid}`)).slice(0, 14);
+  const { data: had } = await db.from("records").select("uid").eq("kind", "review").eq("uid", uid).maybeSingle();
+  if (had) return fail("You've already reviewed this item. Thank you!", 409);
+  const productName = String(item.name ?? "").replace(/\s*\([^)]*\)\s*$/, "");
+  const ins = await db.from("records").insert({ kind: "review", uid, updated_at: nowUtc(), device: "website", data: {
+    product_uid: productUid, product_name: productName, order_ref: reference, name, rating, text,
+    created_at: ghanaStamp(), status: "pending", reply: "", handled_by: "", handled_at: "",
+  } });
+  if (ins.error) return fail("Could not save your review. Try again.", 500);
+  inBackground(notifyStaff([`*New review* ${"★".repeat(rating)}${"☆".repeat(5 - rating)}`, `${productName} · ${name}`, ...(text ? ["", text.slice(0, 300)] : []), "",
+    "Open the staff app, Today, Customer reviews, to approve it."].join("\n")));
+  return json({ ok: true });
+}
+
+async function hmacHex(key: string, text: string) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+/* Compares in the same time whatever the input, so the signature can't be guessed a character at a time. */
+function sameText(a: string, b: string) {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
+async function webhook(req: Request) {
+  const raw = await req.text();
+  if (!secret() || !sameText(await hmacHex(secret(), raw), (req.headers.get("x-paystack-signature") ?? "").toLowerCase())) {
+    return new Response("bad signature", { status: 401 });
+  }
+  const ev = JSON.parse(raw);
+  if (ev?.event === "charge.success" && ev?.data?.reference) {
+    // Ask Paystack directly rather than trusting the message body alone.
+    await settle(ev.data.reference, await verify(ev.data.reference));
+  }
+  return new Response("ok");
+}
+
+/* A decor or picnic booking from the website: saved as a "booking" record the shop apps sync, plus a staff alert. */
+async function book(body: any, ip = "") {
+  const c = body?.customer ?? {};
+  const name = String(c.name ?? "").trim().slice(0, 80);
+  const phone = String(c.phone ?? "").replace(/[^\d+]/g, "").slice(0, 16);
+  const note = String(c.note ?? "").trim().slice(0, 400);
+  if (!name) return fail("Please type your name.");
+  if (phone.replace(/\D/g, "").length < 9) return fail("Please type a phone number we can reach you on.");
+  const date = String(body?.date ?? "");
+  const time = String(body?.time ?? "");
+  const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+  const lastDay = new Date(Date.now() + 400 * 864e5).toISOString().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < tomorrow || date > lastDay) return fail("Please choose a date from tomorrow onwards.");
+  if (!/^\d{2}:\d{2}$/.test(time)) return fail("Please choose a time.");
+  const location = String(body?.location ?? "").trim().slice(0, 160);
+  const landmark = String(body?.landmark ?? "").trim().slice(0, 80);
+  const map = /^https:\/\/maps\.google\.com\/\?q=-?\d{1,2}\.\d+,-?\d{1,3}\.\d+$/.test(String(body?.map ?? "")) ? String(body.map) : "";
+  const guests = Math.max(0, Math.min(999, Math.floor(Number(body?.guests) || 0)));
+  if (location.length < 3) return fail("Please tell us where the setup will be.");
+  if (landmark.length < 3) return fail("Please add a landmark near the location.");
+  if (ip) {
+    const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "booking").eq("who", ip).gt("at", since(60));
+    if ((count ?? 0) >= 6) return fail("Too many bookings from this connection. Please wait a little, or call the shop.", 429);
+  }
+  const { count: mine } = await db.from("records").select("uid", { count: "exact", head: true })
+    .eq("kind", "booking").eq("data->customer->>phone", phone).eq("data->>status", "new");
+  if ((mine ?? 0) >= 3) return fail("You already have bookings waiting. Please call or WhatsApp the shop.", 429);
+  const human = await verifyHuman(body?.human, ip);
+  if (human) return fail(human, 403);
+
+  const { data: cat, error } = await db.rpc("shop_catalog");
+  if (error) return fail("Could not load the setups. Try again.", 500);
+  const t = ((cat.bookings?.types ?? []) as any[]).find((x) => x.name === String(body?.setup ?? ""));
+  if (!t || toCents(t.price) === null) return fail("That setup is no longer offered. Please refresh the page.");
+
+  const reference = "BK" + crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase();
+  const data = {
+    reference, created_at: ghanaStamp(), source: "website", status: "new",
+    setup: t.name, group: t.group || "", price: t.price, from: !!t.from, deposit: t.deposit || "",
+    date, time, location, landmark, map, guests, customer: { name, phone, note },
+    deposit_paid: false, deposit_method: "", deposit_sale_uid: "", balance_sale_uid: "", handled_by: "", handled_at: "",
+  };
+  const rec = await db.from("records").insert({ kind: "booking", uid: reference.toLowerCase(), updated_at: nowUtc(), device: "website", data });
+  if (rec.error) return fail("Could not save your booking. Try again.", 500);
+  if (ip) await db.from("auth_failures").insert({ what: "booking", who: ip });
+  const day = new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  inBackground(notifyStaff([`*New booking ${reference}*`, `${name} · ${phone}`, "",
+    `${t.name} (${t.from ? "from " : ""}GHS ${t.price})`, `${day} at ${time}`, `${location}${landmark ? " · near " + landmark : ""}`,
+    ...(map ? [map] : []), ...(guests ? [`Guests: ${guests}`] : []), ...(t.deposit ? [`Deposit: GHS ${t.deposit}`] : []), ...(note ? [`Details: ${note}`] : []),
+    "", "Open the staff app, Orders tab, to confirm."].join("\n")));
+  return json({ reference, date, time, setup: t.name, deposit: t.deposit || "" });
+}
+
+/* Live chat: when the website assistant can't help, the customer talks to staff from the website.
+   A "chat" record (one per conversation) and "chat_msg" records (one per message) sync to the staff app,
+   where staff reply in the Chats tab. The website only sees its own chat, with the token it was given. */
+async function sha(text: string) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+const cleanText = (t: unknown, max = 600) => String(t ?? "").replace(/[\u0000-\u0008\u000B-\u001F]/g, "").trim().slice(0, max);
+async function chatMsg(chat: string, from: string, text: string) {
+  const uid = "cm" + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  const at = nowUtc();
+  const r = await db.from("records").insert({ kind: "chat_msg", uid, updated_at: at, device: "website", data: { chat, from, staff_name: "", text, at } });
+  return r.error ? null : uid;
+}
+async function ownChat(body: any) {
+  const id = String(body?.id ?? "").toLowerCase();
+  const token = String(body?.token ?? "");
+  if (!/^ch[0-9a-f]{12}$/.test(id) || token.length < 20) return null;
+  const { data: rec } = await db.from("records").select("data, updated_at").eq("kind", "chat").eq("uid", id).maybeSingle();
+  if (!rec || rec.data?.token_hash !== await sha(token)) return null;
+  return { id, data: rec.data };
+}
+async function chatStart(body: any, ip = "") {
+  const name = cleanText(body?.name, 80);
+  const phone = String(body?.phone ?? "").replace(/[^\d+]/g, "").slice(0, 16);
+  const text = cleanText(body?.message);
+  if (!name) return fail("Please type your name.");
+  if (phone.replace(/\D/g, "").length < 9) return fail("Please type a phone number we can reach you on.");
+  if (!text) return fail("Please type your message.");
+  if (ip) {
+    const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "chat").eq("who", ip).gt("at", since(60));
+    if ((count ?? 0) >= 5) return fail("Too many chats from this connection. Please message us on WhatsApp instead.", 429);
+  }
+  const { count: open } = await db.from("records").select("uid", { count: "exact", head: true }).eq("kind", "chat").eq("data->>status", "open").gt("updated_at", since(60));
+  if ((open ?? 0) >= 40) return fail("Our team is very busy right now. Please message us on WhatsApp.", 429);
+  const human = await verifyHuman(body?.human, ip);
+  if (human) return fail(human, 403);
+  const transcript = (Array.isArray(body?.transcript) ? body.transcript : []).slice(-12)
+    .map((m: any) => ({ from: m?.from === "customer" ? "customer" : "assistant", text: cleanText(m?.text, 300) })).filter((m: any) => m.text);
+  const id = "ch" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  const token = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
+  const at = nowUtc();
+  const rec = await db.from("records").insert({ kind: "chat", uid: id, updated_at: at, device: "website",
+    data: { created_at: ghanaStamp(), name, phone, status: "open", page: cleanText(body?.page, 120), transcript, token_hash: await sha(token),
+            last_at: at, last_from: "customer", handled_by: "" } });
+  if (rec.error) return fail("Could not start the chat. Please try WhatsApp.", 500);
+  await chatMsg(id, "customer", text);
+  if (ip) await db.from("auth_failures").insert({ what: "chat", who: ip });
+  inBackground(notifyStaff([`*Website chat from ${name}*`, phone, "", text.slice(0, 300), "", "Open the staff app, Chats, to reply."].join("\n")));
+  return json({ id, token });
+}
+// A chat closes by itself after 5 minutes with no message from either side.
+const CHAT_IDLE_MS = 5 * 60 * 1000;
+const atMs = (t: unknown) => Date.parse(String(t ?? "").slice(0, 19) + "Z") || 0;
+async function chatSend(body: any) {
+  const c = await ownChat(body);
+  if (!c || (c.data.status === "closed" && c.data.closed_by === "timeout")) return fail("This chat has ended. Please start a new one.", 404);
+  const text = cleanText(body?.text);
+  if (!text) return fail("Please type your message.");
+  const { count } = await db.from("records").select("uid", { count: "exact", head: true }).eq("kind", "chat_msg").eq("data->>chat", c.id).gt("updated_at", since(10));
+  if ((count ?? 0) >= 30) return fail("You're sending messages very fast. Please wait a moment.", 429);
+  if (!await chatMsg(c.id, "customer", text)) return fail("Could not send. Try again.", 500);
+  const at = nowUtc();
+  await db.from("records").update({ updated_at: at, device: "website",
+    data: { ...c.data, status: "open", last_at: at, last_from: "customer" } }).eq("kind", "chat").eq("uid", c.id);
+  if (c.data.status === "closed") inBackground(notifyStaff([`*Website chat from ${c.data.name} reopened*`, text.slice(0, 300)].join("\n")));
+  return json({ ok: true });
+}
+async function chatPoll(body: any) {
+  const c = await ownChat(body);
+  if (!c) return fail("This chat has ended. Please start a new one.", 404);
+  const { data: rows } = await db.from("records").select("uid, data").eq("kind", "chat_msg").eq("data->>chat", c.id).order("updated_at").limit(200);
+  const messages = (rows ?? []).map((r: any) => ({ id: r.uid, from: r.data.from === "staff" ? "staff" : "customer", name: r.data.from === "staff" ? cleanText(r.data.staff_name, 40) : "", text: r.data.text, at: r.data.at }));
+  let status = c.data.status, closedBy = c.data.closed_by ?? "";
+  const last = Math.max(atMs(messages.length ? messages[messages.length - 1].at : c.data.last_at), atMs(c.data.reopened_at));
+  if (status !== "closed" && last && Date.now() - last > CHAT_IDLE_MS) {
+    status = "closed"; closedBy = "timeout";
+    const at = nowUtc();
+    await db.from("records").update({ updated_at: at, device: "website", data: { ...c.data, status, closed_by: closedBy, closed_at: at } })
+      .eq("kind", "chat").eq("uid", c.id);
+  }
+  return json({ status, closed_by: closedBy, handled_by: cleanText(c.data.handled_by, 40), messages });
+}
+
+/* Address suggestions (OpenStreetMap). NOT used by the website any more: Photon and Nominatim both answer
+   403 Forbidden to requests from this server (cloud addresses are blocked), so the website asks them from
+   the customer's browser instead. Kept so older cached pages don't break. */
+const placeHits = new Map<string, number[]>();
+const GH_BOX = "-3.26,4.74,1.2,11.17";
+const UA = { "User-Agent": "LamatShop/1.0 (shop website address lookup)", "Accept-Language": "en" };
+function photonLabel(p: any) {
+  const q = p?.properties ?? {};
+  const first = [q.name, [q.housenumber, q.street].filter(Boolean).join(" ")].filter(Boolean);
+  return [...new Set([...first, q.district, q.locality, q.city || q.county, q.state].filter(Boolean))].join(", ");
+}
+async function places(body: any, ip = "") {
+  const now = Date.now(), key = ip || "anon";
+  const hits = (placeHits.get(key) ?? []).filter((t) => now - t < 600000);
+  if (hits.length >= 150) return fail("Too many searches. Please wait a minute.", 429);
+  hits.push(now); placeHits.set(key, hits);
+  const lat = Number(body?.lat), lon = Number(body?.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon) && body?.reverse) {
+    try {
+      const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=en`, { headers: UA, signal: AbortSignal.timeout(6000) });
+      const f = ((await r.json()).features ?? [])[0];
+      if (f) return json({ label: photonLabel(f) });
+    } catch { /* try the next one */ }
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18`, { headers: UA, signal: AbortSignal.timeout(6000) });
+      const j = await r.json();
+      return json({ label: String(j?.display_name ?? "").split(", ").slice(0, 5).join(", ") });
+    } catch { return json({ label: "" }); }
+  }
+  const q = cleanText(body?.q, 120);
+  if (q.length < 3) return json({ results: [] });
+  let results: any[] = [];
+  const trace: string[] = [];
+  try {
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=5.6&lon=-0.19&bbox=${GH_BOX}`, { headers: UA, signal: AbortSignal.timeout(6000) });
+    trace.push(`photon ${r.status}`);
+    results = ((await r.json()).features ?? []).map((f: any) => ({ label: photonLabel(f), lat: f.geometry?.coordinates?.[1], lon: f.geometry?.coordinates?.[0] }));
+  } catch (e) { trace.push(`photon error ${String(e).slice(0, 80)}`); }
+  results = results.filter((x) => x.label && Number.isFinite(x.lat));
+  if (!results.length) {
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=gh&limit=6&q=${encodeURIComponent(q)}`, { headers: UA, signal: AbortSignal.timeout(6000) });
+      results = ((await r.json()) ?? []).map((x: any) => ({ label: String(x.display_name ?? "").split(", ").filter((p: string) => p !== "Ghana").slice(0, 5).join(", "), lat: Number(x.lat), lon: Number(x.lon) }))
+        .filter((x: any) => x.label && Number.isFinite(x.lat));
+      trace.push(`nominatim ${r.status}`);
+    } catch (e) { trace.push(`nominatim error ${String(e).slice(0, 80)}`); }
+  }
+  console.log(`places q="${q.slice(0, 40)}" found=${results.length} ${trace.join(", ")}`);
+  return json({ results: results.slice(0, 6) });
+}
+
+/* WhatsApp alerts to staff (CallMeBot), set up by the owner in the staff app. Never holds up the customer. */
+function orderAlert(o: { reference: string; name: string; phone: string; items: any[]; total: string; delivery: any; pay: string; note?: string }) {
+  const L = [`*New website order ${o.reference}*`, `${o.name} · ${o.phone}`, ""];
+  for (const i of o.items) L.push(`${i.quantity} × ${i.name}  GHS ${i.line_total}`);
+  L.push(`*Total GHS ${o.total}*`, "");
+  L.push(o.delivery ? `Delivery: ${o.delivery.area ? o.delivery.area + ", " : ""}${o.delivery.address}${o.delivery.mode === "rider" ? " (agree the fee by phone)" : ""}` : "Pickup at the shop");
+  L.push(o.pay);
+  if (o.note) L.push(`Note: ${o.note}`);
+  L.push("", "Open the staff app, Orders tab.");
+  return L.join("\n");
+}
+async function notifyStaff(text: string) {
+  const { data: people } = await db.from("notify_whatsapp").select("id, phone, apikey").eq("active", true);
+  for (const p of people ?? []) {
+    let err = "";
+    try {
+      const res = await fetch(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(p.phone)}&apikey=${encodeURIComponent(p.apikey)}&text=${encodeURIComponent(text)}`,
+        { signal: AbortSignal.timeout(15000) });
+      const body = (await res.text()).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+      if (!res.ok || (/error|invalid|not valid|wrong/i.test(body) && !/queued|sent/i.test(body))) err = body.slice(0, 200) || `HTTP ${res.status}`;
+    } catch { err = "Could not reach the WhatsApp bot."; }
+    await db.from("notify_whatsapp").update(err ? { last_error: err } : { last_error: "", last_sent_at: new Date().toISOString() }).eq("id", p.id);
+  }
+}
+function inBackground(task: Promise<unknown>) {
+  const done = task.catch((e) => console.error("notify", e));
+  // deno-lint-ignore no-explicit-any
+  const rt = (globalThis as any).EdgeRuntime;
+  if (rt?.waitUntil) rt.waitUntil(done);
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  if (req.method !== "POST") return fail("Not found", 404);
+  const path = new URL(req.url).pathname.split("/").pop();
+  try {
+    if (path === "webhook") return await webhook(req);
+    const body = await req.json().catch(() => ({}));
+    const ip = clientIp(req);
+    if (path === "start") return await start(body, ip);
+    if (path === "book") return await book(body, ip);
+    if (path === "chat-start") return await chatStart(body, ip);
+    if (path === "chat-send") return await chatSend(body);
+    if (path === "chat-poll") return await chatPoll(body);
+    if (path === "places") return await places(body, ip);
+    if (path === "status") return await status(body);
+    if (path === "track") return await track(body, ip);
+    if (path === "review") return await review(body, ip);
+    if (path === "info") { console.log(keyShape()); return json({ pay_online: secret().startsWith("sk_"), human_check: !!turnstileSecret() }); }
+    return fail("Not found", 404);
+  } catch (e) {
+    console.error(e);
+    return fail("Something went wrong. Please try again.", 500);
+  }
+});

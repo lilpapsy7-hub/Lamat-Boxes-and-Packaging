@@ -134,6 +134,53 @@ async function call(path, body) {
   return out;
 }
 
+/* ------------------------------------------------------------ visitor check (Cloudflare Turnstile)
+   Orders, bookings and live chats carry a one-time token showing a person sent them, so a script can't flood the
+   shop's Orders tab or the staff's WhatsApp. Most visitors never see anything; if Cloudflare wants a closer look,
+   a small box appears at the bottom of the screen. A fresh token is fetched for every send, because each one
+   works once. If the check can't load, the send goes ahead without a token and the server decides. */
+const HUMAN_SITE_KEY = "0x4AAAAAAGsIZ7X1R_0dCT-z";
+let humanScript = null, humanWidget = null;
+function loadHuman() {
+  if (window.turnstile) return Promise.resolve(window.turnstile);
+  if (!humanScript) humanScript = new Promise((ok, no) => {
+    const s = document.createElement("script");
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    s.async = true;
+    s.onload = () => (window.turnstile ? ok(window.turnstile) : no(new Error("no turnstile")));
+    s.onerror = () => { humanScript = null; s.remove(); no(new Error("blocked")); };
+    document.head.appendChild(s);
+  });
+  return humanScript;
+}
+async function humanToken() {
+  if (DEMO) return "";
+  let ts;
+  try { ts = await Promise.race([loadHuman(), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 10000))]); } catch (e) { return ""; }
+  let host = document.getElementById("human");
+  if (!host) {
+    host = document.createElement("div"); host.id = "human"; host.className = "human"; host.hidden = true;
+    host.innerHTML = `<p>Quick check that you're a person</p><div class="human-box"></div>`;
+    document.body.appendChild(host);
+  }
+  if (humanWidget != null) { try { ts.remove(humanWidget); } catch (e) { /* already gone */ } humanWidget = null; }
+  return new Promise(resolve => {
+    let finished = false;
+    const done = tok => {
+      if (finished) return; finished = true; clearTimeout(timer); host.hidden = true;
+      resolve(typeof tok === "string" ? tok : "");
+    };
+    const timer = setTimeout(() => done(""), 90000);
+    try {
+      humanWidget = ts.render(host.querySelector(".human-box"), {
+        sitekey: HUMAN_SITE_KEY, appearance: "interaction-only", action: "send",
+        callback: done, "error-callback": () => { done(""); return true; }, "unsupported-callback": () => done(""),
+        "timeout-callback": () => done(""), "before-interactive-callback": () => { host.hidden = false; },
+      });
+    } catch (e) { done(""); }
+  });
+}
+
 /* ------------------------------------------------------------ state */
 let catalog = { shop_name: "", tax_rate: "0", products: [] };
 let basket = JSON.parse(localStorage.getItem(BASKET_KEY) || "{}"); // "uid" or "uid::size" -> qty
@@ -726,8 +773,9 @@ function renderCheckout() {
     }
     btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
     try {
+      const human = await humanToken();
       const out = await call("functions/v1/shop-orders/start", {
-        items: lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty }),
+        human, items: lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty }),
         customer, ...(delivery ? { delivery } : {}), ...(gift.on ? { gift: { message: gift.msg.trim().slice(0, 200), wrap: gift.wrap && giftFee() !== null } } : {}),
         pay: PAY_ONLINE_NOW() ? "online" : PAY_MOMO_NOW() ? "momo" : "shop", ...(momo ? { momo } : PAYING_LATER() ? { pay_method: payMethod } : {}), return_url: location.href,
       });
@@ -1409,7 +1457,8 @@ function renderBooking() {
     const btn = $("#bk button[type=submit]"); btn.disabled = true; btn.textContent = "Sending your booking…";
     let out;
     try {
-      out = await call("functions/v1/shop-orders/book", { setup: t.name, date: v("bd"), time: v("btm"), location: v("bl"), landmark: v("blm"), map: pinOf($("#bl")),
+      const human = await humanToken();
+      out = await call("functions/v1/shop-orders/book", { human, setup: t.name, date: v("bd"), time: v("btm"), location: v("bl"), landmark: v("blm"), map: pinOf($("#bl")),
         guests: v("bgs"), customer: { name: v("nm"), phone: v("ph"), note: v("bn") } });
     } catch (ex) { err.textContent = ex.message; btn.disabled = false; btn.textContent = "Send booking"; return; }
     const link = waNumber() ? waLink([`Hello ${catalog.shop_name || ""}, I just booked ${t.name} on the website.`, `Booking number: ${out.reference}`,
@@ -1758,7 +1807,8 @@ async function liveStart() {
   const message = mine.slice(-3).join("\n") || "Hello, I'd like to talk to someone.";
   $("#lv-go").disabled = true; err.textContent = "";
   try {
-    const out = await call("functions/v1/shop-orders/chat-start", { name, phone, message, page: location.pathname,
+    const human = await humanToken();
+    const out = await call("functions/v1/shop-orders/chat-start", { human, name, phone, message, page: location.pathname,
       transcript: botLog.filter(m => !m.typing && !m.sys).slice(-12).map(m => ({ from: m.me ? "customer" : "assistant", text: String(m.text).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() })) });
     live = { id: out.id, token: out.token, name };
     localStorage.setItem(CHAT_KEY, JSON.stringify(live));

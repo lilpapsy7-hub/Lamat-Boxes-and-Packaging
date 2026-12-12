@@ -4,7 +4,7 @@
 // Prices are not cached here: app.js keeps the last price list and says when it may be out of date.
 // Orders, payments (Paystack) and every database call are POST or another site, so they always go to the network.
 // /staff/ and /market/ have their own offline workers and are left alone.
-const CACHE = "shopweb-v1";
+const CACHE = "shopweb-v2";
 const PHOTOS = "shopweb-photos-v1";
 const MAX_PHOTOS = 250;
 const FILES = ["/", "/app.js", "/style.css", "/fonts/outfit.woff2", "/fonts/figtree.woff2", "/icon.svg", "/icon-180.png", "/icon-192.png",
