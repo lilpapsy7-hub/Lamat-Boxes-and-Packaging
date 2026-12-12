@@ -3,7 +3,9 @@
  * Works offline: sales wait in an outbox on the phone and are sent when there is internet.
  * Security: each phone has its own secret device key (from a one-time join code the owner makes, or swapped
  * once for the old shared sync code). The owner's PIN is checked on the server, which gives a 12-hour owner
- * session; without it the server only accepts new sales and website-order updates from this phone. */
+ * session. Staff PINs are checked on the server too when there is internet, which gives a staff session.
+ * Without a session the server only accepts new sales and debt payments from this phone; website-order,
+ * booking and chat changes wait on the phone until someone signs in with internet on. */
 "use strict";
 
 const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co";
@@ -111,10 +113,13 @@ async function rpc(name, body) {
 }
 const phoneName = () => S.name || `Phone ${S.device.slice(0, 4)}`;
 const ownerToken = () => (S.session && S.session.expires_at > new Date().toISOString() ? S.session.token : null);
+// A staff member's server sign-in (not the owner's): lets this phone send website-order, booking and chat changes.
+const staffToken = () => (S.staffSession && S.staffSession.expires_at > new Date().toISOString() ? S.staffSession.token : null);
+const syncToken = () => ownerToken() || staffToken();
 // This phone was removed by the owner (or the shop doesn't know it): forget the shop. A removed phone also
 // forgets its copy of the shop's records.
 function forgetShop(msg, wipe) {
-  S.key = ""; S.code = ""; S.session = null; S.cursor = 0; S.joinError = msg;
+  S.key = ""; S.code = ""; S.session = null; S.staffSession = null; S.cursor = 0; S.joinError = msg;
   if (wipe) { S.records = {}; S.outbox = []; }
   save();
   user = null;
@@ -185,8 +190,8 @@ function syncNow() {
       const sending = S.outbox.slice(), held = new Set();
       const keyOf = r => r.kind + ":" + r.uid + ":" + r.updated_at;
       for (let i = 0; i < sending.length; i += 200) {
-        const out = await rpc("sync_push", { p_key: S.key, p_session: ownerToken(), p_records: sending.slice(i, i + 200) }) || {};
-        for (const h of out.held || []) held.add(keyOf(h)); // owner changes wait for the owner to sign in
+        const out = await rpc("sync_push", { p_key: S.key, p_session: syncToken(), p_records: sending.slice(i, i + 200) }) || {};
+        for (const h of out.held || []) held.add(keyOf(h)); // these wait for a sign-in with internet on (owner changes: the owner's)
       }
       const sent = new Set(sending.map(keyOf));
       S.outbox = S.outbox.filter(r => !sent.has(keyOf(r)) || held.has(keyOf(r)));
@@ -272,9 +277,8 @@ let cart = [];            // [{uid, name, price (cents), qty}]; a sized product'
 let ringing = null;       // the website order being rung up, if any
 
 function signOut(note = "") {
-  const tok = ownerToken();
-  if (tok) rpc("sign_out", { p_key: S.key, p_session: tok }).catch(() => {});
-  S.session = null; save();
+  for (const tok of [ownerToken(), staffToken()]) if (tok) rpc("sign_out", { p_key: S.key, p_session: tok }).catch(() => {});
+  S.session = null; S.staffSession = null; save();
   document.querySelectorAll(".sheet-bg").forEach(x => x.remove());
   user = null; cart = []; ringing = null; view.pin = ""; view.code = null;
   if (note) renderSignIn(note); else render();
@@ -381,16 +385,32 @@ async function checkPin(rec, pin) {
     try {
       const out = await serverSignIn(rec.uid, pin, rec.data.role === "owner" ? undefined : "Sign-in needs internet while WhatsApp sign-in codes are on. Connect and try again.");
       if (out.need_code) return out;
-      if (rec.data.role !== "owner") return null; // staff: this phone needs no server session
-      ownerSession(rec, out);
+      keepSession(rec, out);
       return null;
     } catch (e) { return S.key ? e.message : false; }
+  }
+  // Staff, codes off: with internet the PIN is checked on the server too, so this phone gets a staff session and can
+  // send website-order, booking and chat changes. With no internet (or a server problem) it is checked here instead.
+  if (S.key && navigator.onLine) {
+    try {
+      const out = await serverSignIn(rec.uid, pin, "offline");
+      if (out.need_code) return out;
+      keepSession(rec, out);
+      return null;
+    } catch (e) {
+      if (!S.key) return false;
+      if (!(e.offline || e.status >= 500)) return e.message;
+    }
   }
   const fails = (S.pinFails = S.pinFails || {})[rec.uid] = (S.pinFails[rec.uid] || []).filter(t => t > Date.now() - 15 * 60000);
   if (fails.length >= 5) { save(); return "Too many wrong PINs. Wait 15 minutes, then try again."; }
   if (!(await pinMatches(pin, rec.data.pin_salt, rec.data.pin_hash))) { fails.push(Date.now()); save(); return "Name or PIN is wrong."; }
   delete S.pinFails[rec.uid]; save();
   return null;
+}
+function keepSession(rec, out) {
+  if (rec.data.role !== "owner") { S.staffSession = { token: out.token, expires_at: out.expires_at, uid: rec.uid }; save(); return; }
+  ownerSession(rec, out);
 }
 function ownerSession(rec, out) {
   S.session = { token: out.token, expires_at: out.expires_at, uid: rec.uid }; save();
@@ -429,7 +449,7 @@ function renderCode() {
       const out = await serverSignIn(c.rec.uid, c.pin, "No internet. Connect and try again.");
       if (!out.need_code) { // the owner turned codes off meanwhile
         view.code = null;
-        if (c.rec.data.role === "owner") ownerSession(c.rec, out);
+        keepSession(c.rec, out);
         return finishSignIn(c.rec, c.fromBio ? "" : c.pin);
       }
       c.info = out; c.typed = ""; c.err = ""; toast("New code sent. Use the newest one.");
@@ -450,7 +470,7 @@ async function checkCode() {
     const out = await authCall("verify", { challenge: c.info.challenge, code });
     if (view.code !== c) return;
     view.code = null;
-    if (c.rec.data.role === "owner") ownerSession(c.rec, out);
+    keepSession(c.rec, out);
     finishSignIn(c.rec, c.fromBio ? "" : c.pin);
   } catch (e) {
     if (view.code !== c) return;
@@ -460,7 +480,7 @@ async function checkCode() {
 }
 function finishSignIn(rec, pin) {
   user = rec; view.tab = "sell"; cart = [];
-  if (S.outbox.length) backgroundSync(); // send owner changes that were waiting
+  if (S.outbox.length) backgroundSync(); // send changes that were waiting for a sign-in
   render();
   if (pin) bioOffer(rec, pin);
   if (rec.data.role === "owner") setTimeout(tidyPhotos, 4000);
@@ -609,7 +629,7 @@ function renderSyncLine() {
   if (user) chatAlert();
   const el = document.getElementById("syncline");
   if (!el) return;
-  const waiting = S.outbox.length ? ` · ${S.outbox.length} change${S.outbox.length > 1 ? "s" : ""} waiting to send${S.held ? " (the owner must sign in to send some)" : ""}` : "";
+  const waiting = S.outbox.length ? ` · ${S.outbox.length} change${S.outbox.length > 1 ? "s" : ""} waiting to send${S.held ? " (some wait for a sign-in with internet on)" : ""}` : "";
   el.textContent = (S.syncError ? "Not synced: " + S.syncError : (S.lastSync || "Not synced yet")) + waiting;
   el.className = "sync" + (S.syncError ? " bad" : S.outbox.length ? " wait" : "");
 }
@@ -2143,7 +2163,7 @@ async function historySheet() {
 }
 
 /* ------------------------------------------------------------ start */
-if (S.session) { S.session = null; save(); } // the owner signs in again each time the app opens
+if (S.session || S.staffSession) { S.session = null; S.staffSession = null; save(); } // everyone signs in again each time the app opens
 render();
 if (S.key || S.code) backgroundSync();
 setInterval(() => { if ((S.key || S.code) && !document.querySelector(".sheet-bg")) backgroundSync(); }, SYNC_EVERY_MS);
