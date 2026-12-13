@@ -1391,3 +1391,13 @@ header.top .catnav { z-index: 1; }
 .hsearch .suggest { z-index: 5; max-height: min(70vh, 520px); overflow-y: auto; box-shadow: 0 24px 50px -12px rgba(30, 0, 50, .45); }
 .sg-ph { position: relative; flex: none; } .sg-ph svg { position: static !important; }
 .sg-ph > svg { margin: auto; inset: auto; }
+.sup-links { display: flex !important; gap: 8px; flex-wrap: wrap; margin-top: 8px !important; }
+.sup-links[hidden] { display: none !important; }
+.sup-links a { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 999px; font: 700 12.5px var(--display); text-decoration: none !important; }
+.sup-call { background: var(--pink); color: #fff !important; }
+.sup-wa { background: #25D366; color: #fff !important; }
+.trust .sup-links { margin-top: 6px !important; }
+.trust .sup-links a { padding: 4px 10px; font-size: 12px; }
+.foot .sup-links a.sup-call { background: linear-gradient(135deg, #D6085E, #E8337B); color: #fff; padding: 7px 14px; }
+.foot .sup-links a.sup-wa { background: #25D366; color: #fff; padding: 7px 14px; }
+.foot .sup-links a:hover { padding-left: 14px; filter: brightness(1.08); }

@@ -445,6 +445,12 @@ function renderFooter() {
     c.hours ? `<li class="fc-where"><b>Opening hours</b>${esc(c.hours)}</li>` : "",
     `<li>Order online any time</li>`].join("");
   renderFootArt();
+  const tel = c.phone ? String(c.phone).replace(/[^\d+]/g, "") : "";
+  document.querySelectorAll("[data-support]").forEach(el => {
+    el.innerHTML = [tel ? `<a class="sup-call" href="tel:${esc(tel)}">Call us</a>` : "",
+      waNumber() ? `<a class="sup-wa" href="https://wa.me/${waNumber()}" target="_blank" rel="noopener">WhatsApp us</a>` : ""].join("");
+    el.hidden = !el.innerHTML;
+  });
   shopData();
 }
 // Shop details for Google (name, logo, phone, address, hours, social pages), so search and Maps show the shop properly.
