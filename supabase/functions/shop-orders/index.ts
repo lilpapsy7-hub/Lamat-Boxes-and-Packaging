@@ -155,6 +155,8 @@ async function start(body: any, ip = "") {
   const noteIn = String(c.note ?? "").trim().slice(0, 300);
   if (!name) return fail("Please type your name.");
   if (phone.replace(/\D/g, "").length < 9) return fail("Please type a phone number we can call.");
+  const human = await verifyHuman(body?.human, ip);
+  if (human) return fail(human, 403);
   const limit = await tooMany(ip, phone);
   if (limit) return fail(limit, 429);
   if (payMomo) { // each MoMo payment can only pay for one order
@@ -164,8 +166,6 @@ async function start(body: any, ip = "") {
   if ((payOnline || email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Please type a correct email address.");
   const wanted = Array.isArray(body?.items) ? body.items : [];
   if (!wanted.length || wanted.length > 100) return fail("Your basket is empty.");
-  const human = await verifyHuman(body?.human, ip);
-  if (human) return fail(human, 403);
 
   const { data: cat, error } = await db.rpc("shop_catalog");
   if (error) return fail("Could not load prices. Try again.", 500);
@@ -529,6 +529,7 @@ async function hmacHex(key: string, text: string) {
   const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text));
   return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
 /* Compares in the same time whatever the input, so the signature can't be guessed a character at a time. */
 function sameText(a: string, b: string) {
   const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
@@ -570,6 +571,8 @@ async function book(body: any, ip = "") {
   const guests = Math.max(0, Math.min(999, Math.floor(Number(body?.guests) || 0)));
   if (location.length < 3) return fail("Please tell us where the setup will be.");
   if (landmark.length < 3) return fail("Please add a landmark near the location.");
+  const human = await verifyHuman(body?.human, ip);
+  if (human) return fail(human, 403);
   if (ip) {
     const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "booking").eq("who", ip).gt("at", since(60));
     if ((count ?? 0) >= 6) return fail("Too many bookings from this connection. Please wait a little, or call the shop.", 429);
@@ -577,8 +580,6 @@ async function book(body: any, ip = "") {
   const { count: mine } = await db.from("records").select("uid", { count: "exact", head: true })
     .eq("kind", "booking").eq("data->customer->>phone", phone).eq("data->>status", "new");
   if ((mine ?? 0) >= 3) return fail("You already have bookings waiting. Please call or WhatsApp the shop.", 429);
-  const human = await verifyHuman(body?.human, ip);
-  if (human) return fail(human, 403);
 
   const { data: cat, error } = await db.rpc("shop_catalog");
   if (error) return fail("Could not load the setups. Try again.", 500);
@@ -632,14 +633,14 @@ async function chatStart(body: any, ip = "") {
   if (!name) return fail("Please type your name.");
   if (phone.replace(/\D/g, "").length < 9) return fail("Please type a phone number we can reach you on.");
   if (!text) return fail("Please type your message.");
+  const human = await verifyHuman(body?.human, ip);
+  if (human) return fail(human, 403);
   if (ip) {
     const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "chat").eq("who", ip).gt("at", since(60));
     if ((count ?? 0) >= 5) return fail("Too many chats from this connection. Please message us on WhatsApp instead.", 429);
   }
   const { count: open } = await db.from("records").select("uid", { count: "exact", head: true }).eq("kind", "chat").eq("data->>status", "open").gt("updated_at", since(60));
   if ((open ?? 0) >= 40) return fail("Our team is very busy right now. Please message us on WhatsApp.", 429);
-  const human = await verifyHuman(body?.human, ip);
-  if (human) return fail(human, 403);
   const transcript = (Array.isArray(body?.transcript) ? body.transcript : []).slice(-12)
     .map((m: any) => ({ from: m?.from === "customer" ? "customer" : "assistant", text: cleanText(m?.text, 300) })).filter((m: any) => m.text);
   const id = "ch" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
