@@ -946,7 +946,7 @@ function basketWhatsApp() {
 }
 
 /* ------------------------------------------------------------ reviews
-   Customers who received an order rate its items from "My orders". The owner approves each review in the
+   Customers who received an order rate it (5 quick questions) from "My orders" or the prompt. The owner approves each review in the
    staff app before it shows here (catalog.reviews holds only approved ones). */
 const reviewsFor = uid => (catalog.reviews || []).filter(r => r.product_uid === uid && r.rating >= 1 && r.rating <= 5);
 function ratingOf(uid) { const rs = reviewsFor(uid); return { count: rs.length, avg: rs.length ? rs.reduce((a, r) => a + r.rating, 0) / rs.length : 0 }; }
@@ -967,51 +967,112 @@ function reviewsHtml(p) {
     : `<p class="muted">No reviews yet.</p>`}
     <p class="rv-how">Bought this? Once your order is collected or delivered, rate it from <button type="button" class="linkish" data-myorders>My orders</button>.</p></section>`;
 }
-let reviewing = null; // { o: order, item }
+/* A review covers the whole order: 5 quick questions (one tap each) and an optional comment. The overall stars
+   shown on the products come from the average of the 5 answers (worked out by the server). */
+const REVIEW_QS = [
+  ["quality", "How happy are you with the quality?"],
+  ["packaging", "How did the packaging and presentation look?"],
+  ["on_time", "Was your order ready or delivered on time?"],
+  ["value", "Was it good value for money?"],
+  ["recommend", "How likely are you to recommend us to a friend?"],
+];
+const RV_WORDS = ["", "Poor", "Fair", "Good", "Very good", "Excellent"];
+let reviewing = null; // { o: order }
+const backToOrders = () => { view = "orders"; $("#panel-title").textContent = "My orders"; renderOrders(); };
+function openReview(o) {
+  reviewing = { o }; view = "review";
+  $("#drawer").classList.add("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  renderReviewForm(); $("#panel-body").scrollTop = 0;
+}
 function renderReviewForm(err = "") {
-  const { o, item } = reviewing, d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
-  const p = catalog.products.find(x => x.uid === item.product_uid);
-  const img = p && photoUrl(p.image);
-  $("#panel-title").textContent = "Rate your item";
+  const { o } = reviewing, d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
+  const prods = (o.items || []).filter(i => i.product_uid && product(i.product_uid) && !/^Hamper \d/.test(i.name));
+  const hampers = (o.items || []).some(i => /^Hamper \d box/.test(i.name));
+  const pics = prods.slice(0, 3).map(i => { const p = product(i.product_uid), img = p && photoUrl(p.image); return `<span class="pp-mi">${img ? `<img src="${esc(img)}" alt="">` : iconFor(i.name, p ? p.category : "")}</span>`; }).join("");
+  const names = [...new Set(prods.map(i => String(i.name).replace(/\s*\([^)]*\)\s*$/, "")))];
+  const what = names.length ? (names.length > 2 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : names.join(" and ")) + (hampers ? ", plus your hamper" : "") : hampers ? "Your custom hamper" : "Your order";
+  const name = d.name || o.name || "", phone = d.phone || "", known = !!(name && phone.replace(/\D/g, "").length >= 9);
+  $("#panel-title").textContent = "Rate your order";
   $("#panel-body").innerHTML = `<form class="mos rvf" id="rvf" novalidate>
     <button type="button" class="linkish rvf-back" id="rvf-back">‹ Back to My orders</button>
-    <div class="rvf-item"><span class="pp-mi">${img ? `<img src="${esc(img)}" alt="">` : iconFor(item.name, p ? p.category : "")}</span><div><b>${esc(String(item.name).replace(/\s*\([^)]*\)\s*$/, ""))}</b><small>Order ${esc(o.reference)}</small></div></div>
-    <label>How would you rate it?</label>
-    <div class="rvf-stars" role="radiogroup" aria-label="Stars">${[1, 2, 3, 4, 5].map(n => `<button type="button" role="radio" aria-checked="false" data-st="${n}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div>
-    <div class="rvf-word" id="rvf-word">Tap a star</div>
-    <label for="rvf-t">Tell other customers about it <small>(optional)</small></label>
-    <textarea id="rvf-t" rows="4" maxlength="500" placeholder="Quality, size, how it looked at your event…"></textarea>
-    <div class="bx-two"><div><label for="rvf-n">Your name</label><input id="rvf-n" maxlength="60" value="${esc(d.name || o.name || "")}" autocomplete="name"></div>
-      <div><label for="rvf-ph">Phone you ordered with</label><input id="rvf-ph" type="tel" inputmode="tel" value="${esc(d.phone || "")}"></div></div>
-    <p class="muted rvf-note">We show your first name and initial only. Reviews appear once our team has checked them.</p>
+    <div class="rvf-item"><span class="rvf-pics">${pics || `<span class="pp-mi">${iconFor("box", "")}</span>`}</span><div><b>${esc(what)}</b><small>Order ${esc(o.reference)} · 5 quick questions</small></div></div>
+    <ol class="rvq">${REVIEW_QS.map(([k, q], n) => `<li data-q="${k}"><span class="rvq-t"><i>${n + 1}</i>${esc(q)}</span>
+      <span class="rvf-stars" role="radiogroup" aria-label="${esc(q)}">${[1, 2, 3, 4, 5].map(v => `<button type="button" role="radio" aria-checked="false" data-v="${v}" aria-label="${v} star${v > 1 ? "s" : ""}">★</button>`).join("")}</span>
+      <small class="rvq-w"></small></li>`).join("")}</ol>
+    <label for="rvf-t">Anything else to tell us? <small>(optional)</small></label>
+    <textarea id="rvf-t" rows="3" maxlength="500" placeholder="What you liked, or what we could do better"></textarea>
+    ${known ? `<p class="rvf-as">Reviewing as <b>${esc(name)}</b> <button type="button" class="linkish" id="rvf-who">Change</button></p>` : ""}
+    <div class="bx-two" id="rvf-whof" ${known ? "hidden" : ""}><div><label for="rvf-n">Your name</label><input id="rvf-n" maxlength="60" value="${esc(name)}" autocomplete="name"></div>
+      <div><label for="rvf-ph">Phone you ordered with</label><input id="rvf-ph" type="tel" inputmode="tel" value="${esc(phone)}"></div></div>
+    <p class="muted rvf-note">We show your first name and initial only. Your review appears once our team has checked it.</p>
     <div class="err" id="rvf-err">${esc(err)}</div>
     <button class="btn" type="submit">Send review</button></form>`;
-  let rating = 0;
-  const words = ["", "Poor", "Fair", "Good", "Very good", "Excellent"];
-  $("#panel-body").querySelectorAll("[data-st]").forEach(b => (b.onclick = () => {
-    rating = Number(b.dataset.st); $("#rvf-word").textContent = words[rating];
-    $("#panel-body").querySelectorAll("[data-st]").forEach(x => { const on = Number(x.dataset.st) <= rating; x.classList.toggle("on", on); x.setAttribute("aria-checked", String(Number(x.dataset.st) === rating)); });
-  }));
-  $("#rvf-back").onclick = () => { view = "orders"; $("#panel-title").textContent = "My orders"; renderOrders(); };
+  const ans = {};
+  $("#panel-body").querySelectorAll(".rvq li").forEach(li => li.querySelectorAll("[data-v]").forEach(b => (b.onclick = () => {
+    const v = Number(b.dataset.v); ans[li.dataset.q] = v; li.classList.add("done"); li.querySelector(".rvq-w").textContent = RV_WORDS[v];
+    li.querySelectorAll("[data-v]").forEach(x => { x.classList.toggle("on", Number(x.dataset.v) <= v); x.setAttribute("aria-checked", String(Number(x.dataset.v) === v)); });
+    $("#rvf-err").textContent = "";
+  })));
+  const who = $("#rvf-who"); if (who) who.onclick = () => { $("#rvf-whof").hidden = false; who.parentElement.hidden = true; };
+  $("#rvf-back").onclick = backToOrders;
   $("#rvf").onsubmit = async e => {
     e.preventDefault();
-    if (!rating) return ($("#rvf-err").textContent = "Please tap a star rating.");
+    const left = REVIEW_QS.filter(([k]) => !ans[k]);
+    if (left.length) {
+      const li = $(`#rvf li[data-q="${left[0][0]}"]`); li.classList.add("miss"); setTimeout(() => li.classList.remove("miss"), 1200);
+      li.scrollIntoView({ block: "center", behavior: "smooth" });
+      return ($("#rvf-err").textContent = left.length === 1 ? "Please answer question " + (REVIEW_QS.indexOf(left[0]) + 1) + "." : `Please answer all 5 questions (${left.length} to go).`);
+    }
     const phone = $("#rvf-ph").value.trim();
-    if (phone.replace(/\D/g, "").length < 9) return ($("#rvf-err").textContent = "Type the phone number you ordered with.");
+    if (phone.replace(/\D/g, "").length < 9) { $("#rvf-whof").hidden = false; return ($("#rvf-err").textContent = "Type the phone number you ordered with."); }
     const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Sending…";
     try {
-      if (!DEMO) await call("functions/v1/shop-orders/review", { reference: o.reference, phone, product_uid: item.product_uid, rating, text: $("#rvf-t").value.trim(), name: $("#rvf-n").value.trim() });
-      markReviewed(o.reference, item.product_uid);
-      view = "orders"; $("#panel-title").textContent = "My orders"; renderOrders(); toast("Thank you! Your review will show once our team has checked it.");
+      if (!DEMO) await call("functions/v1/shop-orders/review", { reference: o.reference, phone, answers: ans, text: $("#rvf-t").value.trim(), name: $("#rvf-n").value.trim() });
+      markReviewed(o.reference); backToOrders(); toast("Thank you! Your review will show once our team has checked it.");
     } catch (ex) {
-      if (/already reviewed/i.test(ex.message)) { markReviewed(o.reference, item.product_uid); view = "orders"; renderOrders(); return toast(ex.message); }
+      if (/already reviewed/i.test(ex.message)) { markReviewed(o.reference); backToOrders(); return toast(ex.message); }
       $("#rvf-err").textContent = ex.message; btn.disabled = false; btn.textContent = "Send review";
     }
   };
 }
 const REVIEWED_KEY = "shopweb.reviewed";
 const reviewedSet = () => { try { return new Set(JSON.parse(localStorage.getItem(REVIEWED_KEY) || "[]")); } catch { return new Set(); } };
-function markReviewed(ref, uid) { const s = reviewedSet(); s.add(`${ref}:${uid}`); localStorage.setItem(REVIEWED_KEY, JSON.stringify([...s].slice(-200))); }
+function markReviewed(ref) {
+  const s = reviewedSet(); s.add(`${ref}:order`); localStorage.setItem(REVIEWED_KEY, JSON.stringify([...s].slice(-200)));
+  const o = (myOrders || []).find(x => x.reference === ref); if (o) o.reviewed = true;
+  hideReviewAsk();
+}
+// Reviewed on this device (either way: the whole order, or an item on an older version of the page), or on another one.
+const isReviewed = o => !!o.reviewed || [...reviewedSet()].some(k => k.startsWith(o.reference + ":"));
+const canReview = o => (o.stage === "collected" || o.stage === "delivered") && !isReviewed(o);
+
+/* The prompt: when someone comes back after an order is collected or delivered, a small card asks for a review.
+   "Not now" hides it until the next visit; after the second "Not now" (or once reviewed) it never shows for that order. */
+const RV_ASK_KEY = "shopweb.rvask";
+const askCounts = () => { try { return JSON.parse(localStorage.getItem(RV_ASK_KEY) || "{}"); } catch { return {}; } };
+let reviewAskShown = false;
+function hideReviewAsk() { const el = $("#rv-ask"); if (el) el.remove(); }
+async function maybeAskReview() {
+  if (reviewAskShown || !myRefs().length) return;
+  if (myOrders === null) await loadMyOrders();
+  const counts = askCounts();
+  const o = (myOrders || []).find(x => canReview(x) && (counts[x.reference] || 0) < 2);
+  if (!o || reviewAskShown || !$("#drawer").hidden) return;
+  reviewAskShown = true;
+  const p = (o.items || []).map(i => i.product_uid && product(i.product_uid)).find(Boolean), img = p && photoUrl(p.image);
+  const el = document.createElement("div");
+  el.id = "rv-ask"; el.className = "rv-ask"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Rate your order");
+  el.innerHTML = `<button type="button" class="ab-x" data-later aria-label="Not now">×</button>
+    <span class="pp-mi">${img ? `<img src="${esc(img)}" alt="">` : iconFor(p ? p.name : "box", p ? p.category : "")}</span>
+    <div><b>How was your order?</b><small>Your order ${esc(o.reference)} was ${o.stage === "delivered" ? "delivered" : "collected"}. Tell us in 5 quick taps.</small>
+      <span class="rv-ask-acts"><button type="button" class="btn" data-go>Rate it</button><button type="button" class="linkish" data-later>Not now</button></span></div>`;
+  document.body.appendChild(el);
+  requestAnimationFrame(() => el.classList.add("in"));
+  el.querySelector("[data-go]").onclick = () => { hideReviewAsk(); openReview(o); };
+  el.querySelectorAll("[data-later]").forEach(b => (b.onclick = () => {
+    const c = askCounts(); c[o.reference] = (c[o.reference] || 0) + 1; localStorage.setItem(RV_ASK_KEY, JSON.stringify(c)); hideReviewAsk();
+  }));
+}
 
 /* ------------------------------------------------------------ product pages
    Every product has its own address, /p/<name>-<first 8 of its id>, so it can be shared and found on Google.
@@ -1249,6 +1310,7 @@ const myRefs = () => {
   let r = []; try { r = JSON.parse(localStorage.getItem(ORDERS_KEY) || "[]"); } catch {}
   const last = localStorage.getItem("shopweb.lastOrder");
   if (last && !r.includes(last)) r.unshift(last);
+  if (DEMO && !r.length) r = ["WEB000000DE0001", "WEB000000DE0002"]; // sample orders on the ?demo page
   return r.filter(x => /^WEB[0-9A-F]{12}$/.test(x)).slice(0, 30);
 };
 function rememberOrder(ref) {
@@ -1262,7 +1324,7 @@ const STAGE_TEXT = {
 };
 let myOrders = null, ordersErr = "";
 function openOrders() {
-  view = "orders"; $("#drawer").classList.add("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  hideReviewAsk(); view = "orders"; $("#drawer").classList.add("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
   $("#panel-title").textContent = "My orders";
   renderOrders(); loadMyOrders();
 }
@@ -1286,11 +1348,13 @@ function orderCard(o) {
   ];
   const when = new Date(o.created_at);
   const items = (o.items || []).filter(i => i.product_uid && product(i.product_uid) && !/^Hamper \d/.test(i.name));
-  const canRate = o.stage === "collected" || o.stage === "delivered", done = reviewedSet();
+  const canRate = o.stage === "collected" || o.stage === "delivered";
   return `<article class="mo">
     <header class="mo-top"><div><b>${esc(o.reference)}</b><small>${isNaN(when) ? "" : when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · ${CURRENCY} ${esc(o.total)}</small></div><span class="mo-pill ${tone}">${label}</span></header>
     ${steps ? `<ol class="mo-steps">${steps.map(([t, on], i) => `<li class="${on ? "on" : ""}${on && !(steps[i + 1] || [])[1] ? " now" : ""}"><i></i><span>${esc(t)}</span></li>`).join("")}</ol>` : ""}
-    <ul class="mo-items">${(o.items || []).map(i => `<li><span>${i.quantity} × ${esc(i.name)}${canRate && i.product_uid && product(i.product_uid) ? (done.has(`${o.reference}:${i.product_uid}`) ? ` <em class="mo-rated">${BX_IC.check}Reviewed</em>` : ` <button type="button" class="mo-rate" data-rate="${esc(o.reference)}" data-item="${esc(i.product_uid)}">★ Rate</button>`) : ""}</span><b>${CURRENCY} ${esc(i.line_total)}</b></li>`).join("")}</ul>
+    <ul class="mo-items">${(o.items || []).map(i => `<li><span>${i.quantity} × ${esc(i.name)}</span><b>${CURRENCY} ${esc(i.line_total)}</b></li>`).join("")}</ul>
+    ${canRate ? (isReviewed(o) ? `<p class="mo-rated">${BX_IC.check}Thank you for your review</p>`
+      : `<div class="mo-rv"><span><b>How was it?</b><small>5 quick questions, about a minute</small></span><button type="button" class="btn" data-rate="${esc(o.reference)}">★ Rate this order</button></div>`) : ""}
     <div class="mo-acts">${items.length ? `<button type="button" class="btn ghost" data-again="${esc(o.reference)}">Order again</button>` : ""}
       ${waNumber() ? `<a class="btn ghost" href="${esc(waLink(`Hello, I'm asking about my order ${o.reference}.`))}" target="_blank" rel="noopener">${WA_ICON()} Ask about it</a>` : ""}</div>
   </article>`;
@@ -1315,8 +1379,8 @@ function renderOrders(err = "") {
   </div>`;
   wirePanel();
   $("#panel-body").querySelectorAll("[data-rate]").forEach(b => (b.onclick = () => {
-    const o = (myOrders || []).find(x => x.reference === b.dataset.rate), item = o && (o.items || []).find(i => i.product_uid === b.dataset.item);
-    if (!item) return; reviewing = { o, item }; view = "review"; renderReviewForm(); $("#panel-body").scrollTop = 0;
+    const o = (myOrders || []).find(x => x.reference === b.dataset.rate);
+    if (o) openReview(o);
   }));
   $("#panel-body").querySelectorAll("[data-again]").forEach(b => (b.onclick = () => {
     const o = (myOrders || []).find(x => x.reference === b.dataset.again); let n = 0;
@@ -2146,6 +2210,7 @@ loadCatalog().then(() => {
   if (ref && !DEMO) showOrder(ref);
   else if (location.hash === "#quote") openQuote();
   else if (location.hash === "#orders") { history.replaceState(null, "", location.pathname + location.search); openOrders(); }
+  if (!ref) setTimeout(() => maybeAskReview().catch(() => {}), 2500);
 });
 // Offline mode: keep the note in step with the connection, and fetch the latest prices as soon as it is back.
 addEventListener("offline", netNote);

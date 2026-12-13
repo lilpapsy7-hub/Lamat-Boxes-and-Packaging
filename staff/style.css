@@ -488,3 +488,6 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
 .inst-x { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: #fff; color: #4A0A6E; font-size: 15px; line-height: 1; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
 .inst-steps { padding-left: 20px; line-height: 1.6; }
 @media (display-mode: standalone) { .inst { display: none !important; } }
+.rev-qs { display: grid; gap: 2px; margin-top: 8px; padding: 8px 10px; background: #FAF6FB; border-radius: 8px; font-size: 13.5px; }
+.rev-qs div { display: flex; justify-content: space-between; gap: 10px; }
+.rev-qs b { color: #E9A100; letter-spacing: 1px; font-weight: 400; white-space: nowrap; }

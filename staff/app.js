@@ -946,14 +946,14 @@ function renderOrders() {
 }
 
 /* ------------------------------------------------------------ customer reviews
-   Customers rate items from "My orders" on the website once their order is collected or delivered. A review
+   Customers answer 5 quick questions about an order on the website once it is collected or delivered. A review
    waits here until the owner approves it; only approved reviews show on the website. The owner can also reply
    (shown under the review) or hide a review later. */
 const reviewList = () => all("review").sort((a, b) => String(b.data.created_at).localeCompare(String(a.data.created_at)));
 const pendingReviews = () => reviewList().filter(r => r.data.status === "pending");
 function reviewsSummary() {
   const ok = reviewList().filter(r => r.data.status === "approved");
-  if (!reviewList().length) return "No reviews yet. Customers can rate items on the website after they receive their order.";
+  if (!reviewList().length) return "No reviews yet. After an order is collected or delivered, the website asks the customer 5 quick questions.";
   const avg = ok.length ? (ok.reduce((a, r) => a + Number(r.data.rating || 0), 0) / ok.length).toFixed(1) : "";
   return `${ok.length} on the website${avg ? `, average ${avg} stars` : ""}. ${pendingReviews().length} waiting for you.`;
 }
@@ -962,14 +962,20 @@ function saveReview(r, changes) {
   S.records["review:" + r.uid] = rec; S.outbox.push(rec); save();
 }
 const stars = n => "★".repeat(Number(n) || 0) + "☆".repeat(5 - (Number(n) || 0));
+// The 5 questions customers answer on the website (a review of a whole order). Older reviews have stars only.
+const REVIEW_QS = [["quality", "Quality"], ["packaging", "Packaging and presentation"], ["on_time", "Ready or delivered on time"],
+  ["value", "Value for money"], ["recommend", "Would recommend us"]];
+const reviewAnswers = d => d.answers && typeof d.answers === "object"
+  ? `<div class="rev-qs">${REVIEW_QS.filter(([k]) => d.answers[k]).map(([k, l]) => `<div><span>${esc(l)}</span><b>${stars(d.answers[k])}</b></div>`).join("")}</div>` : "";
 function reviewsSheet() {
   const list = reviewList();
   const bg = sheet(`<h2>Customer reviews</h2>
-    <p class="muted">Approve a review to show it on the website. Hidden reviews stay here but customers don't see them.</p>
+    <p class="muted">Approve a review to show it on the website. Customers answer 5 quick questions; the big stars are the average. Only the stars, the comment and your reply show on the website. Hidden reviews stay here but customers don't see them.</p>
     <div class="revs">${list.length ? list.map(r => { const d = r.data; return `<div class="rev ${esc(d.status)}">
       <div class="rev-top"><b class="rev-st">${stars(d.rating)}</b><span class="chip ${d.status === "approved" ? "paid" : d.status === "pending" ? "due" : ""}">${d.status === "approved" ? "On the website" : d.status === "pending" ? "New" : "Hidden"}</span></div>
-      <div class="rev-p">${esc(d.product_name || "")} · ${esc(d.name || "Customer")} · ${esc(String(d.created_at || "").slice(0, 10))}</div>
-      ${d.text ? `<p class="rev-t">${esc(d.text)}</p>` : `<p class="muted">No comment, stars only.</p>`}
+      <div class="rev-p">${esc(d.product_name || "")} · ${esc(d.name || "Customer")} · ${esc(String(d.created_at || "").slice(0, 10))}${d.order_ref ? ` · ${esc(d.order_ref)}` : ""}</div>
+      ${reviewAnswers(d)}
+      ${d.text ? `<p class="rev-t">${esc(d.text)}</p>` : `<p class="muted">No comment${d.answers ? "" : ", stars only"}.</p>`}
       ${d.reply ? `<p class="rev-reply"><b>Your reply:</b> ${esc(d.reply)}</p>` : ""}
       <div class="rev-acts">${d.status !== "approved" ? `<button class="btn pink" data-ok="${esc(r.uid)}">Approve</button>` : ""}
         ${d.status !== "hidden" ? `<button class="btn ghost" data-hide="${esc(r.uid)}">Hide</button>` : ""}
