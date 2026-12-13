@@ -22,6 +22,11 @@
 <script type="application/ld+json" id="shop-ld">{"@context":"https://schema.org","@type":"Store","@id":"https://lamatboxesanddecor.com/#shop","name":"Lamat Boxes and Decor","url":"https://lamatboxesanddecor.com/","logo":"https://lamatboxesanddecor.com/icon-192.png","image":"https://lamatboxesanddecor.com/img/share.jpg","description":"Gift boxes, paper bags, packaging, hampers and decor setups in Tema and Accra, with custom branded packaging for businesses.","priceRange":"GHS","currenciesAccepted":"GHS","paymentAccepted":"Cash, Mobile Money, Card","address":{"@type":"PostalAddress","streetAddress":"Tema Newtown, opposite Bellas Cafe and Lounge","addressLocality":"Tema","addressRegion":"Greater Accra","addressCountry":"GH"},"areaServed":[{"@type":"City","name":"Tema"},{"@type":"City","name":"Accra"}],"sameAs":["https://www.instagram.com/lamatboxes"]}</script>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lamat">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preload" href="fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -93,6 +98,7 @@
         <div class="foot-brand"><span id="logo-foot"></span><b id="foot-name">Lamat Boxes and Decor</b><sup class="tm">™</sup></div>
         <p class="fb-tag">Packed with care. Given with love.</p>
         <p>Paper bags, gift boxes, packaging, hampers and decor setups, packed by hand at Tema Newtown, opposite Bellas Cafe and Lounge. We deliver across Tema and Accra. Order online and pay with MoMo, card or cash.</p>
+        <button type="button" class="app-btn" data-install hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v7m-3-3 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Install the Lamat app</button>
       </div>
       <div class="fb-art" id="foot-art"><svg viewBox="0 0 320 200" role="img" aria-label="A stack of wrapped Lamat gift boxes">
         <ellipse cx="160" cy="188" rx="140" ry="9" fill="#000" opacity=".22"/>
@@ -126,6 +132,13 @@
       <nav class="fb-legal" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy">Privacy policy</a><a href="/delivery-and-refunds">Refunds</a><span>© <span id="year">2026</span> Lamat Boxes and Decor™</span></nav>
     </div>
   </footer>
+
+<div id="app-bar" class="app-bar" hidden role="dialog" aria-label="Install the Lamat app">
+  <img src="/icon-192.png" alt="" width="44" height="44">
+  <div><b>Get the Lamat app</b><small>Shop faster from your home screen. Free, no app store needed.</small></div>
+  <button type="button" class="btn ab-go" data-install>Install</button>
+  <button type="button" class="ab-x" aria-label="Not now">×</button>
+</div>
 
 <div id="drawer" class="drawer" hidden>
   <div class="shade" data-close></div>

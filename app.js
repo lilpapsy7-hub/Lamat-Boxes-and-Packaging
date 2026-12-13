@@ -2128,4 +2128,46 @@ addEventListener("online", () => {
   checkOnline().then(v => { if (v) onlineAvailable = true; });
   loadCatalog(true).then(r => { if (r === "changed" && view === "basket" && !$("#drawer").hidden) renderBasket(); });
 });
+/* ------------------------------------------------------------ install as an app
+   Android and desktop Chrome/Edge: the browser's own install prompt, kept until the customer taps Install.
+   iPhone and iPad: Safari has no prompt, so the button shows the Share, Add to Home Screen steps.
+   Already installed (opened from the home screen): nothing shows. */
+const APP_BAR_KEY = "shopweb.appbar.v1";
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let installEvt = null;
+function showInstall(on) {
+  document.querySelectorAll(".app-btn[data-install]").forEach(b => (b.hidden = !on));
+  if (!on) { $("#app-bar").hidden = true; return; }
+  const seen = Number(localStorage.getItem(APP_BAR_KEY) || 0);
+  if (Date.now() - seen > 14 * 864e5) setTimeout(() => { if (!isStandalone() && (installEvt || isIOS) && $("#drawer").hidden) $("#app-bar").hidden = false; }, 20000);
+}
+function hideAppBar() { $("#app-bar").hidden = true; localStorage.setItem(APP_BAR_KEY, String(Date.now())); }
+function iosSteps() {
+  view = "app"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
+  $("#panel-title").textContent = "Add Lamat to your home screen";
+  $("#panel-body").innerHTML = `<div class="ios-steps"><img src="/icon-192.png" alt="" width="72" height="72">
+    <p class="muted">Two taps in Safari and Lamat opens like an app, straight from your home screen.</p>
+    <ol><li><span class="st-n">1</span><span>Tap the <b>Share</b> button <svg viewBox="0 0 24 24" aria-label="Share icon"><path d="M12 3v12M8 7l4-4 4 4M6 11H5v10h14V11h-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg> at the bottom of Safari (at the top on iPad).</span></li>
+      <li><span class="st-n">2</span><span>Scroll down and tap <b>Add to Home Screen</b>.</span></li>
+      <li><span class="st-n">3</span><span>Tap <b>Add</b>. The Lamat icon appears on your home screen.</span></li></ol>
+    <p class="muted small">Using Chrome on iPhone? Open lamatboxesanddecor.com in Safari first.</p>
+    <button class="btn" data-close>Got it</button></div>`;
+}
+async function doInstall() {
+  hideAppBar();
+  if (installEvt) {
+    installEvt.prompt();
+    const r = await installEvt.userChoice.catch(() => null);
+    installEvt = null;
+    if (r && r.outcome === "accepted") { showInstall(false); toast("Lamat app installed"); }
+    else showInstall(false);
+  } else if (isIOS) iosSteps();
+}
+document.querySelectorAll("[data-install]").forEach(b => (b.onclick = doInstall));
+$("#app-bar .ab-x").onclick = hideAppBar;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; showInstall(true); });
+addEventListener("appinstalled", () => { installEvt = null; showInstall(false); });
+if (!isStandalone() && isIOS) showInstall(true);
+
 if ("serviceWorker" in navigator && isSecureContext) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
