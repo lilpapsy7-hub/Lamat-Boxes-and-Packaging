@@ -1567,13 +1567,22 @@ header.top { top: var(--sat); }
 .panel { padding-top: var(--sat); }
 @media (max-width: 600px) { .bot { top: var(--sat); height: auto !important; } }
 
-/* ---------- phones: compact cart button ----------
-   The pink pill with the running total crowded the top row and cut the shop name short. On phones the
-   cart is a round 44px button (still easy to tap) with the item count badge; the total shows in the cart. */
+/* ---------- phones: a cleaner top row ----------
+   Logo and the full shop name on the left; three matching round buttons on the right (my orders, saved,
+   cart), evenly spaced. The cart is the pink one, with its item count; the total shows inside the cart.
+   "Book a setup" leaves the row on phones: the category bar right under it already has Decor & picnics. */
 @media (max-width: 760px) {
-  body .rt .basket-btn.cart-btn { width: 44px; height: 44px; padding: 0 !important; gap: 0; justify-content: center; flex: 0 0 44px; border-radius: 50%; }
+  body .rt .bar { gap: 10px 8px; align-items: center; }
+  body .rt .brand { gap: 10px; align-items: center; }
+  body .rt .brand #logo img, body .rt .brand .mark { width: 40px !important; height: 40px !important; }
+  body .rt .bname > span { font-size: 16px; line-height: 1.15; -webkit-line-clamp: 2; letter-spacing: .005em; overflow: hidden; text-overflow: clip; }
+  body .rt .hbook[data-booklink] { display: none !important; }
+  body .rt .hbook.hacct { position: relative; width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; background: rgba(255,255,255,.1); flex: 0 0 40px; }
+  body .rt .hbook.hacct svg { width: 21px; height: 21px; }
+  body .rt .hwish b { position: absolute; top: -4px; right: -4px; left: auto; min-width: 17px; height: 17px; line-height: 17px; font-size: 10.5px; padding: 0 4px; border-radius: 999px; }
+  body .rt .basket-btn.cart-btn { position: relative; width: 40px; height: 40px; padding: 0 !important; gap: 0; justify-content: center; flex: 0 0 40px; border-radius: 50%; box-shadow: 0 4px 12px -4px rgba(214,8,94,.7); }
   body .cart-btn .cart-sum { display: none !important; }
-  body .cart-btn .cart-ic { width: 26px; height: 26px; }
-  body .cart-btn .cart-ic svg:first-child { width: 23px; height: 23px; }
-  body .cart-btn .cart-ic b { top: -9px; right: -11px; min-width: 18px; height: 18px; line-height: 18px; font-size: 11px; padding: 0 4px; }
+  body .cart-btn .cart-ic { width: 24px; height: 24px; }
+  body .cart-btn .cart-ic svg:first-child { width: 22px; height: 22px; }
+  body .cart-btn .cart-ic b { top: -12px; right: -13px; min-width: 18px; height: 18px; line-height: 18px; font-size: 11px; padding: 0 4px; }
 }
