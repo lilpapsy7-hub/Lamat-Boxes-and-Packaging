@@ -1521,3 +1521,17 @@ header.top .catnav { z-index: 1; }
 }
 
 #foot-contact a[href^="mailto:"] { overflow-wrap: anywhere; }
+
+/* ---------- footer Contact us: an icon before each way to reach the shop ---------- */
+#foot-contact { gap: 10px; }
+#foot-contact .fc-row { display: flex; align-items: flex-start; gap: 12px; min-height: 36px; }
+#foot-contact .fc-i { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: rgba(255,255,255,.14); }
+#foot-contact .fc-i svg { width: 18px; height: 18px; display: block; }
+#foot-contact .fc-call { background: linear-gradient(135deg, #D6085E, #E8337B); }
+#foot-contact .fc-wa { background: #25D366; }
+#foot-contact .fc-mail { background: #F6A814; color: #3A0757; }
+#foot-contact .fc-tx { flex: 1; min-width: 0; padding-top: 7px; line-height: 1.45; }
+#foot-contact .fc-link { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+#foot-contact .fc-link .fc-tx { padding-top: 0; }
+#foot-contact .fc-link:hover { padding-left: 0; color: #fff; }
+#foot-contact .fc-row .fc-tx b { display: block; color: #fff; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 2px; }

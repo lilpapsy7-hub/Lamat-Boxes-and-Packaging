@@ -439,12 +439,15 @@ function renderFootArt() {
 }
 function renderFooter() {
   const c = contact(), map = safeLink(c.map);
-  $("#foot-contact").innerHTML = [c.phone ? `<li><a href="tel:${esc(c.phone)}">Call ${esc(c.phone)}</a></li>` : "",
-    waNumber() ? `<li><a href="https://wa.me/${waNumber()}" target="_blank" rel="noopener">WhatsApp us</a></li>` : "",
-    `<li><a href="mailto:${esc(shopEmail())}">Email ${esc(shopEmail())}</a></li>`,
-    c.address ? `<li class="fc-where"><b>Where to find us</b>${esc(c.address)}${map ? `<br><a href="${esc(map)}" target="_blank" rel="noopener">Get directions →</a>` : ""}</li>` : "",
-    c.hours ? `<li class="fc-where"><b>Opening hours</b>${esc(c.hours)}</li>` : "",
-    `<li>Order online any time</li>`].join("");
+  const ic = k => `<span class="fc-i fc-${k}" aria-hidden="true">${FC_ICONS[k]}</span>`;
+  const row = (k, body) => `<li class="fc-row">${ic(k)}<span class="fc-tx">${body}</span></li>`;
+  const link = (k, href, text, out) => `<li class="fc-row"><a class="fc-link" href="${esc(href)}"${out ? ' target="_blank" rel="noopener"' : ""}>${ic(k)}<span class="fc-tx">${text}</span></a></li>`;
+  $("#foot-contact").innerHTML = [c.phone ? link("call", `tel:${c.phone}`, `Call ${esc(c.phone)}`) : "",
+    waNumber() ? link("wa", `https://wa.me/${waNumber()}`, "WhatsApp us", true) : "",
+    link("mail", `mailto:${shopEmail()}`, `Email ${esc(shopEmail())}`),
+    c.address ? row("pin", `<b>Where to find us</b>${esc(c.address)}${map ? `<br><a href="${esc(map)}" target="_blank" rel="noopener">Get directions →</a>` : ""}`) : "",
+    c.hours ? row("clock", `<b>Opening hours</b>${esc(c.hours)}`) : "",
+    row("cart", `Order online any time`)].join("");
   renderFootArt();
   const tel = c.phone ? String(c.phone).replace(/[^\d+]/g, "") : "";
   document.querySelectorAll("[data-support]").forEach(el => {
@@ -908,6 +911,15 @@ function wirePanel() { $("#drawer").querySelectorAll("[data-close]").forEach(b =
 // Sends the basket (or a booking) to the shop's WhatsApp with everything filled in. Uses the "contact" WhatsApp number.
 const waNumber = () => { const n = intlPhone(contact().whatsapp || ((catalog.about || {}).social || {}).whatsapp || ""); return n.length >= 11 ? n : ""; };
 const waLink = text => `https://wa.me/${waNumber()}?text=${encodeURIComponent(text)}`;
+// Small icons for the footer's Contact us list, so each way to reach the shop is easy to spot.
+const FC_ICONS = {
+  call: `<svg viewBox="0 0 24 24"><path d="M6.6 3.5h2.6l1.4 4-2 1.6a11 11 0 0 0 6.3 6.3l1.6-2 4 1.4v2.6a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7a2 2 0 0 1 2.1-2.2z" fill="currentColor"/></svg>`,
+  get wa() { return `<svg viewBox="0 0 24 24"><path d="${SOCIAL_ICONS.whatsapp}" fill="currentColor"/></svg>`; },
+  mail: `<svg viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M3.8 7l8.2 6 8.2-6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>`,
+  pin: `<svg viewBox="0 0 24 24"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><circle cx="12" cy="10" r="2.4" fill="currentColor"/></svg>`,
+  clock: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`,
+  cart: `<svg viewBox="0 0 24 24"><path d="M3 4h2.2l2.1 10.2h10.4L20 7H6.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="19" r="1.5" fill="currentColor"/><circle cx="17" cy="19" r="1.5" fill="currentColor"/></svg>`,
+};
 const WA_ICON = () => `<svg class="wa-i" viewBox="0 0 24 24" aria-hidden="true"><path d="${SOCIAL_ICONS.whatsapp}"/></svg>`;
 // Lines as the order server takes them.
 const orderItems = () => lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty });
