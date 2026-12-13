@@ -1775,27 +1775,18 @@ function renderHero() {
   $("#hero-art").classList.toggle("photos", !!pick.length);
   const trust = ["Custom branding", deliveryOn() ? "Delivery available" : "Gift-ready packing", "MoMo, card or cash"];
   $("#hero-trust").innerHTML = trust.map(t => `<li>${esc(t)}</li>`).join("");
-  const names = [...new Set([...catalog.products.map(p => p.name), ...bookTypes().map(t => t.name)])];
-  const list = names.length ? names : ["Paper bags", "Gift boxes", "Hampers", "Decor setups"];
-  // Small gold marks between the names: a twinkling sparkle, a gift, a heart, a balloon, in turn.
-  const marks = [
-    `<i class="sp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`,
-    `<i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 9h18v4H3zM4.5 13h15v8h-15z" opacity=".95"/><path d="M11 9h2v12h-2z" fill="#B0044C"/><path d="M12 9c-2-4-6-5-6-2.5S10 9 12 9zm0 0c2-4 6-5 6-2.5S14 9 12 9z"/></svg></i>`,
-    `<i class="sp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`,
-    `<i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-8-5.2-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.8-8 11-8 11z"/></svg></i>`,
-    `<i class="sp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`,
-    `<i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a6.5 7.5 0 0 1 6.5 7.5c0 4.2-3.4 7.5-6.5 7.5s-6.5-3.3-6.5-7.5A6.5 7.5 0 0 1 12 2z"/><path d="M10.6 17h2.8l-1.4 2z"/><path d="M12 19c-1 1.5 1 2 0 3.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></i>`];
-  const run = list.map((n, k) => `<span>${esc(n)}</span>${marks[k % marks.length]}`).join("");
-  $("#ticker").innerHTML = run + run;
-  $("#ticker").style.animationDuration = `${Math.max(24, Math.round(list.length * 2.8))}s`;
-  // The ribbon behind slides the other way with the shop's sections and its tag line.
-  const back = $("#ticker-back");
-  if (back) {
-    const words = [...(categories().length ? categories() : ["Boxes", "Hampers", "Paper bags"]), ...(bookTypes().length ? ["Decor & picnics"] : []), "Packed with care. Given with love."];
-    const star = `<i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`;
-    const brun = Array(3).fill(words.map(w => `<span>${esc(w)}</span>${star}`).join("")).join("");
-    back.innerHTML = brun + brun;
-  }
+  // The moving strip: a photo of each product and setup with its name and price; tap one to open it.
+  const star = `<i aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`;
+  const items = [
+    ...catalog.products.filter(p => photoUrl(p.image)).map(p => ({ html: (attrs) => `<a class="tk-item" href="${esc(productPath(p))}" data-open="${esc(p.uid)}"${attrs}><img src="${esc(photoUrl(p.image))}" alt="" loading="lazy"><span><b>${esc(p.name)}</b><em>${sizesOf(p).length > 1 ? "<small>from</small> " : ""}${price(p)}</em></span></a>` })),
+    ...bookTypes().map((t, i) => ({ t, i })).filter(x => setupImg(x.t)).map(({ t, i }) => ({ html: (attrs) => `<button type="button" class="tk-item" data-book="${i}"${attrs}><img src="${esc(setupImg(t))}" alt="" loading="lazy"><span><b>${esc(t.name)}</b><em>${setupPrice(t)}</em></span></button>` }))];
+  const strip = $("#ticker");
+  if (items.length) {
+    strip.innerHTML = items.map(x => x.html("") + star).join("") + `<span aria-hidden="true" style="display:contents">${items.map(x => x.html(' tabindex="-1"') + star).join("")}</span>`;
+    strip.style.animationDuration = `${Math.max(30, Math.round(items.length * 3.6))}s`;
+    wireOpen(strip);
+    strip.querySelectorAll("[data-book]").forEach(b => (b.onclick = () => openBooking(Number(b.dataset.book))));
+  } else $(".ticker").hidden = true;
   // Hold a finger on the ribbon to stop it and read; it moves on when you let go.
   const tk = $(".ticker");
   if (tk && !tk.dataset.hold) {
