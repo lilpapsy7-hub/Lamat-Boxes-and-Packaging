@@ -8,7 +8,7 @@ const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co";
 const ONLINE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrY2JiZHJseXRzZXZudmxhYmRwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzgxNzksImV4cCI6MjExMjE1NDE3OX0.MrthrpPgChfgWeFBwDk_p26p1kIY_U9j1W4QnI249AA";
 const CURRENCY = "GHS";
 // The main web address and the shop's address, used for Google when the staff app has none saved. Change SITE when the shop gets its own .com.
-const SITE = "https://lamat-boxes-and-packaging.lamatboxes.workers.dev";
+const SITE = "https://lamatboxesanddecor.com";
 const SHOP_ADDRESS = "Tema Newtown, opposite Bellas Cafe and Lounge";
 const SHOP_INSTAGRAM = "lamatboxes"; // instagram.com/lamatboxes, used when the staff app has no Instagram saved
 // Online payment switches on by itself once the Paystack secret key is saved in Supabase.
