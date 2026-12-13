@@ -532,18 +532,28 @@ function socialHtml() {
 function renderAbout() {
   const a = catalog.about || {}, social = socialHtml(), el = $("#about");
   $("#foot-social").innerHTML = social;
-  const show = !!(a.ceo_name || a.ceo_line || social);
-  document.querySelectorAll("[data-aboutlink]").forEach(e => (e.closest("li").hidden = !show));
-  if (!show) { el.hidden = true; return; }
-  el.hidden = false;
+  const show = !!(a.ceo_name || a.ceo_line || a.ceo_bio || social);
   const photo = typeof a.photo_url === "string" && (a.photo_url.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) || /^\/img\/[\w-]+\.(jpg|png|webp)$/.test(a.photo_url)) ? a.photo_url : "";
   const initials = String(a.ceo_name || "").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
+  // Paragraphs of the founder's story, as typed in the staff app (a blank line starts a new one).
+  const bio = String(a.ceo_bio || "").split(/\n\s*\n/).map(t => t.trim()).filter(Boolean).map(t => `<p class="ceo-bio">${esc(t)}</p>`).join("");
+  // "Meet the founder" in the footer opens in place, in words, like "Why shop with us".
+  const hasFounder = !!(a.ceo_name || a.ceo_line || bio);
+  document.querySelectorAll("[data-aboutlink]").forEach(e => {
+    e.closest("li").hidden = !hasFounder;
+    const box = e.querySelector("[data-founder]");
+    if (box) box.innerHTML = !hasFounder ? "" : `<div class="ff-who">${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : initials ? `<span class="ff-mono" aria-hidden="true">${esc(initials)}</span>` : ""}
+        <span>${a.ceo_name ? `<b>${esc(a.ceo_name)}</b>` : ""}${a.ceo_title ? `<small>${esc(a.ceo_title)}, ${esc(catalog.shop_name || "")}</small>` : ""}</span></div>
+      ${a.ceo_line ? `<p class="ff-line">${esc(a.ceo_line)}</p>` : ""}${bio}`;
+  });
+  if (!show) { el.hidden = true; return; }
+  el.hidden = false;
   const follow = social ? `<div class="follow"><span>Follow us</span><div class="socials">${social}</div></div>` : "";
-  el.innerHTML = `<div class="wrap">${a.ceo_name || a.ceo_line ? `<div class="ceo-card">
+  el.innerHTML = `<div class="wrap">${a.ceo_name || a.ceo_line || bio ? `<div class="ceo-card">
       <div class="ceo-frame">${photo ? `<img class="ceo-photo" src="${esc(photo)}" alt="${esc(a.ceo_name)}, ${esc(a.ceo_title || "CEO")}" loading="lazy">` : `<div class="ceo-mono" aria-hidden="true">${esc(initials)}</div>`}</div>
       <div class="ceo-text"><span class="eyebrow">Meet our founder</span>
         ${a.ceo_name ? `<h2>${esc(a.ceo_name)}</h2>` : ""}${a.ceo_title ? `<div class="ceo-title">${esc(a.ceo_title)}, ${esc(catalog.shop_name || "")}</div>` : ""}
-        ${a.ceo_line ? `<p class="ceo-line">${esc(a.ceo_line)}</p>` : ""}${follow}</div></div>` : follow}</div>`;
+        ${a.ceo_line ? `<p class="ceo-line">${esc(a.ceo_line)}</p>` : ""}${bio}${follow}</div></div>` : follow}</div>`;
 }
 function renderPromos() {
   const list = (catalog.promos || []).map(p => ({ p, media: promoMedia(p) })).filter(x => x.media);

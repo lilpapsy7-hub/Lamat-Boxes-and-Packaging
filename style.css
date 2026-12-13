@@ -1625,3 +1625,17 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
 .rv-ask-acts .btn { width: auto; padding: 9px 18px; }
 .rv-ask .ab-x { position: absolute; top: -8px; right: -8px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--muted); cursor: pointer; font-size: 17px; line-height: 1; }
 @media (max-width: 560px) { .rv-ask { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); width: auto; } }
+
+/* ---------- "Meet the founder" in the footer: opens in place, in words ---------- */
+.fc-founder > div { margin-top: 10px; max-width: 26em; }
+.fc-founder .ff-who { display: flex; align-items: center; gap: 10px; }
+.fc-founder .ff-who img, .fc-founder .ff-mono { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; object-position: center 22%; flex: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .1); }
+.fc-founder .ff-mono { display: grid; place-items: center; font: 400 17px "libre-bodoni", Georgia, serif; color: #fff; }
+.fc-founder .ff-who b { display: block; color: #fff; font-size: 14px; }
+.fc-founder .ff-who small { display: block; color: #C9B3D6; font-size: 12px; line-height: 1.35; }
+.fc-founder p.ff-line { font: italic 400 14.5px/1.45 "libre-bodoni", Georgia, serif; color: #fff; }
+.fc-founder p.ff-line::before { content: "\201C"; color: #F6C343; } .fc-founder p.ff-line::after { content: "\201D"; color: #F6C343; }
+.fc-founder p.ceo-bio { font-size: 13px; line-height: 1.5; }
+.ceo-bio { margin: 10px 0 0; font-size: 15px; line-height: 1.55; color: var(--ink, #2A1838); }
+@media (max-width: 520px) { .ceo-bio { font-size: 14px; } }
