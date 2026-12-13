@@ -490,7 +490,9 @@ function socialHtml() {
 function renderAbout() {
   const a = catalog.about || {}, social = socialHtml(), el = $("#about");
   $("#foot-social").innerHTML = social;
-  if (!a.ceo_name && !a.ceo_line && !social) { el.hidden = true; return; }
+  const show = !!(a.ceo_name || a.ceo_line || social);
+  document.querySelectorAll("[data-aboutlink]").forEach(e => (e.closest("li").hidden = !show));
+  if (!show) { el.hidden = true; return; }
   el.hidden = false;
   const photo = typeof a.photo_url === "string" && (a.photo_url.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) || /^\/img\/[\w-]+\.(jpg|png|webp)$/.test(a.photo_url)) ? a.photo_url : "";
   const initials = String(a.ceo_name || "").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");

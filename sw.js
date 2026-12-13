@@ -4,11 +4,11 @@
 // Prices are not cached here: app.js keeps the last price list and says when it may be out of date.
 // Orders, payments (Paystack) and every database call are POST or another site, so they always go to the network.
 // /staff/ and /market/ have their own offline workers and are left alone.
-const CACHE = "shopweb-v2";
+const CACHE = "shopweb-v3";
 const PHOTOS = "shopweb-photos-v1";
 const MAX_PHOTOS = 250;
 const FILES = ["/", "/app.js", "/style.css", "/fonts/outfit.woff2", "/fonts/figtree.woff2", "/icon.svg", "/icon-180.png", "/icon-192.png",
-  "/img/lamat-mark.webp", "/img/lamat-logo.webp", "/faq", "/delivery-and-refunds", "/privacy", "/legal.css", "/legal.js"];
+  "/img/lamat-mark.webp", "/img/lamat-logo.webp", "/faq", "/delivery-and-refunds", "/privacy", "/terms", "/legal.css", "/legal.js"];
 const PHOTO_PREFIX = "https://dkcbbdrlytsevnvlabdp.supabase.co/storage/v1/object/public/product-images/";
 
 // A copy is kept only of a good, direct answer: a redirected one can't be replayed for a page.

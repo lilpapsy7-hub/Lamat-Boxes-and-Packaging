@@ -63,7 +63,7 @@
   <div class="deal-side" id="deal-side"></div>
 </section>
 
-<section class="wrap trust" aria-label="Why shop with us">
+<section id="why" class="wrap trust" aria-label="Why shop with us">
   <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="7" cy="17.5" r="1.8" fill="#fff" stroke="currentColor" stroke-width="1.6"/><circle cx="17" cy="17.5" r="1.8" fill="#fff" stroke="currentColor" stroke-width="1.6"/></svg><span><b id="trust-del">Pickup or delivery</b><small>Collect at the shop or get it delivered</small></span></div>
   <div><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18" stroke="currentColor" stroke-width="1.8"/></svg><span><b>MoMo, card or cash</b><small>Pay the way that suits you</small></span></div>
   <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span><b>Custom branding</b><small>Your logo on bags and boxes · <a href="#quote" data-quote>Get a quote</a></small></span></div>
@@ -88,17 +88,39 @@
 <section id="about" class="about" hidden aria-label="About us"></section>
 
 <footer class="foot">
-  <div class="wrap foot-cols">
-    <div class="foot-col foot-about"><div class="foot-brand"><span id="logo-foot"></span><b id="foot-name">Lamat Boxes and Decor</b></div>
-      <p>Paper bags, gift boxes, packaging, hampers and decor setups, packed with care at Tema Newtown, opposite Bellas Cafe and Lounge. We deliver across Tema and Accra. Order online and pay with MoMo, card or cash.</p>
-      <div class="socials" id="foot-social"><a class="soc soc-instagram" href="https://www.instagram.com/lamatboxes" target="_blank" rel="noopener" aria-label="Instagram" title="Instagram">Instagram</a></div></div>
-    <div class="foot-col"><h4>Shop</h4><ul id="foot-shop"></ul></div>
-    <div class="foot-col"><h4>Services</h4><ul><li><a href="#bookings" data-booklink hidden>Decor &amp; picnic bookings</a></li><li><a href="#quote" data-quote>Custom branded packaging</a></li><li><a href="#products">Gift hampers</a></li></ul></div>
-    <div class="foot-col"><h4>Help</h4><ul><li><a href="/faq">Questions &amp; answers</a></li><li><a href="/delivery-and-refunds">Delivery, returns &amp; refunds</a></li><li><a href="/privacy">Privacy</a></li><li><button type="button" id="foot-orders">Track my order</button></li></ul></div>
-    <div class="foot-col"><h4>Contact us</h4><ul id="foot-contact"><li>Order online any time</li></ul></div>
-  </div>
-  <div class="wrap copy">© <span id="year">2026</span> Lamat Boxes and Decor. All rights reserved.</div>
-</footer>
+    <div class="wrap foot-band">
+      <div class="fb-text">
+        <div class="foot-brand"><span id="logo-foot"></span><b id="foot-name">Lamat Boxes and Decor</b><sup class="tm">™</sup></div>
+        <p class="fb-tag">Packed with care. Given with love.</p>
+        <p>Paper bags, gift boxes, packaging, hampers and decor setups, packed by hand at Tema Newtown, opposite Bellas Cafe and Lounge. We deliver across Tema and Accra. Order online and pay with MoMo, card or cash.</p>
+      </div>
+      <svg class="fb-art" viewBox="0 0 320 200" role="img" aria-label="A stack of wrapped Lamat gift boxes">
+        <ellipse cx="160" cy="188" rx="140" ry="9" fill="#000" opacity=".22"/>
+        <g><rect x="28" y="100" width="150" height="86" rx="6" fill="#D6085E"/><rect x="22" y="86" width="162" height="22" rx="5" fill="#E8337B"/>
+          <rect x="94" y="86" width="18" height="100" fill="#F6C343"/>
+          <path d="M103 86c-14-22-40-20-36-6 3 9 22 8 36 6zm0 0c14-22 40-20 36-6-3 9-22 8-36 6z" fill="#F6C343"/></g>
+        <g><rect x="186" y="122" width="112" height="64" rx="6" fill="#6B2E9E"/><rect x="181" y="110" width="122" height="18" rx="5" fill="#8447B8"/>
+          <rect x="181" y="140" width="122" height="12" fill="#fff" opacity=".85"/><rect x="234" y="110" width="14" height="76" fill="#fff" opacity=".85"/>
+          <circle cx="241" cy="146" r="9" fill="#fff"/></g>
+        <g><rect x="58" y="36" width="96" height="50" rx="5" fill="#fff"/><rect x="52" y="26" width="108" height="16" rx="4" fill="#F3E6F7"/>
+          <rect x="99" y="26" width="14" height="16" fill="#D6085E"/>
+          <path d="M106 26c-10-18-32-17-29-5 2 8 18 7 29 5zm0 0c10-18 32-17 29-5-2 8-18 7-29 5z" fill="#D6085E"/>
+          <text x="106" y="70" text-anchor="middle" font-family="Georgia,serif" font-size="13" font-weight="700" fill="#6B2E9E">Lamat</text></g>
+        <g fill="#F6C343"><path d="M270 40l4 10 10 4-10 4-4 10-4-10-10-4 10-4z"/><path d="M30 44l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" opacity=".8"/><circle cx="214" cy="80" r="3"/></g>
+      </svg>
+    </div>
+    <div class="wrap foot-cols">
+      <div class="foot-col"><h4>About us</h4><ul><li><a href="#about" data-aboutlink>Meet the founder</a></li><li><a href="#why">Why shop with us</a></li><li><a href="#cats">Shop by category</a></li><li><a href="/privacy">How we use your details</a></li></ul></div>
+      <div class="foot-col"><h4>Help</h4><ul><li><a href="/faq">Questions &amp; answers</a></li><li><button type="button" id="foot-orders">Track my order</button></li><li><a href="/delivery-and-refunds">Delivery &amp; collection</a></li><li><a href="/delivery-and-refunds">Returns &amp; refunds</a></li></ul></div>
+      <div class="foot-col"><h4>Shop</h4><ul id="foot-shop"></ul></div>
+      <div class="foot-col"><h4>Services</h4><ul><li><a href="#bookings" data-booklink hidden>Decor &amp; picnic bookings</a></li><li><a href="#quote" data-quote>Custom branded packaging</a></li><li><a href="#products">Gift hampers</a></li><li><a href="#quote" data-quote>Bulk &amp; corporate orders</a></li></ul></div>
+      <div class="foot-col"><h4>Contact us</h4><ul id="foot-contact"><li>Order online any time</li></ul></div>
+    </div>
+    <div class="wrap foot-bar">
+      <div class="socials" id="foot-social"><a class="soc soc-instagram" href="https://www.instagram.com/lamatboxes" target="_blank" rel="noopener" aria-label="Instagram" title="Instagram">Instagram</a></div>
+      <nav class="fb-legal" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy">Privacy policy</a><a href="/delivery-and-refunds">Refunds</a><span>© <span id="year">2026</span> Lamat Boxes and Decor™</span></nav>
+    </div>
+  </footer>
 
 <div id="drawer" class="drawer" hidden>
   <div class="shade" data-close></div>

@@ -83,7 +83,7 @@ async function sitemap(url, env) {
   try { cat = await catalog(env); } catch {}
   const loc = u => `<url><loc>${u.replace(/&/g, "&amp;")}</loc></url>`;
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`
-    + ["/", "/faq", "/delivery-and-refunds", "/privacy"].map(u => loc(url.origin + u)).join("") + (cat.products || []).map(p => loc(url.origin + pathOf(p))).join("") + "</urlset>";
+    + ["/", "/faq", "/delivery-and-refunds", "/privacy", "/terms"].map(u => loc(url.origin + u)).join("") + (cat.products || []).map(p => loc(url.origin + pathOf(p))).join("") + "</urlset>";
   return new Response(xml, { headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
 }
 
