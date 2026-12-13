@@ -1519,3 +1519,5 @@ header.top .catnav { z-index: 1; }
   main.wrap > .quote-cta:not(#hamper-cta) { order: 5; }
   main.wrap > #products > .prow:first-child .cat-title, main.wrap > #products > .list-head:first-child .cat-title { margin-top: 8px; }
 }
+
+#foot-contact a[href^="mailto:"] { overflow-wrap: anywhere; }

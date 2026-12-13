@@ -441,6 +441,7 @@ function renderFooter() {
   const c = contact(), map = safeLink(c.map);
   $("#foot-contact").innerHTML = [c.phone ? `<li><a href="tel:${esc(c.phone)}">Call ${esc(c.phone)}</a></li>` : "",
     waNumber() ? `<li><a href="https://wa.me/${waNumber()}" target="_blank" rel="noopener">WhatsApp us</a></li>` : "",
+    `<li><a href="mailto:${esc(shopEmail())}">Email ${esc(shopEmail())}</a></li>`,
     c.address ? `<li class="fc-where"><b>Where to find us</b>${esc(c.address)}${map ? `<br><a href="${esc(map)}" target="_blank" rel="noopener">Get directions →</a>` : ""}</li>` : "",
     c.hours ? `<li class="fc-where"><b>Opening hours</b>${esc(c.hours)}</li>` : "",
     `<li>Order online any time</li>`].join("");
@@ -818,6 +819,8 @@ const payWords = () => ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[pa
 /* ------------------------------------------------------------ thank-you message */
 // The owner sets the shop's phone, WhatsApp and a short thank-you note in the staff app ("contact" setting).
 const contact = () => catalog.contact || {};
+// The shop's email: the one saved in the shop settings, or the address the owner gave (13 Dec 2026).
+const shopEmail = () => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact().email || "") ? contact().email : "lamatluxe29@gmail.com");
 const intlPhone = n => { const d = String(n || "").replace(/\D/g, ""); return d.startsWith("0") ? "233" + d.slice(1) : d; };
 function thanksHtml({ name, reference, total, items, mode, delivery, momo, method }) {
   const c = contact(), where = delivery ? "delivery" : "pickup", rider = delivery && dset().mode === "rider";
