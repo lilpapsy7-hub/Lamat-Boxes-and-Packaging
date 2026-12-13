@@ -21,9 +21,13 @@
 //   POST /shop-orders/status   {reference}  -> checks with Paystack, returns the order summary.
 //   POST /shop-orders/track    {refs:[...]} -> "My orders" on the customer's device: each order's progress.
 //                              {reference, phone} -> the same for one order, when the phone matches (adds it to "My orders").
-//   POST /shop-orders/review   {reference, phone, product_uid, rating 1-5, text, name} -> a customer's review of an item
-//                              from an order they have received. Saved as a "review" record, status "pending",
-//                              until the owner approves it in the staff app; approved ones appear in shop_catalog.
+//   POST /shop-orders/review   {reference, phone, answers:{quality,packaging,on_time,value,recommend} each 1-5, text, name}
+//                              -> a customer's review of an order they have received: 5 quick questions and an optional
+//                              comment. Saved as one "review" record, status "pending", with the overall stars (the
+//                              average of the 5 answers, rounded) and every product in the order (product_uids), until
+//                              the owner approves it in the staff app; approved ones appear in shop_catalog under each
+//                              of those products. The older form {reference, phone, product_uid, rating 1-5, text, name}
+//                              (one item) still works for pages opened before this change.
 //   POST /shop-orders/wa-intent {kind:"cart", items, customer?} | {kind:"quote", quote:{item,qty,size,needed,notes}, customer}
 //                              -> a WhatsApp alert to the staff when a customer taps "Order on WhatsApp" or sends a quote.
 //   POST /shop-orders/webhook  (Paystack calls this; signature checked)
@@ -402,6 +406,7 @@ async function trackOne(order: any) {
     reference: order.reference, created_at: order.created_at, total: order.total, items: order.items, stage,
     paid: order.status === "paid" || !!r.paid, delivery, pay_method: c.pay_method ?? (c.momo ? "MoMo" : order.status === "paid" ? "Online" : ""),
     done_at: r.handled_at ?? null, name: c.name ?? "",
+    reviewed: r.status === "collected" ? await orderReviewed(order.reference) : false,
   };
 }
 async function track(body: any, ip: string) {
@@ -489,11 +494,29 @@ async function waIntent(body: any, ip: string) {
 }
 
 /* ------------------------------------------------------------ reviews from customers who received their order */
+// The 5 questions customers answer (the website shows the same keys; the staff app shows the short labels).
+const REVIEW_QS: [string, string][] = [
+  ["quality", "Quality"], ["packaging", "Packaging and presentation"], ["on_time", "Ready or delivered on time"],
+  ["value", "Value for money"], ["recommend", "Would recommend us"],
+];
+const orderReviewed = async (reference: string) => {
+  const { count } = await db.from("records").select("uid", { count: "exact", head: true }).eq("kind", "review").eq("data->>order_ref", reference);
+  return (count ?? 0) > 0;
+};
 async function review(body: any, ip: string) {
   const reference = String(body?.reference ?? "").trim().toUpperCase().replace(/\s+/g, "");
   const phone = lastDigits(body?.phone);
   const productUid = String(body?.product_uid ?? "").slice(0, 64);
-  const rating = Number(body?.rating);
+  const isOrder = body?.answers && typeof body.answers === "object";
+  const answers: Record<string, number> = {};
+  if (isOrder) {
+    for (const [k] of REVIEW_QS) {
+      const v = Number(body.answers[k]);
+      if (!Number.isInteger(v) || v < 1 || v > 5) return fail("Please answer all 5 questions with 1 to 5 stars.");
+      answers[k] = v;
+    }
+  }
+  const rating = isOrder ? Math.round(Object.values(answers).reduce((a, b) => a + b, 0) / REVIEW_QS.length) : Number(body?.rating);
   const text = cleanText(body?.text, 500);
   const words = cleanText(body?.name, 60).split(/\s+/).filter(Boolean);
   const name = words.length ? `${words[0]}${words.length > 1 ? " " + words[words.length - 1][0].toUpperCase() + "." : ""}`.slice(0, 40) : "Customer";
@@ -506,20 +529,41 @@ async function review(body: any, ip: string) {
   const { data: order } = /^WEB[0-9A-F]{12}$/.test(reference) && phone.length === 9
     ? await db.from("web_orders").select("*").eq("reference", reference).maybeSingle() : { data: null };
   if (!order || lastDigits(order.customer?.phone) !== phone) return fail("We couldn't match this order to your phone number.", 404);
-  const item = (order.items ?? []).find((i: any) => i.product_uid === productUid);
-  if (!item) return fail("That item isn't in this order.", 404);
   const { data: rec } = await db.from("records").select("data").eq("kind", "web_order").eq("uid", reference.toLowerCase()).maybeSingle();
   if (rec?.data?.status !== "collected") return fail("You can review this once you've received your order.");
-  const uid = "rv" + (await sha(`${reference}:${productUid}`)).slice(0, 14);
+  let data: Record<string, unknown>, uid: string, what: string;
+  if (isOrder) {
+    // Every real product in the order (not hamper fillers, packing or delivery lines) gets these stars on its page.
+    const lines = (order.items ?? []).filter((i: any) => i?.product_uid && !/^Hamper \d/.test(String(i.name ?? "")));
+    const uids = [...new Set(lines.map((i: any) => String(i.product_uid)))].slice(0, 30);
+    const { data: prods } = uids.length ? await db.from("records").select("uid").eq("kind", "product").in("uid", uids) : { data: [] };
+    const known = new Set((prods ?? []).map((p: any) => p.uid));
+    const keep = lines.filter((i: any) => known.has(String(i.product_uid)));
+    const productUids = [...new Set(keep.map((i: any) => String(i.product_uid)))];
+    const names = [...new Set(keep.map((i: any) => String(i.name ?? "").replace(/\s*\([^)]*\)\s*$/, "")))];
+    if (await orderReviewed(reference)) return fail("You've already reviewed this order. Thank you!", 409);
+    uid = "rv" + (await sha(`${reference}:order`)).slice(0, 14);
+    what = names.length ? names.join(", ").slice(0, 200) : `Order ${reference}`;
+    data = { product_uid: productUids[0] ?? "", product_uids: productUids, product_name: what, order_ref: reference, name, rating, answers, text };
+  } else {
+    const item = (order.items ?? []).find((i: any) => i.product_uid === productUid);
+    if (!item) return fail("That item isn't in this order.", 404);
+    const { data: whole } = await db.from("records").select("uid").eq("kind", "review").eq("uid", "rv" + (await sha(`${reference}:order`)).slice(0, 14)).maybeSingle();
+    if (whole) return fail("You've already reviewed this order. Thank you!", 409);
+    uid = "rv" + (await sha(`${reference}:${productUid}`)).slice(0, 14);
+    what = String(item.name ?? "").replace(/\s*\([^)]*\)\s*$/, "");
+    data = { product_uid: productUid, product_name: what, order_ref: reference, name, rating, text };
+  }
   const { data: had } = await db.from("records").select("uid").eq("kind", "review").eq("uid", uid).maybeSingle();
-  if (had) return fail("You've already reviewed this item. Thank you!", 409);
-  const productName = String(item.name ?? "").replace(/\s*\([^)]*\)\s*$/, "");
+  if (had) return fail(isOrder ? "You've already reviewed this order. Thank you!" : "You've already reviewed this item. Thank you!", 409);
   const ins = await db.from("records").insert({ kind: "review", uid, updated_at: nowUtc(), device: "website", data: {
-    product_uid: productUid, product_name: productName, order_ref: reference, name, rating, text,
-    created_at: ghanaStamp(), status: "pending", reply: "", handled_by: "", handled_at: "",
+    ...data, created_at: ghanaStamp(), status: "pending", reply: "", handled_by: "", handled_at: "",
   } });
   if (ins.error) return fail("Could not save your review. Try again.", 500);
-  inBackground(notifyStaff([`*New review* ${"★".repeat(rating)}${"☆".repeat(5 - rating)}`, `${productName} · ${name}`, ...(text ? ["", text.slice(0, 300)] : []), "",
+  const st = (n: number) => `${"★".repeat(n)}${"☆".repeat(5 - n)}`;
+  inBackground(notifyStaff([`*New review* ${st(rating)}`, `${what.slice(0, 120)} · ${name}`,
+    ...(isOrder ? ["", ...REVIEW_QS.map(([k, l]) => `${l}: ${st(answers[k])}`)] : []),
+    ...(text ? ["", text.slice(0, 300)] : []), "",
     "Open the staff app, Today, Customer reviews, to approve it."].join("\n")));
   return json({ ok: true });
 }
