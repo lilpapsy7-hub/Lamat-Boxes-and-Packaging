@@ -2168,4 +2168,30 @@ render();
 if (S.key || S.code) backgroundSync();
 setInterval(() => { if ((S.key || S.code) && !document.querySelector(".sheet-bg")) backgroundSync(); }, SYNC_EVERY_MS);
 window.addEventListener("online", () => backgroundSync());
+/* Install as an app: the browser's own prompt on Android and desktop Chrome/Edge, Share > Add to Home Screen steps on iPhone/iPad. */
+const INST_KEY = "shopsales.inst.v1";
+const instStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const instIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let instEvt = null;
+function instShow() {
+  const el = document.getElementById("inst");
+  el.hidden = instStandalone() || !(instEvt || instIOS) || Date.now() - Number(localStorage.getItem(INST_KEY) || 0) < 7 * 864e5;
+}
+document.getElementById("inst-x").onclick = () => { localStorage.setItem(INST_KEY, String(Date.now())); document.getElementById("inst").hidden = true; };
+document.getElementById("inst-go").onclick = async () => {
+  if (instEvt) {
+    instEvt.prompt(); await instEvt.userChoice.catch(() => null); instEvt = null; document.getElementById("inst").hidden = true;
+  } else if (instIOS) {
+    const bg = sheet(`<h2>Add Shop Sales to your home screen</h2>
+      <ol class="inst-steps"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (the square with an arrow).</li>
+      <li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
+      <p class="muted">Then open Shop Sales from its icon. Sign-in, Face ID and offline sales all work the same.</p>
+      <button class="btn wide" id="inst-ok">Got it</button>`);
+    bg.querySelector("#inst-ok").onclick = () => bg.remove();
+  }
+};
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); instEvt = e; instShow(); });
+addEventListener("appinstalled", () => { instEvt = null; document.getElementById("inst").hidden = true; });
+instShow();
+
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
