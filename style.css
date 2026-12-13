@@ -1095,6 +1095,13 @@ a.thumb { display: grid; color: inherit; text-decoration: none; }
 .pp-share svg { width: 18px; height: 18px; } .pp-share .wa-i { fill: #1FA855; }
 .pp-about h2, .pp-more h2 { font: 800 20px var(--display); color: var(--navy); margin: 18px 0 8px; }
 .pp-about p { color: var(--muted); line-height: 1.6; margin: 0; }
+.pp-inside { margin: 18px 0 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #FFF9FB; }
+.pp-inside h2 { font: 800 17px var(--display); color: var(--navy); margin: 0 0 8px; }
+.pp-inside ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+.pp-inside li { position: relative; padding-left: 16px; font-size: 14.5px; color: var(--navy); line-height: 1.35; }
+.pp-inside li::before { content: ""; position: absolute; left: 2px; top: .5em; width: 6px; height: 6px; border-radius: 50%; background: var(--pink-dark); }
+@media (max-width: 380px) { .pp-inside ul { grid-template-columns: 1fr; } }
+.inside-hint { display: block; margin: 0 4px 4px; font-size: 12.5px; font-weight: 700; color: var(--pink-dark); text-decoration: none; }
 .pp-more { margin-top: 34px; }
 .pp-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 14px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x mandatory; }
 .pp-mc { display: grid; gap: 4px; text-decoration: none; color: var(--navy); scroll-snap-align: start; }

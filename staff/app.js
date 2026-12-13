@@ -721,7 +721,7 @@ function deliveryFeeSheet() {
   };
 }
 function sizeSheet(p, sizes) {
-  const bg = sheet(`<h2>${esc(p.data.name)}</h2><p class="muted" style="margin:0 0 10px">Tap a size</p>
+  const bg = sheet(`<h2>${esc(p.data.name)}</h2><p class="muted" style="margin:0 0 10px">${/hamper|package/i.test(`${p.data.name} ${p.data.category || ""}`) ? "Tap one" : "Tap a size"}</p>
     <div class="sizes">${sizes.map((s, i) => `<button data-i="${i}"><b>${esc(s.name)}</b><span>${moneyNice(toCents(s.price))}</span></button>`).join("")}</div>
     <button class="btn ghost wide" id="cancel" style="margin-top:12px">Cancel</button>`);
   bg.querySelector("#cancel").onclick = () => bg.remove();
@@ -1399,6 +1399,7 @@ const SUGGESTED_AREAS = ["Accra Central 25", "Osu 30", "Labone 30", "Cantonments
      gift: {on, wrap_fee}                                 gift wrap at checkout (the card message is always free)
      hamper: {on, fee, box_words, items:[{name, price}]}  build-your-own hamper: a box from the shop + these fillers + packing fee
      bulk: {on, words, tiers:[{min, off}]}                 off% per piece when a customer buys min+ of one product
+     inside: {product uid: ["item", ...]}                 what's inside each ready-made hamper, listed on the website
    Until the owner saves, the suggested values below apply (the same ones the website uses). */
 const EXTRAS_DEFAULT = { gift: { on: true, wrap_fee: "10.00" }, hamper: { on: true, fee: "20.00", box_words: "box", items: [] },
   bulk: { on: true, words: "bag, box", tiers: [{ min: 50, off: 5 }, { min: 100, off: 10 }, { min: 500, off: 15 }] } };
@@ -1413,11 +1414,15 @@ function extrasSummary() {
   out.push(x.gift?.on ? `Gift wrap ${CURRENCY} ${x.gift.wrap_fee}` : "Gift wrap off");
   const n = (x.hamper?.items || []).length;
   out.push(!x.hamper?.on ? "Hamper builder off" : n ? `Hamper builder on, ${n} items to choose from` : "Hamper builder: add items to switch it on");
+  const ready = Object.values(x.inside || {}).filter(l => Array.isArray(l) && l.length).length;
+  if (ready) out.push(`${ready} ready-made hamper${ready > 1 ? "s" : ""} show what's inside`);
   out.push(x.bulk?.on && (x.bulk.tiers || []).length ? `Bulk prices: ${(x.bulk.tiers || []).map(t => `${t.min}+ ${t.off}% off`).join(", ")}` : "Bulk prices off");
   return out.join(". ") + (setting("extras", null) ? "." : ". (Suggested settings, not saved yet.)");
 }
+// Ready-made hampers and packages: products whose category or name says hamper or package.
+const readyHampers = () => products().filter(p => /hamper|package/i.test(`${p.data.name} ${p.data.category || ""}`));
 function extrasSheet() {
-  const x = extrasSetting();
+  const x = extrasSetting(), inside = x.inside && typeof x.inside === "object" ? x.inside : {};
   const bg = sheet(`<h2>Gifts, hampers and bulk prices</h2>
     <h3 style="margin:14px 0 4px">Gift wrap</h3>
     <label class="check"><input type="checkbox" id="g-on" ${x.gift?.on ? "checked" : ""}> Offer gift wrap at checkout</label>
@@ -1430,6 +1435,9 @@ function extrasSheet() {
     <label>Things to put inside, one per line with the price</label><textarea id="h-items" rows="7" placeholder="Ferrero Rocher (16 pcs) 120\nRed wine 150">${esc((x.hamper?.items || []).map(i => `${i.name} ${i.price}`).join("\n"))}</textarea>
     <button type="button" class="btn ghost wide" id="h-sug" style="margin-top:8px">Fill in suggested items</button>
     <div class="muted" style="font-size:13px;margin-top:6px">Only list things you keep in stock. Suggested prices are guesses: change them to yours. The builder appears once there is at least one item.</div>
+    ${readyHampers().length ? `<h3 style="margin:18px 0 4px">Ready-made hampers: what's inside</h3>
+    <div class="muted" style="font-size:13px">The website lists these under each hamper. One item per line, like "Milk (3)". Leave empty to show nothing.</div>
+    ${readyHampers().map(p => `<label>${esc(p.data.name)}</label><textarea data-in="${esc(p.uid)}" rows="4" placeholder="Towel set\nWine\nCornflakes">${esc((Array.isArray(inside[p.uid]) ? inside[p.uid] : []).join("\n"))}</textarea>`).join("")}` : ""}
     <h3 style="margin:18px 0 4px">Bulk prices</h3>
     <label class="check"><input type="checkbox" id="b-on" ${x.bulk?.on ? "checked" : ""}> Give a discount per piece on big orders</label>
     <label>For categories containing (empty means everything)</label><input id="b-words" value="${esc(x.bulk?.words || "")}" placeholder="bag, box">
@@ -1463,7 +1471,16 @@ function extrasSheet() {
     }
     tiers.sort((a, b) => a.min - b.min);
     if ($s("#b-on").checked && !tiers.length) return err("Add at least one bulk discount, like \"100 10\", or untick bulk prices.");
-    const value = {
+    const ins = {};
+    for (const [uid, l] of Object.entries(inside)) if (Array.isArray(l) && l.length && !bg.querySelector(`[data-in="${uid}"]`)) ins[uid] = l; // hampers not shown here keep their list
+    for (const t of bg.querySelectorAll("[data-in]")) {
+      const l = t.value.split("\n").map(s => s.trim().slice(0, 80)).filter(Boolean);
+      if (l.length > 40) return err("Please keep each hamper's list to 40 lines or fewer.");
+      if (l.length) ins[t.dataset.in] = l;
+    }
+    const kept = setting("extras", null);
+    const value = { ...(kept && typeof kept === "object" ? kept : {}),
+      inside: ins,
       gift: { on: $s("#g-on").checked, wrap_fee: wrap ?? "0.00" },
       hamper: { on: $s("#h-on").checked, fee: hfee, box_words: $s("#h-box").value.trim().slice(0, 80), items },
       bulk: { on: $s("#b-on").checked, words: $s("#b-words").value.trim().slice(0, 80), tiers },

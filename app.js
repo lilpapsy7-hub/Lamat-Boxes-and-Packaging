@@ -213,6 +213,11 @@ function bulkTiers(p) {
 const bulkOff = (p, n) => bulkTiers(p).reduce((o, t) => (n >= t.min ? t.off : o), 0);
 const offPrice = (c, off) => (off ? (c * BigInt(100 - off) + 50n) / 100n : c);
 const pieces = uid => Object.entries(basket).reduce((a, [k, q]) => a + (k === uid || k.startsWith(uid + "::") ? q : 0), 0);
+// A ready-made hamper's contents, typed by the owner in the staff app: extras.inside = {product uid: ["item", ...]}.
+const insideOf = p => { const l = p && (xset().inside || {})[p.uid]; return Array.isArray(l) ? l.map(x => String(x || "").trim()).filter(Boolean).slice(0, 40) : []; };
+// Hampers and packages have options ("With towel set"), not sizes.
+const optWord = p => p && (insideOf(p).length || /hamper|package/i.test(`${p.name} ${p.category || ""}`)) ? "option" : "size";
+const pricesDiffer = sz => new Set(sz.map(s => String(toCents(s.price)))).size > 1;
 const giftFee = () => { const g = xset().gift; return g && g.on ? toCents(g.wrap_fee) : null; };
 let gift = { on: false, wrap: false, msg: "" };
 // Hampers: basket key "hamper#<id>", contents kept here: {box: basket-style key of the box, items: {filler name: qty}}
@@ -580,10 +585,10 @@ function card(p) {
   const plus = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
   const tiers = bulkTiers(p);
   return `<div class="card${inBasket ? " picked" : ""}" data-uid="${esc(p.uid)}">${wishBtn(p)}<a class="thumb ${tone}${img ? " has-photo" : ""}" href="${productPath(p)}" data-open="${esc(p.uid)}" aria-label="${esc(p.name)}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" decoding="async" width="300" height="300" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : ""}${iconFor(p.name, p.category)}
-      ${sizes.length > 1 ? `<span class="badge">${sizes.length} sizes</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</a>
-    <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>${rateLine(p.uid, true)}${tiers.length ? `<div class="bulk-hint">Buy ${tiers[0].min}+, save ${tiers[0].off}%</div>` : ""}
-    ${sizes.length ? `<div class="price">${sizes.length > 1 ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
-      ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="Size for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>`
+      ${sizes.length > 1 ? `<span class="badge">${sizes.length} ${optWord(p)}s</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</a>
+    <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>${rateLine(p.uid, true)}${insideOf(p).length ? `<a class="inside-hint" href="${productPath(p)}" data-open="${esc(p.uid)}">${insideOf(p).length} items inside · see list</a>` : ""}${tiers.length ? `<div class="bulk-hint">Buy ${tiers[0].min}+, save ${tiers[0].off}%</div>` : ""}
+    ${sizes.length ? `<div class="price">${pricesDiffer(sizes) ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
+      ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="${optWord(p) === "option" ? "Option" : "Size"} for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>`
         : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select><div class="one-size">${esc(sizes[0].name)}</div>`}
       <button class="add" data-add="${esc(p.uid)}">${plus}Add to cart</button>`
     : `<div class="price">${money(toCents(p.price))}</div>
@@ -671,7 +676,7 @@ function renderBasket() {
     $("#panel-body").innerHTML = `<div class="cart-top"><span>${n} item${n === 1 ? "" : "s"}</span><button type="button" class="cart-clear" id="cart-clear">${bin}Clear cart</button></div>`
       + ls.map(l => { const img = photoUrl(l.p.image), nx = l.hamper ? null : bulkTiers(l.p).find(t => t.min > pieces(l.p.uid)); return `<div class="cline${l.hamper ? " hamper" : ""}">
         <span class="cl-ph">${l.hamper ? iconFor("hamper", "gift") : img ? `<img src="${esc(img)}" alt="" loading="lazy">` : iconFor(l.p.name, l.p.category)}</span>
-        <div class="cl-tx"><b>${esc(l.hamper ? "Custom hamper" : l.p.name)}</b>${l.hamper ? `<small>${esc(l.hamper.box.label)}, with ${esc(hamperText(l.hamper))}${l.hamper.fee > 0n ? `, packed for ${money(l.hamper.fee)}` : ""}</small>` : ""}${l.size ? `<small>Size: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each${l.off ? ` <s>${money(l.base)}</s> <em class="bulk-on">Bulk ${l.off}% off</em>` : ""}</small>
+        <div class="cl-tx"><b>${esc(l.hamper ? "Custom hamper" : l.p.name)}</b>${l.hamper ? `<small>${esc(l.hamper.box.label)}, with ${esc(hamperText(l.hamper))}${l.hamper.fee > 0n ? `, packed for ${money(l.hamper.fee)}` : ""}</small>` : ""}${l.size ? `<small>${optWord(l.p) === "option" ? "Option" : "Size"}: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each${l.off ? ` <s>${money(l.base)}</s> <em class="bulk-on">Bulk ${l.off}% off</em>` : ""}</small>
           ${nx && pieces(l.p.uid) >= nx.min / 5 ? `<small class="bulk-nudge">Add ${nx.min - pieces(l.p.uid)} more to save ${nx.off}% on every piece</small>` : ""}
           <div class="cl-row"><div class="stepper"><button data-m="${esc(l.key)}" aria-label="One less">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}" aria-label="One more">+</button></div>
           <button type="button" class="cl-rm" data-rm="${esc(l.key)}">Remove</button></div></div>
@@ -1090,7 +1095,8 @@ const productFromPath = () => { const m = location.pathname.match(/^\/p\/(?:.*-)
 function productBlurb(p) {
   const sz = sizesOf(p), shop = catalog.shop_name || "Lamat Boxes and Decor";
   return `${p.name} from ${shop}${p.category ? `, part of our ${p.category.toLowerCase()} range` : ""}. `
-    + (sz.length > 1 ? `Available in ${sz.length} sizes: ${sz.map(s => s.name).join(", ")}. ` : sz.length ? `Size: ${sz[0].name}. ` : "")
+    + (insideOf(p).length ? `Inside: ${insideOf(p).join(", ")}. ` : "")
+    + (sz.length > 1 ? `Available in ${sz.length} ${optWord(p)}s: ${sz.map(s => s.name).join(", ")}. ` : sz.length && optWord(p) === "size" ? `Size: ${sz[0].name}. ` : "")
     + "Custom branding with your logo or message is available on request. Order online and pay with MoMo, card or cash, then collect at the shop or have it delivered.";
 }
 let productUid = "", ppSize = {}, ppQty = 1;
@@ -1132,12 +1138,13 @@ function renderProduct() {
         <h1>${esc(p.name)}</h1>${rateLine(p.uid)}
         <div class="pp-price">${money(unit)}${size ? `<small>${esc(size.name)}</small>` : ""}</div>
         ${bulkTiers(p).length ? `<div class="pp-bulk"><b>Bulk prices${size ? ` for ${esc(size.name)}` : ""}</b><ul>${bulkTiers(p).map(t => `<li><span>${t.min}+ pieces</span><b>${money(offPrice(unit, t.off))} each</b><small>save ${t.off}%</small></li>`).join("")}</ul><small>Count all sizes of this item together.</small></div>` : ""}
-        ${sz.length > 1 ? `<div class="pp-lbl">Size</div><div class="pp-sizes">${sz.map(s => `<button type="button" class="${s === size ? "on" : ""}" data-sz="${esc(s.name)}"><b>${esc(s.name)}</b><span>${money(toCents(s.price))}</span></button>`).join("")}</div>` : ""}
+        ${sz.length > 1 ? `<div class="pp-lbl">${optWord(p) === "option" ? "Choose one" : "Size"}</div><div class="pp-sizes">${sz.map(s => `<button type="button" class="${s === size ? "on" : ""}" data-sz="${esc(s.name)}"><b>${esc(s.name)}</b><span>${money(toCents(s.price))}</span></button>`).join("")}</div>` : ""}
         <div class="pp-lbl">Quantity</div>
         <div class="pp-buy"><div class="stepper pp-qty"><button type="button" id="pp-m" aria-label="One less">−</button><span>${ppQty}</span><button type="button" id="pp-p" aria-label="One more">+</button></div>
           <button class="btn pp-add" id="pp-add">${TROLLEY}Add to cart · ${money(offPrice(unit, bulkOff(p, pieces(p.uid) + ppQty)) * BigInt(ppQty))}</button></div>
         <button class="btn ghost pp-now" id="pp-now">Buy now</button>
         ${inCart ? `<p class="pp-in">${BX_IC.check}${inCart} already in your cart. <button type="button" class="linkish" id="pp-cart">View cart</button></p>` : ""}
+        ${insideOf(p).length ? `<section class="pp-inside"><h2>What's inside</h2><ul>${insideOf(p).map(i => `<li>${esc(i)}</li>`).join("")}</ul></section>` : ""}
         <ul class="pp-trust"><li>${BX_IC.van}<span><b>Collect or delivery</b>Pick up at the shop or have it delivered</span></li>
           <li>${BX_IC.check}<span><b>Pay your way</b>MoMo, card or cash</span></li>
           <li>${BX_IC.palette}<span><b>Make it yours</b>Ask us about printing your logo or message</span></li></ul>
@@ -1147,7 +1154,7 @@ function renderProduct() {
       </div>
     </div>
     ${reviewsHtml(p)}
-    ${more.length ? `<section class="pp-more"><h2>You may also like</h2><div class="pp-row">${more.map(x => `<a class="pp-mc" href="${productPath(x)}" data-open="${esc(x.uid)}"><span class="pp-mi">${photoUrl(x.image) ? `<img src="${esc(photoUrl(x.image))}" alt="" loading="lazy">` : iconFor(x.name, x.category)}</span><b>${esc(x.name)}</b><span>${sizesOf(x).length > 1 ? "from " : ""}${money(minPrice(x))}</span></a>`).join("")}</div></section>` : ""}
+    ${more.length ? `<section class="pp-more"><h2>You may also like</h2><div class="pp-row">${more.map(x => `<a class="pp-mc" href="${productPath(x)}" data-open="${esc(x.uid)}"><span class="pp-mi">${photoUrl(x.image) ? `<img src="${esc(photoUrl(x.image))}" alt="" loading="lazy">` : iconFor(x.name, x.category)}</span><b>${esc(x.name)}</b><span>${pricesDiffer(sizesOf(x)) ? "from " : ""}${money(minPrice(x))}</span></a>`).join("")}</div></section>` : ""}
   </div>`;
   const body = $("#panel-body");
   wireOpen(body);
@@ -1779,7 +1786,7 @@ function matchScore(text, query) {
   }
   return score;
 }
-const productText = p => `${p.name} ${p.category || ""} ${sizesOf(p).map(z => z.name).join(" ")}`;
+const productText = p => `${p.name} ${p.category || ""} ${sizesOf(p).map(z => z.name).join(" ")} ${insideOf(p).join(" ")}`;
 const productMatches = (p, q) => matchScore(productText(p), q) > 0;
 function minPrice(p) { const sz = sizesOf(p); return sz.length ? sz.reduce((m, z) => toCents(z.price) < m ? toCents(z.price) : m, toCents(sz[0].price)) : toCents(p.price); }
 function hl(name, q) { // bold the typed words inside the name

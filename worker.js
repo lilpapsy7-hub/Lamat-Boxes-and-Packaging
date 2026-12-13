@@ -22,10 +22,13 @@ async function catalog(env) {
   if (!r.ok) throw new Error(`catalog ${r.status}`);
   return r.json();
 }
-const blurb = (p, shop) => {
-  const sz = sizesOf(p);
+// A ready-made hamper's contents from the owner's extras setting (same as insideOf() in app.js).
+const insideOf = (cat, p) => { const l = ((cat.extras || {}).inside || {})[p.uid]; return Array.isArray(l) ? l.map(x => String(x || "").trim()).filter(Boolean).slice(0, 40) : []; };
+const blurb = (p, shop, inside = []) => {
+  const sz = sizesOf(p), word = inside.length || /hamper|package/i.test(`${p.name} ${p.category || ""}`) ? "options" : "sizes";
   return `${p.name} from ${shop}${p.category ? `, part of our ${p.category.toLowerCase()} range` : ""}. `
-    + (sz.length > 1 ? `Available in ${sz.length} sizes: ${sz.map(s => s.name).join(", ")}. ` : "")
+    + (inside.length ? `Inside: ${inside.join(", ")}. ` : "")
+    + (sz.length > 1 ? `Available in ${sz.length} ${word}: ${sz.map(s => s.name).join(", ")}. ` : "")
     + "Custom branding available. Order online and pay with MoMo, card or cash, then collect at our Tema Newtown shop or get it delivered in Tema and Accra.";
 };
 
@@ -40,8 +43,8 @@ async function productPage(req, url, id, env) {
   const shop = cat.shop_name || "Lamat Boxes and Decor", link = url.origin + canon;
   const sz = sizesOf(p), prices = (sz.length ? sz.map(s => cents(s.price)) : [cents(p.price)]).filter(c => c !== null);
   const low = prices.length ? Math.min(...prices) : 0, high = prices.length ? Math.max(...prices) : 0;
-  const img = photo(p.image_full) || photo(p.image), desc = blurb(p, shop);
-  const title = `${p.name} · GHS ${ghs(low)}${sz.length > 1 ? "+" : ""} · ${shop}`;
+  const img = photo(p.image_full) || photo(p.image), desc = blurb(p, shop, insideOf(cat, p));
+  const title = `${p.name} · GHS ${ghs(low)}${high > low ? "+" : ""} · ${shop}`;
   const ld = {
     "@context": "https://schema.org", "@type": "Product", name: p.name, description: desc, sku: p.uid, url: link,
     ...(img ? { image: [img] } : {}), ...(p.category ? { category: p.category } : {}), brand: { "@type": "Brand", name: shop },
