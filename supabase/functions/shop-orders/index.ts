@@ -24,6 +24,8 @@
 //   POST /shop-orders/review   {reference, phone, product_uid, rating 1-5, text, name} -> a customer's review of an item
 //                              from an order they have received. Saved as a "review" record, status "pending",
 //                              until the owner approves it in the staff app; approved ones appear in shop_catalog.
+//   POST /shop-orders/wa-intent {kind:"cart", items, customer?} | {kind:"quote", quote:{item,qty,size,needed,notes}, customer}
+//                              -> a WhatsApp alert to the staff when a customer taps "Order on WhatsApp" or sends a quote.
 //   POST /shop-orders/webhook  (Paystack calls this; signature checked)
 //   POST /shop-orders/info     -> {pay_online}: true once the Paystack key is set
 // When an order is paid online it is written as a "sale" record (payment MoMo or Card, served by
@@ -426,6 +428,66 @@ async function track(body: any, ip: string) {
   return json({ orders: [await trackOne(order)] });
 }
 
+/* ------------------------------------------------------------ WhatsApp orders and quotes started on the website
+   "Order on WhatsApp" (the cart) and "Get a quote" open the customer's WhatsApp with the message written; the
+   website also calls this so the staff get a WhatsApp alert straight away, even if the customer never presses
+   send. Item names and prices are looked up here, never taken from the browser. Limited per connection and
+   per hour so nobody can flood the staff's WhatsApp. */
+async function waIntent(body: any, ip: string) {
+  const kind = body?.kind === "quote" ? "quote" : "cart";
+  if (ip) {
+    const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "wa-intent").eq("who", ip).gt("at", since(60));
+    if ((count ?? 0) >= 6) return json({ ok: false });
+  }
+  const { count: all } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "wa-intent").gt("at", since(60));
+  if ((all ?? 0) >= 40) return json({ ok: false });
+  const c = body?.customer ?? {};
+  const name = cleanText(c.name, 60), phone = String(c.phone ?? "").replace(/[^\d+]/g, "").slice(0, 16);
+  const who = name || phone ? `${name || "Name not given"}${phone ? " · " + phone : ""}` : "Customer not known yet (they hadn't checked out before)";
+  const L: string[] = [];
+  if (kind === "quote") {
+    const q = body?.quote ?? {};
+    const item = cleanText(q.item, 40), qty = cleanText(q.qty, 12);
+    if (!item || !qty) return fail("Missing details.");
+    L.push("*Quote request started on the website*", who, "", `Item: ${item}`, `Quantity: ${qty}`);
+    for (const [k, v] of [["Size/colour", q.size], ["Needed by", q.needed], ["Notes", q.notes]]) { const t = cleanText(v, 200); if (t) L.push(`${k}: ${t}`); }
+  } else {
+    const wanted = (Array.isArray(body?.items) ? body.items : []).slice(0, 40);
+    if (!wanted.length) return fail("Your basket is empty.");
+    const { data: cat, error } = await db.rpc("shop_catalog");
+    if (error) return fail("Try again.", 500);
+    const byUid = new Map((cat.products as any[]).map((p) => [p.uid, p]));
+    let total = 0n, lines = 0;
+    L.push("*WhatsApp order started on the website*", who, "");
+    for (const w of wanted) {
+      const qty = Number(w?.qty);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 999) continue;
+      if (w?.hamper) {
+        const box = byUid.get(String(w.hamper.box?.uid));
+        const n = Array.isArray(w.hamper.items) ? w.hamper.items.length : 0;
+        L.push(`${qty} × Custom hamper${box ? ` (${box.name})` : ""}, ${n} item${n === 1 ? "" : "s"} inside`); lines++;
+        continue;
+      }
+      const p = byUid.get(String(w?.uid));
+      if (!p) continue;
+      const sizes = (Array.isArray(p.sizes) ? p.sizes : []).filter((x: any) => x && x.name && toCents(x.price) !== null);
+      const s = sizes.find((x: any) => x.name === String(w.size ?? ""));
+      if (sizes.length && !s) continue;
+      const price = toCents(s ? s.price : p.price);
+      if (price === null) continue;
+      total += price * BigInt(qty); lines++;
+      L.push(`${qty} × ${p.name}${s ? ` (${s.name})` : ""}  GHS ${fixed(price * BigInt(qty))}`);
+    }
+    if (!lines) return fail("Your basket is empty.");
+    if (total > 0n) L.push(`*About GHS ${fixed(total)}* at list prices${wanted.some((w: any) => w?.hamper) ? ", plus the hamper" : ""}`);
+  }
+  L.push("", "They were sent to WhatsApp to message you. If their message doesn't arrive, give them a call.");
+  if (ip) await db.from("auth_failures").insert({ what: "wa-intent", who: ip });
+  else await db.from("auth_failures").insert({ what: "wa-intent", who: "unknown" });
+  inBackground(notifyStaff(L.join("\n")));
+  return json({ ok: true });
+}
+
 /* ------------------------------------------------------------ reviews from customers who received their order */
 async function review(body: any, ip: string) {
   const reference = String(body?.reference ?? "").trim().toUpperCase().replace(/\s+/g, "");
@@ -724,6 +786,7 @@ Deno.serve(async (req) => {
     if (path === "status") return await status(body);
     if (path === "track") return await track(body, ip);
     if (path === "review") return await review(body, ip);
+    if (path === "wa-intent") return await waIntent(body, ip);
     if (path === "info") { console.log(keyShape()); return json({ pay_online: secret().startsWith("sk_"), human_check: !!turnstileSecret() }); }
     return fail("Not found", 404);
   } catch (e) {

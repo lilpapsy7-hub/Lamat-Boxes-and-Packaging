@@ -642,8 +642,9 @@ function renderBasket() {
           <button type="button" class="cl-rm" data-rm="${esc(l.key)}">Remove</button></div></div>
         <b class="cl-tot">${money(l.price * BigInt(l.qty))}</b></div>`; }).join("")
       + `<p class="net-inline" data-netnote${netNoteText() ? "" : " hidden"}>${esc(netNoteText())}</p>`
-      + totalsHtml() + `<button class="btn" id="to-checkout">Checkout · ${money(totals().total)}</button>${waNumber() ? `<a class="btn wa" href="${esc(basketWhatsApp())}" target="_blank" rel="noopener">${WA_ICON()}Order on WhatsApp</a>` : ""}<button class="btn ghost" data-close>Keep shopping</button>`;
+      + totalsHtml() + `<button class="btn" id="to-checkout">Checkout · ${money(totals().total)}</button>${waNumber() ? `<a class="btn wa" id="cart-wa" href="${esc(basketWhatsApp())}" target="_blank" rel="noopener">${WA_ICON()}Order on WhatsApp</a>` : ""}<button class="btn ghost" data-close>Keep shopping</button>`;
     $("#to-checkout").onclick = () => openPanel("checkout");
+    if ($("#cart-wa")) $("#cart-wa").onclick = () => tellStaff({ kind: "cart", items: orderItems() });
     const clr = $("#cart-clear");
     clr.onclick = () => {
       if (!clr.classList.contains("sure")) { clr.classList.add("sure"); clr.innerHTML = `${bin}Tap again to empty the cart`; setTimeout(() => { if (clr.isConnected) { clr.classList.remove("sure"); clr.innerHTML = `${bin}Clear cart`; } }, 4000); return; }
@@ -880,6 +881,23 @@ function wirePanel() { $("#drawer").querySelectorAll("[data-close]").forEach(b =
 const waNumber = () => { const n = intlPhone(contact().whatsapp || ((catalog.about || {}).social || {}).whatsapp || ""); return n.length >= 11 ? n : ""; };
 const waLink = text => `https://wa.me/${waNumber()}?text=${encodeURIComponent(text)}`;
 const WA_ICON = () => `<svg class="wa-i" viewBox="0 0 24 24" aria-hidden="true"><path d="${SOCIAL_ICONS.whatsapp}"/></svg>`;
+// Lines as the order server takes them.
+const orderItems = () => lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty });
+/* When a customer goes to WhatsApp to order or ask for a quote, the staff also get a WhatsApp alert, so a
+   sale isn't lost if the customer never presses send. The same request isn't sent twice within 10 minutes. */
+function tellStaff(body) {
+  if (DEMO) return;
+  let d = {}; try { d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}"); } catch {}
+  body = { customer: { name: d.name || "", phone: d.phone || "" }, ...body };
+  const sig = JSON.stringify(body);
+  let last = {}; try { last = JSON.parse(sessionStorage.getItem("shopweb.waTold") || "{}"); } catch {}
+  if (last.sig === sig && Date.now() - last.at < 600000) return;
+  try { sessionStorage.setItem("shopweb.waTold", JSON.stringify({ sig, at: Date.now() })); } catch {}
+  try {
+    fetch(`${ONLINE_URL}/functions/v1/shop-orders/wa-intent`, { method: "POST", keepalive: true,
+      headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" }, body: sig }).catch(() => {});
+  } catch {}
+}
 function basketWhatsApp() {
   const t = totals();
   return waLink(waReceipt({ title: "ORDER REQUEST", sections: [lines().map(l => [`${l.qty} x ${l.label}`, money(l.price * BigInt(l.qty))]),
@@ -2022,6 +2040,7 @@ function openQuote() {
       notes: v("#qn"), foot: "My logo follows in this chat. Please send me a price and a mock-up. Thank you!" });
     if (DEMO) return (err.textContent = "This is the demo shop, so nothing is sent.");
     if (!waNumber()) { const c = contact(); return (err.textContent = c.phone ? `Please call us on ${c.phone} with these details.` : "Please contact us with these details."); }
+    tellStaff({ kind: "quote", customer: { name, phone }, quote: { item, qty, size: v("#qs"), needed: v("#qd"), notes: v("#qn") } });
     window.open(waLink(msg), "_blank", "noopener");
     $("#panel-body").innerHTML = `<div class="done"><div class="tick">✓</div><h3>Almost done, ${esc(name)}</h3>
       <p class="muted">Press send in WhatsApp and add your logo. We'll reply with a price and a mock-up.</p>
