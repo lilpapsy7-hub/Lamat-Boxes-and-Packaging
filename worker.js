@@ -9,7 +9,7 @@ const ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 // Must match slugify() in app.js.
 const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
 const pathOf = p => `/p/${slugify(p.name)}-${String(p.uid).slice(0, 8)}`;
-const photo = u => typeof u === "string" && u.startsWith(`${SUPA}/storage/v1/object/public/product-images/`) ? u : "";
+const photo = u => typeof u === "string" && (u.startsWith(`${SUPA}/storage/v1/object/public/product-images/`) || /^https:\/\/lamatboxesanddecor\.com\/img\/products\/[\w-]+\.(jpg|webp)$/.test(u)) ? u : "";
 const cents = t => { const m = String(t ?? "").trim().match(/^(\d+)(?:\.(\d{1,2}))?$/); return m ? Number(m[1]) * 100 + Number((m[2] || "0").padEnd(2, "0")) : null; };
 const ghs = c => (c / 100).toFixed(2);
 const sizesOf = p => (Array.isArray(p.sizes) ? p.sizes : []).filter(s => s && s.name && cents(s.price) !== null);

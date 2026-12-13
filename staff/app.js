@@ -634,7 +634,8 @@ function renderSyncLine() {
   el.className = "sync" + (S.syncError ? " bad" : S.outbox.length ? " wait" : "");
 }
 
-const photoUrl = u => typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/product-images/`) ? u : "";
+// Photos the app uploaded, or ones kept with the website under /img/products/.
+const photoUrl = u => typeof u === "string" && (u.startsWith(`${ONLINE_URL}/storage/v1/object/public/product-images/`) || /^https:\/\/lamatboxesanddecor\.com\/img\/products\/[\w-]+\.(jpg|webp)$/.test(u)) ? u : "";
 
 /* ------------------------------------------------------------ sell */
 function renderSell() {

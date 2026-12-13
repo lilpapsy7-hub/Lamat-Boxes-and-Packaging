@@ -573,8 +573,10 @@ function renderPromos() {
 }
 
 // Product photos come from the shop's own storage; anything else is ignored.
+// A product photo: one the staff app uploaded, or one kept with the website itself under /img/products/.
+const SITE_PHOTO = /^https:\/\/lamatboxesanddecor\.com\/img\/products\/[\w-]+\.(jpg|webp)$/;
 function photoUrl(u) {
-  return typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/product-images/`) ? u : "";
+  return typeof u === "string" && (u.startsWith(`${ONLINE_URL}/storage/v1/object/public/product-images/`) || SITE_PHOTO.test(u)) ? u : "";
 }
 function card(p) {
   const qty = basket[p.uid] || 0;
