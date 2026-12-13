@@ -38,6 +38,10 @@ let fulfil = "pickup", deliveryArea = "";
 const dset = () => catalog.delivery || { mode: "off" };
 const deliveryOn = () => ["areas", "flat", "free", "rider"].includes(dset().mode);
 const delivering = () => deliveryOn() && fulfil === "delivery";
+// The short line under "Delivery" at checkout. It depends only on the shop's delivery setting, so it reads the same before and after it's tapped.
+const deliveryTag = () => { const m = dset().mode; return m === "free" ? "Free" : m === "rider" ? "Fee confirmed by phone" : m === "flat" ? money(deliveryFee()) : m === "areas" ? "Fee by area" : ""; };
+// Where customers collect pickup orders: the address saved in the staff app, or the shop's known address.
+const shopAddress = () => (catalog.contact && catalog.contact.address) || SHOP_ADDRESS;
 function deliveryFee() { // cents, or null when an area still has to be chosen
   const d = dset();
   if (d.mode === "areas") { const a = (d.areas || []).find(x => x.name === deliveryArea); return a ? toCents(a.fee) : null; }
@@ -702,8 +706,8 @@ function renderCheckout() {
     <section class="co-sec"><h3><i>1</i>${deliveryOn() ? "Delivery or pickup" : "Pickup"}</h3>
       ${deliveryOn() ? `<div class="choice co-choice">
         <label><input type="radio" name="ff" value="pickup" ${fulfil === "pickup" ? "checked" : ""}><span><b>Pick up</b><small>Collect at the shop</small></span></label>
-        <label><input type="radio" name="ff" value="delivery" ${fulfil === "delivery" ? "checked" : ""}><span><b>Delivery</b><small>${dset().mode === "free" ? "Free" : rider ? "Fee confirmed by phone" : dset().mode === "flat" ? money(deliveryFee()) : "Fee by area"}</small></span></label></div>` : ""}
-      <p class="co-hint">${delivering() ? "We'll call you, then bring your order to you." : "We'll prepare your order for collection at the shop and call you when it's ready."}${rider ? " The delivery fee depends on where you are: we'll tell you when we call, and you pay it on delivery." : ""}</p>
+        <label><input type="radio" name="ff" value="delivery" ${fulfil === "delivery" ? "checked" : ""}><span><b>Delivery</b><small>${deliveryTag()}</small></span></label></div>` : ""}
+      <p class="co-hint">${delivering() ? "We'll call you, then bring your order to you." : `Collect at <b>${esc(shopAddress())}</b>. We'll call you when your order is ready.${/^https:\/\//.test(contact().map || "") ? ` <a href="${esc(contact().map)}" target="_blank" rel="noopener">Get directions</a>` : ""}`}${rider ? " The delivery fee depends on where you are: we'll tell you when we call, and you pay it on delivery." : ""}</p>
       ${delivering() ? `${dset().mode === "areas" ? `<label for="ar">Delivery area</label><select id="ar" class="area"><option value="">Choose your area</option>${(dset().areas || []).map(a => `<option value="${esc(a.name)}" ${a.name === deliveryArea ? "selected" : ""}>${esc(a.name)} · ${money(toCents(a.fee))}</option>`).join("")}</select>` : ""}
       <label for="ad">Delivery address</label><textarea id="ad" maxlength="220" placeholder="Start typing your area or street">${esc(d.address)}</textarea>
       <label for="lm">Nearest landmark</label><input id="lm" maxlength="80" placeholder="e.g. Opposite the Shell filling station" value="${esc(d.landmark)}">` : ""}
