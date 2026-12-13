@@ -447,8 +447,8 @@ function renderFooter() {
   renderFootArt();
   const tel = c.phone ? String(c.phone).replace(/[^\d+]/g, "") : "";
   document.querySelectorAll("[data-support]").forEach(el => {
-    el.innerHTML = [tel ? `<a class="sup-call" href="tel:${esc(tel)}">Call us</a>` : "",
-      waNumber() ? `<a class="sup-wa" href="https://wa.me/${waNumber()}" target="_blank" rel="noopener">WhatsApp us</a>` : ""].join("");
+    el.innerHTML = [tel ? `<a class="sup-call" href="tel:${esc(tel)}" aria-label="Call us"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.5h2.6l1.4 4-2 1.6a11 11 0 0 0 6.3 6.3l1.6-2 4 1.4v2.6a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7a2 2 0 0 1 2.1-2.2z" fill="currentColor"/></svg><span>Call us</span></a>` : "",
+      waNumber() ? `<a class="sup-wa" href="https://wa.me/${waNumber()}" target="_blank" rel="noopener" aria-label="WhatsApp us"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3zm4.6 12.6c-.2.6-1.2 1.1-1.7 1.2-.4 0-1 .1-3.1-.8-2.6-1.1-4.2-3.8-4.3-4-.1-.2-1-1.4-1-2.6s.6-1.8.9-2.1c.2-.2.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 1.9c.1.2.1.4 0 .5l-.3.5-.4.4c-.1.1-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.3 2.4 1.5.3.1.5.1.6-.1l.9-1.1c.2-.3.4-.2.6-.1l1.8.9c.3.1.4.2.5.3.1.2.1.8-.1 1.4z" fill="currentColor"/></svg><span>WhatsApp us</span></a>` : ""].join("");
     el.hidden = !el.innerHTML;
   });
   shopData();
@@ -2128,6 +2128,14 @@ addEventListener("online", () => {
   checkOnline().then(v => { if (v) onlineAvailable = true; });
   loadCatalog(true).then(r => { if (r === "changed" && view === "basket" && !$("#drawer").hidden) renderBasket(); });
 });
+/* Footer columns fold into tap-to-open sections on phones. */
+document.querySelectorAll(".foot-cols .foot-col h4").forEach(h => {
+  h.setAttribute("role", "button"); h.tabIndex = 0;
+  const flip = () => { const c = h.parentElement, on = !c.classList.contains("open"); c.classList.toggle("open", on); h.setAttribute("aria-expanded", String(on)); };
+  h.setAttribute("aria-expanded", "false");
+  h.onclick = flip; h.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } };
+});
+
 /* ------------------------------------------------------------ install as an app
    Android and desktop Chrome/Edge: the browser's own install prompt, kept until the customer taps Install.
    iPhone and iPad: Safari has no prompt, so the button shows the Share, Add to Home Screen steps.
@@ -2140,7 +2148,10 @@ function showInstall(on) {
   document.querySelectorAll(".app-btn[data-install]").forEach(b => (b.hidden = !on));
   if (!on) { $("#app-bar").hidden = true; return; }
   const seen = Number(localStorage.getItem(APP_BAR_KEY) || 0);
-  if (Date.now() - seen > 14 * 864e5) setTimeout(() => { if (!isStandalone() && (installEvt || isIOS) && $("#drawer").hidden) $("#app-bar").hidden = false; }, 20000);
+  if (Date.now() - seen > 14 * 864e5) setTimeout(() => {   // only when nothing else is open: one prompt at a time
+    const busy = !$("#drawer").hidden || document.querySelector(".bot.open, .human:not([hidden]), .sheet-bg");
+    if (!isStandalone() && (installEvt || isIOS) && !busy) $("#app-bar").hidden = false;
+  }, 20000);
 }
 function hideAppBar() { $("#app-bar").hidden = true; localStorage.setItem(APP_BAR_KEY, String(Date.now())); }
 function iosSteps() {
