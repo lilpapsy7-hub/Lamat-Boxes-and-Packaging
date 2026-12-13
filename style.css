@@ -1536,11 +1536,11 @@ header.top .catnav { z-index: 1; }
    With viewport-fit=cover the page runs under the status bar, where iPhone Safari blurs and fades whatever
    sits there (the top bar's logo, icons and cart). A solid purple strip fills the status bar instead, and
    the page and the sticky top bar start just below it. Elsewhere the inset is 0, so nothing changes. */
-/* iPhone home-screen app: since iOS 26.1 the system can draw a frosted band over the top ~62pt of the screen
+/* iPhone home-screen app: since iOS 26.1 the system can draw a frosted band over the top of the screen (about 90pt on a Pro Max, measured from a screenshot)
    while reporting a safe-area inset of 0, which blurs whatever sits there. In the iPhone app (html.ios-app,
    set in app.js) the page starts below that band; elsewhere the real inset is used. */
 :root { --sat: env(safe-area-inset-top, 0px); }
-html.ios-app { --sat: max(env(safe-area-inset-top, 0px), 62px); }
+html.ios-app { --sat: max(env(safe-area-inset-top, 0px), 94px); }
 body { padding-top: var(--sat); }
 body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--sat); background: var(--navy); z-index: 60; pointer-events: none; }
 header.top { top: var(--sat); }
