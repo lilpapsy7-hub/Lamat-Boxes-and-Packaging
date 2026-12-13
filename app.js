@@ -1777,9 +1777,33 @@ function renderHero() {
   $("#hero-trust").innerHTML = trust.map(t => `<li>${esc(t)}</li>`).join("");
   const names = [...new Set([...catalog.products.map(p => p.name), ...bookTypes().map(t => t.name)])];
   const list = names.length ? names : ["Paper bags", "Gift boxes", "Hampers", "Decor setups"];
-  const run = list.map(n => `<span>${esc(n)}</span><i></i>`).join("");
+  // Small gold marks between the names: a twinkling sparkle, a gift, a heart, a balloon, in turn.
+  const marks = [
+    `<i class="sp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`,
+    `<i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 9h18v4H3zM4.5 13h15v8h-15z" opacity=".95"/><path d="M11 9h2v12h-2z" fill="#B0044C"/><path d="M12 9c-2-4-6-5-6-2.5S10 9 12 9zm0 0c2-4 6-5 6-2.5S14 9 12 9z"/></svg></i>`,
+    `<i class="sp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`,
+    `<i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-8-5.2-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.8-8 11-8 11z"/></svg></i>`,
+    `<i class="sp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`,
+    `<i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a6.5 7.5 0 0 1 6.5 7.5c0 4.2-3.4 7.5-6.5 7.5s-6.5-3.3-6.5-7.5A6.5 7.5 0 0 1 12 2z"/><path d="M10.6 17h2.8l-1.4 2z"/><path d="M12 19c-1 1.5 1 2 0 3.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></i>`];
+  const run = list.map((n, k) => `<span>${esc(n)}</span>${marks[k % marks.length]}`).join("");
   $("#ticker").innerHTML = run + run;
-  $("#ticker").style.animationDuration = `${Math.max(24, list.length * 4)}s`;
+  $("#ticker").style.animationDuration = `${Math.max(24, Math.round(list.length * 2.8))}s`;
+  // The ribbon behind slides the other way with the shop's sections and its tag line.
+  const back = $("#ticker-back");
+  if (back) {
+    const words = [...(categories().length ? categories() : ["Boxes", "Hampers", "Paper bags"]), ...(bookTypes().length ? ["Decor & picnics"] : []), "Packed with care. Given with love."];
+    const star = `<i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`;
+    const brun = Array(3).fill(words.map(w => `<span>${esc(w)}</span>${star}`).join("")).join("");
+    back.innerHTML = brun + brun;
+  }
+  // Hold a finger on the ribbon to stop it and read; it moves on when you let go.
+  const tk = $(".ticker");
+  if (tk && !tk.dataset.hold) {
+    tk.dataset.hold = "1";
+    const on = () => tk.classList.add("hold"), off = () => tk.classList.remove("hold");
+    tk.addEventListener("pointerdown", on);
+    ["pointerup", "pointercancel", "pointerleave"].forEach(ev => tk.addEventListener(ev, off));
+  }
 }
 
 /* ------------------------------------------------------------ smart search with suggestions */
@@ -2121,11 +2145,17 @@ function wireBot() {
 }
 
 /* Festive season (1 December to 6 January): a greeting bar, twinkling lights under the menu, gentle snow in the
-   banner, and Santa hats on the cart and on Lamin. Everything goes back to normal by itself afterwards. */
+   banner, and Santa hats on the cart and on Lamin. Everything goes back to normal by itself afterwards, and the
+   moving "What we sell" ribbon moves up under the menu in the lights' place (preview with ?offseason). */
 function festive() {
   const d = new Date(), m = d.getMonth(), day = d.getDate();
-  const on = params.has("festive") || m === 11 || (m === 0 && day <= 6);
-  if (!on) return;
+  const on = !params.has("offseason") && (params.has("festive") || m === 11 || (m === 0 && day <= 6));
+  if (!on) { // after the season the moving ribbon takes the lights' place, right under the menu
+    document.body.classList.add("offseason");
+    const tk = document.querySelector(".ticker"), top = document.querySelector("header.top");
+    if (tk && top) top.after(tk);
+    return;
+  }
   document.body.classList.add("festive");
   const xmas = m === 11 && day <= 25;
   const bar = document.createElement("div"); bar.className = "fest-bar";

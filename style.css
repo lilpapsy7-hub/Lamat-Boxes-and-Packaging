@@ -146,10 +146,6 @@ label small { font-weight: 400; color: var(--muted); }
 .thumb svg { width: 72px; height: 72px; }
 .card { border-radius: 18px; }
 .card .price { color: var(--pink); }
-.ticker { background: var(--pink); color: #fff; overflow: hidden; white-space: nowrap; font: 700 20px var(--display); padding: 14px 0; }
-.ticker div { display: inline-block; animation: tick 40s linear infinite; }
-.ticker i { display: inline-block; width: 10px; height: 10px; background: #fff; border-radius: 2px; transform: rotate(45deg); margin: 0 22px 3px; }
-@keyframes tick { to { transform: translateX(-50%); } }
 
 /* ---------- B: royal blue with real boxes ---------- */
 .look-b header.top { background: var(--navy); border-bottom: 1px solid rgba(255,255,255,.12); }
@@ -172,7 +168,6 @@ label small { font-weight: 400; color: var(--muted); }
   .hero-b .boxes { width: 300px; }
   .hero-b .bag { width: 110px; }
   .hero-b .sticker { width: 100px; height: 100px; font-size: 13px; left: 0; }
-  .ticker { font-size: 16px; padding: 11px 0; }
 }
 
 /* product photos */
@@ -189,8 +184,6 @@ label small { font-weight: 400; color: var(--muted); }
 .look-luxe .hero-b { background: var(--navy); }
 .look-luxe .hero-b .disc { background: var(--pink); }
 .look-luxe .hero-b .sticker { background: var(--orange); color: var(--navy); }
-.look-luxe .ticker { background: var(--pink); }
-.look-luxe .ticker i { background: var(--orange); }
 .look-luxe .hero-b .cta { background: var(--orange); color: var(--navy); box-shadow: 0 8px 22px rgba(246,168,20,.35); }
 .look-luxe .hero-b .cta:hover { background: #FFC040; }
 .look-luxe .chips button.on { background: var(--blue); border-color: var(--blue); }
@@ -476,9 +469,6 @@ main.wrap { position: relative; padding-bottom: 12px; }
 .ha3 { width: 200px; right: 0; bottom: 0; transform: rotate(3deg); z-index: 3; }
 .ha-badge { position: absolute; left: 150px; top: 6px; z-index: 4; background: var(--orange); color: var(--navy); border-radius: 16px; padding: 12px 16px; box-shadow: 0 16px 30px -14px rgba(20, 0, 30, .6); transform: rotate(-3deg); }
 .ha-badge b { display: block; font: 800 16px var(--display); } .ha-badge span { font-size: 12px; font-weight: 600; }
-.ticker { position: relative; }
-.ticker div { animation-name: tick; }
-.ticker span { display: inline-block; }
 @media (max-width: 900px) {
   .look-luxe .hero-b .hero-art.photos { display: block; height: 250px; max-width: 420px; width: 100%; margin: 8px auto 0; order: 0; }
   .ha1 { width: 165px; left: 0; top: 34px; } .ha2 { width: 125px; right: 20px; top: 0; } .ha3 { width: 135px; right: 0; bottom: 0; }
@@ -600,8 +590,6 @@ main.wrap { padding-top: 14px; }
 .card .cbody .price { order: -1; font-size: 20px; padding-bottom: 0; }
 .card .cbody .name { font-size: 14.5px; }
 
-/* ticker sits after the products */
-.ticker { font-size: 16px !important; padding: 11px 0 !important; }
 
 /* footer columns */
 .foot { margin-top: 0; }
@@ -1639,3 +1627,34 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
 .fc-founder p.ceo-bio { font-size: 13px; line-height: 1.5; }
 .ceo-bio { margin: 10px 0 0; font-size: 15px; line-height: 1.55; color: var(--ink, #2A1838); }
 @media (max-width: 520px) { .ceo-bio { font-size: 14px; } }
+
+/* ---------- "What we sell" ribbons: two crossed gift ribbons sliding opposite ways ---------- */
+.ticker { position: relative; overflow: hidden; overflow: clip; padding: 26px 0 30px; margin: 6px 0; background: transparent; color: #fff; white-space: nowrap; font: 700 17px var(--display); }
+.tk-row { position: relative; width: 112%; margin-left: -6%; overflow: hidden; display: flex; }
+.tk-row > div { display: inline-flex; align-items: center; flex: none; animation: tick 70s linear infinite; will-change: transform; }
+.tk-front { z-index: 2; transform: rotate(-2.2deg); padding: 12px 0; background: linear-gradient(100deg, #B0044C, #D6085E 30%, #EC3A86 50%, #D6085E 70%, #B0044C); background-size: 200% 100%; animation: tkGlow 9s ease-in-out infinite alternate;
+  border-top: 2px solid #F6C343; border-bottom: 2px solid #F6C343; box-shadow: 0 12px 26px -12px rgba(176, 4, 76, .65), inset 0 1px 0 rgba(255,255,255,.25); }
+.tk-front::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 40%, rgba(255, 236, 170, .38) 50%, transparent 60%); background-size: 250% 100%; animation: tkShine 5.5s ease-in-out infinite; }
+.tk-back { z-index: 1; position: absolute; left: 0; right: 0; top: 50%; margin-top: -17px; transform: rotate(2.6deg); padding: 7px 0; background: var(--navy); border-top: 1px dashed rgba(246, 195, 67, .55); border-bottom: 1px dashed rgba(246, 195, 67, .55); font: 700 12.5px var(--display); letter-spacing: .14em; text-transform: uppercase; color: #F6C343; }
+.tk-back > div { animation: tickBack 38s linear infinite; }
+.tk-row span { display: inline-block; padding: 0 2px; }
+.tk-front span:nth-child(4n+3) { color: #FFE39A; }
+.tk-row i { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; margin: 0 16px; color: #F6C343; }
+.tk-row i svg { width: 100%; height: 100%; display: block; }
+.tk-row i.sp { animation: tkTwinkle 2.4s ease-in-out infinite; }
+.tk-row i.sp:nth-of-type(3n) { animation-delay: -.8s; } .tk-row i.sp:nth-of-type(3n+1) { animation-delay: -1.6s; }
+.tk-back i { width: 12px; height: 12px; margin: 0 14px; }
+.ticker.hold .tk-row > div, .ticker.hold .tk-front::after { animation-play-state: paused; }
+@media (hover: hover) { .ticker:hover .tk-row > div { animation-play-state: paused; } }
+@keyframes tick { to { transform: translateX(-50%); } }
+@keyframes tickBack { from { transform: translateX(-50%); } to { transform: translateX(0); } }
+@keyframes tkGlow { to { background-position: 100% 0; } }
+@keyframes tkShine { 0% { background-position: 130% 0; } 55%, 100% { background-position: -30% 0; } }
+@keyframes tkTwinkle { 0%, 100% { transform: scale(.8) rotate(0); opacity: .75; } 50% { transform: scale(1.15) rotate(45deg); opacity: 1; } }
+@media (max-width: 640px) { .ticker { font-size: 15px; padding: 20px 0 24px; } .tk-front { padding: 10px 0; } .tk-back { font-size: 11px; margin-top: -15px; } .tk-row i { width: 18px; height: 18px; margin: 0 12px; } }
+@media (prefers-reduced-motion: reduce) { .tk-row > div, .tk-front, .tk-front::after, .tk-row i.sp { animation: none !important; } }
+/* after the festive season the ribbon sits straight under the menu, where the lights hung */
+.offseason .ticker { margin: 0; padding: 0; font-size: 15px; }
+.offseason .tk-back { display: none; }
+.offseason .tk-front { transform: none; width: 100%; margin-left: 0; padding: 9px 0; border-top: 0; }
+@media (max-width: 640px) { .offseason .ticker { font-size: 13.5px; } .offseason .tk-front { padding: 7px 0; } }
