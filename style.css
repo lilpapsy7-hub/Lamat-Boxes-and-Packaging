@@ -1632,10 +1632,10 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
 .ticker { position: relative; overflow: hidden; overflow: clip; padding: 26px 0 30px; margin: 6px 0; background: transparent; color: #fff; white-space: nowrap; font: 700 17px var(--display); }
 .tk-row { position: relative; width: 112%; margin-left: -6%; overflow: hidden; display: flex; }
 .tk-row > div { display: inline-flex; align-items: center; flex: none; animation: tick 70s linear infinite; will-change: transform; }
-.tk-front { z-index: 2; transform: rotate(-2.2deg); padding: 12px 0; background: linear-gradient(100deg, #B0044C, #D6085E 30%, #EC3A86 50%, #D6085E 70%, #B0044C); background-size: 200% 100%; animation: tkGlow 9s ease-in-out infinite alternate;
+.tk-front { z-index: 2; transform: rotate(-1.4deg); padding: 12px 0; background: linear-gradient(100deg, #B0044C, #D6085E 30%, #EC3A86 50%, #D6085E 70%, #B0044C); background-size: 200% 100%; animation: tkGlow 9s ease-in-out infinite alternate;
   border-top: 2px solid #F6C343; border-bottom: 2px solid #F6C343; box-shadow: 0 12px 26px -12px rgba(176, 4, 76, .65), inset 0 1px 0 rgba(255,255,255,.25); }
 .tk-front::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 40%, rgba(255, 236, 170, .38) 50%, transparent 60%); background-size: 250% 100%; animation: tkShine 5.5s ease-in-out infinite; }
-.tk-back { z-index: 1; position: absolute; left: 0; right: 0; top: 50%; margin-top: -17px; transform: rotate(2.6deg); padding: 7px 0; background: var(--navy); border-top: 1px dashed rgba(246, 195, 67, .55); border-bottom: 1px dashed rgba(246, 195, 67, .55); font: 700 12.5px var(--display); letter-spacing: .14em; text-transform: uppercase; color: #F6C343; }
+.tk-back { z-index: 1; position: absolute; left: 0; right: 0; top: 50%; margin-top: -17px; transform: rotate(1.9deg); padding: 7px 0; background: var(--navy); border-top: 1px dashed rgba(246, 195, 67, .55); border-bottom: 1px dashed rgba(246, 195, 67, .55); font: 700 12.5px var(--display); letter-spacing: .14em; text-transform: uppercase; color: #F6C343; }
 .tk-back > div { animation: tickBack 38s linear infinite; }
 .tk-row span { display: inline-block; padding: 0 2px; }
 .tk-front span:nth-child(4n+3) { color: #FFE39A; }
@@ -1651,10 +1651,10 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
 @keyframes tkGlow { to { background-position: 100% 0; } }
 @keyframes tkShine { 0% { background-position: 130% 0; } 55%, 100% { background-position: -30% 0; } }
 @keyframes tkTwinkle { 0%, 100% { transform: scale(.8) rotate(0); opacity: .75; } 50% { transform: scale(1.15) rotate(45deg); opacity: 1; } }
-@media (max-width: 640px) { .ticker { font-size: 15px; padding: 20px 0 24px; } .tk-front { padding: 10px 0; } .tk-back { font-size: 11px; margin-top: -15px; } .tk-row i { width: 18px; height: 18px; margin: 0 12px; } }
+@media (max-width: 640px) { .ticker { font-size: 15px; padding: 20px 0 24px; } .tk-front { padding: 10px 0; transform: rotate(-2.6deg); } .tk-back { font-size: 11px; margin-top: -15px; transform: rotate(3.8deg); } .tk-row i { width: 18px; height: 18px; margin: 0 12px; } }
 @media (prefers-reduced-motion: reduce) { .tk-row > div, .tk-front, .tk-front::after, .tk-row i.sp { animation: none !important; } }
 /* after the festive season the ribbon sits straight under the menu, where the lights hung */
 .offseason .ticker { margin: 0; padding: 0; font-size: 15px; }
 .offseason .tk-back { display: none; }
-.offseason .tk-front { transform: none; width: 100%; margin-left: 0; padding: 9px 0; border-top: 0; }
+.offseason .tk-front { transform: none !important; width: 100%; margin-left: 0; padding: 9px 0; border-top: 0; }
 @media (max-width: 640px) { .offseason .ticker { font-size: 13.5px; } .offseason .tk-front { padding: 7px 0; } }
