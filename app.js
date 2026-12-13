@@ -421,6 +421,22 @@ function renderDeals() {
   }, 6000);
   if (deliveryOn()) $("#trust-del").textContent = "Delivery available";
 }
+/* Footer picture: the shop's own gift box and hamper photos. Keeps the drawing when there are none. */
+function renderFootArt() {
+  const el = $("#foot-art"); if (!el) return;
+  const rank = p => /hamper|gift|package|set/i.test(`${p.name} ${p.category}`) ? 0 : /box/i.test(`${p.name} ${p.category}`) ? 1 : 9;
+  const ps = (catalog.products || []).filter(p => photoUrl(p.image) && rank(p) < 9 && !/shredded|filler/i.test(p.name))
+    .sort((x, y) => rank(x) - rank(y)).slice(0, 3);
+  if (!ps.length) return;
+  const drawing = el.dataset.drawing || (el.dataset.drawing = el.innerHTML);
+  el.classList.add("photos", `n${ps.length}`);
+  el.innerHTML = ps.map((p, i) => `<button type="button" class="fa-ph fa-${i}" data-uid="${esc(p.uid)}" aria-label="${esc(p.name)}"><img src="${esc(photoUrl(p.image))}" alt="${esc(p.name)}" loading="lazy"><span>${esc(p.name)}</span></button>`).join("");
+  el.querySelectorAll("button").forEach(b => (b.onclick = () => openProduct(b.dataset.uid)));
+  el.querySelectorAll("img").forEach(i => (i.onerror = () => {   // a photo that won't load: drop it, and go back to the drawing if none are left
+    i.closest("button").remove();
+    if (!el.querySelector("img")) { el.className = "fb-art"; el.innerHTML = drawing; }
+  }));
+}
 function renderFooter() {
   const c = contact(), map = safeLink(c.map);
   $("#foot-contact").innerHTML = [c.phone ? `<li><a href="tel:${esc(c.phone)}">Call ${esc(c.phone)}</a></li>` : "",
@@ -428,6 +444,7 @@ function renderFooter() {
     c.address ? `<li class="fc-where"><b>Where to find us</b>${esc(c.address)}${map ? `<br><a href="${esc(map)}" target="_blank" rel="noopener">Get directions →</a>` : ""}</li>` : "",
     c.hours ? `<li class="fc-where"><b>Opening hours</b>${esc(c.hours)}</li>` : "",
     `<li>Order online any time</li>`].join("");
+  renderFootArt();
   shopData();
 }
 // Shop details for Google (name, logo, phone, address, hours, social pages), so search and Maps show the shop properly.
