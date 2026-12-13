@@ -1384,3 +1384,9 @@ main section[id], #why, #products { scroll-margin-top: 140px; }
 @media (max-width: 720px) { .foot-band { margin-top: 24px; padding: 22px 18px !important; border-radius: 18px; } .fb-legal span::before { display: none; } }
 .foot-band { width: calc(100% - 40px); max-width: 1280px; margin-left: auto !important; margin-right: auto !important; box-sizing: border-box; }
 @media (max-width: 720px) { .foot-band { width: calc(100% - 28px); } }
+/* search suggestions sit above the category bar and festive lights */
+header.top .wrap.bar { position: relative; z-index: 3; }
+header.top .catnav { z-index: 1; }
+.hsearch { position: relative; z-index: 4; }
+.hsearch .suggest { z-index: 5; max-height: min(70vh, 520px); overflow-y: auto; box-shadow: 0 24px 50px -12px rgba(30, 0, 50, .45); }
+.sg-ph { position: relative; flex: none; } .sg-ph svg { position: static !important; }
