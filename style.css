@@ -1390,3 +1390,4 @@ header.top .catnav { z-index: 1; }
 .hsearch { position: relative; z-index: 4; }
 .hsearch .suggest { z-index: 5; max-height: min(70vh, 520px); overflow-y: auto; box-shadow: 0 24px 50px -12px rgba(30, 0, 50, .45); }
 .sg-ph { position: relative; flex: none; } .sg-ph svg { position: static !important; }
+.sg-ph > svg { margin: auto; inset: auto; }
