@@ -1479,3 +1479,43 @@ header.top .catnav { z-index: 1; }
 }
 @media (max-width: 720px) { .trust .sup-links a svg { color: #fff !important; fill: #fff; } }
 @media (max-width: 720px) { .trust > div { align-items: center !important; } .trust > div > span { display: flex; flex-direction: column; align-items: center; } }
+
+/* ---------- hamper builder: running total stuck to the bottom on phones and tablets ---------- */
+.hb-bar { display: none; }
+@media (max-width: 900px) {
+  .hb-bar { grid-column: 1 / -1; position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 12px; margin: 0 -20px -24px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+    background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -8px 22px rgba(74,10,110,.10); transition: transform .2s, opacity .2s; }
+  .hb-bar.off { transform: translateY(100%); opacity: 0; pointer-events: none; }
+  .hb-bar > span { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+  .hb-bar small { color: var(--muted); font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .hb-bar b { color: var(--navy); font: 800 20px var(--display); }
+  .hb-bar em { font-style: normal; color: var(--red); font-size: 12.5px; }
+  .hb-bar em:empty { display: none; }
+  .hb-bar .btn { width: auto; flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-size: 15.5px; }
+  .hb-bar .btn svg { width: 19px; height: 19px; flex: none; }
+}
+
+/* ---------- thank-you page: offer the app after an order ---------- */
+.tk-app { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: #FFF8FB; }
+.tk-app[hidden] { display: none; }
+.tk-app img { border-radius: 10px; flex: none; }
+.tk-app div { flex: 1; min-width: 0; }
+.tk-app b { display: block; color: var(--navy); font: 700 15px var(--display); }
+.tk-app small { display: block; color: var(--muted); font-size: 13px; line-height: 1.35; }
+.tk-app .btn { width: auto; margin: 0; padding: 9px 14px; font-size: 14.5px; flex: none; }
+@media (display-mode: standalone) { .tk-app { display: none !important; } }
+
+/* ---------- phones: products first, under a shorter top banner ---------- */
+@media (max-width: 720px) {
+  body .hero-b .hero-art, body .look-luxe .hero-b .hero-art.photos { display: none !important; }   /* the product photos follow straight after */
+  #deal-side { display: none !important; }
+  .deals { grid-template-columns: 1fr !important; }
+  main.wrap { display: flex; flex-direction: column; }
+  main.wrap > * { min-width: 0; }
+  main.wrap > #products { order: 1; }
+  main.wrap > #hamper-cta { order: 2; }
+  main.wrap > #cats { order: 3; }
+  main.wrap > #promos { order: 4; }
+  main.wrap > .quote-cta:not(#hamper-cta) { order: 5; }
+  main.wrap > #products > .prow:first-child .cat-title, main.wrap > #products > .list-head:first-child .cat-title { margin-top: 8px; }
+}

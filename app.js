@@ -834,7 +834,7 @@ function thanksHtml({ name, reference, total, items, mode, delivery, momo, metho
     <h4>What happens next</h4>
     <ol class="tk-steps">${steps.map(([t, d], i) => `<li class="${mode === "paid" && i === 0 ? "on" : ""}"><b>${t}</b><span>${d}</span></li>`).join("")}</ol>
     <h4>Your order</h4>${items}<div class="line tk-total"><b>Total</b><b>${CURRENCY} ${esc(total)}</b></div>
-    <div id="tkhelp">${helpHtml(reference)}</div>
+    <div id="tkhelp">${helpHtml(reference)}</div>${tkAppHtml()}
     <button class="btn" data-close style="margin-top:16px">Back to the shop</button><p class="tk-copy">© ${new Date().getFullYear()} Lamat Boxes and Decor. All rights reserved.</p></div>`;
 }
 function helpHtml(reference) {
@@ -1152,6 +1152,7 @@ $("#open-wish").onclick = openWish;
    The customer picks one of the shop's boxes and fills it from the owner's list (extras.hamper.items), then
    adds it to the cart as one line. The owner's packing fee is added once per hamper. */
 let hb = { box: "", items: {}, qty: 1 };
+let hbIO = null;
 function renderHamperCta() {
   const el = $("#hamper-cta");
   if (!el) return;
@@ -1194,7 +1195,9 @@ function renderHamper() {
       <div class="hb-qty"><span>How many hampers like this?</span><div class="stepper"><button type="button" id="hq-m" aria-label="One less">−</button><span>${hb.qty}</span><button type="button" id="hq-p" aria-label="One more">+</button></div></div>
       <p class="err" id="hb-err"></p>
       <button class="btn" id="hb-add" type="button">${TROLLEY}Add to cart · ${money(total * BigInt(hb.qty))}</button>
-      <button class="btn ghost" data-close type="button">Cancel</button></aside></div>`;
+      <button class="btn ghost" data-close type="button">Cancel</button></aside>
+    <div class="hb-bar" id="hb-bar"><span><small>${box ? `${esc(box.p.name)}${picked ? ` + ${picked} ${picked === 1 ? "item" : "items"}` : ""}` : "Choose a box to start"}</small><b>${money(total * BigInt(hb.qty))}</b><em id="hb-err2"></em></span>
+      <button class="btn" id="hb-add2" type="button">${TROLLEY}Add to cart</button></div></div>`;
   wirePanel();
   const body = $("#panel-body");
   body.querySelectorAll("[data-box]").forEach(b => (b.onclick = () => { hb.box = b.dataset.box; renderHamper(); }));
@@ -1202,15 +1205,24 @@ function renderHamper() {
   body.querySelectorAll("[data-fm]").forEach(b => (b.onclick = () => { const n = (hb.items[b.dataset.fm] || 0) - 1; if (n > 0) hb.items[b.dataset.fm] = n; else delete hb.items[b.dataset.fm]; renderHamper(); }));
   $("#hq-m").onclick = () => { hb.qty = Math.max(1, hb.qty - 1); renderHamper(); };
   $("#hq-p").onclick = () => { hb.qty = Math.min(50, hb.qty + 1); renderHamper(); };
-  $("#hb-add").onclick = () => {
-    if (!box) return ($("#hb-err").textContent = "Please choose a box first.");
-    if (!parts) return ($("#hb-err").textContent = "Please add at least one item to fill your hamper.");
+  const add = errEl => {
+    if (!box) return (errEl.textContent = "Please choose a box first.");
+    if (!parts) return (errEl.textContent = "Please add at least one item to fill your hamper.");
     const id = "hamper#" + Date.now().toString(36);
     hampers[id] = { box: hb.box, items: { ...hb.items } }; saveHampers();
     basket[id] = hb.qty; saveBasket();
     hb = { box: "", items: {}, qty: 1 };
     renderCount(); bump(); toast("Your hamper is in the cart"); openPanel("basket");
   };
+  $("#hb-add").onclick = () => add($("#hb-err"));
+  $("#hb-add2").onclick = () => add($("#hb-err2"));
+  // The bar at the bottom steps aside once the full summary and its own Add to cart button are on screen.
+  if ("IntersectionObserver" in window) {
+    const bar = $("#hb-bar");
+    if (hbIO) hbIO.disconnect();
+    hbIO = new IntersectionObserver(([e]) => bar.classList.toggle("off", e.isIntersecting), { root: body });
+    hbIO.observe($("#hb-add"));
+  }
 }
 
 /* ------------------------------------------------------------ My orders
@@ -2146,12 +2158,15 @@ const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platfo
 let installEvt = null;
 function showInstall(on) {
   document.querySelectorAll(".app-btn[data-install]").forEach(b => (b.hidden = !on));
-  if (!on) { $("#app-bar").hidden = true; return; }
-  const seen = Number(localStorage.getItem(APP_BAR_KEY) || 0);
-  if (Date.now() - seen > 14 * 864e5) setTimeout(() => {   // only when nothing else is open: one prompt at a time
-    const busy = !$("#drawer").hidden || document.querySelector(".bot.open, .human:not([hidden]), .sheet-bg");
-    if (!isStandalone() && (installEvt || isIOS) && !busy) $("#app-bar").hidden = false;
-  }, 20000);
+  $("#app-bar").hidden = true;   // no pop-up while people browse: the app is offered after an order (tkAppHtml)
+  document.querySelectorAll(".tk-app").forEach(el => (el.hidden = !on));
+}
+// On the thank-you page: a small offer to add Lamat to the home screen, to follow the order from there.
+function tkAppHtml() {
+  if (isStandalone() || !(installEvt || isIOS)) return "";
+  return `<div class="tk-app"><img src="/icon-192.png" alt="" width="44" height="44"><div><b>Follow your order from your home screen</b>
+    <small>${installEvt ? "Add the Lamat app. It's free and takes a few seconds." : "In Safari, tap Share, then Add to Home Screen."}</small></div>
+    ${installEvt ? `<button type="button" class="btn ghost" data-install>Install</button>` : ""}</div>`;
 }
 function hideAppBar() { $("#app-bar").hidden = true; localStorage.setItem(APP_BAR_KEY, String(Date.now())); }
 function iosSteps() {
@@ -2175,7 +2190,7 @@ async function doInstall() {
     else showInstall(false);
   } else if (isIOS) iosSteps();
 }
-document.querySelectorAll("[data-install]").forEach(b => (b.onclick = doInstall));
+document.addEventListener("click", e => { if (e.target.closest("[data-install]")) doInstall(); });
 $("#app-bar .ab-x").onclick = hideAppBar;
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; showInstall(true); });
 addEventListener("appinstalled", () => { installEvt = null; showInstall(false); });
