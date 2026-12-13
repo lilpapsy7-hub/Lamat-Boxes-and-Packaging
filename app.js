@@ -1,3 +1,5 @@
+// iPhone home-screen app: lets style.css keep the page below the frosted band iOS draws at the top.
+if (navigator.standalone === true) document.documentElement.classList.add("ios-app");
 /* Customer shop website.
  * Reads the public price list from the shop's online database, keeps a basket on this device,
  * and sends customers to Paystack to pay with MoMo or card. Staff data and sales are never read here.
