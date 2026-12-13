@@ -1,4 +1,4 @@
 User-agent: *
 Disallow: /staff/
 
-Sitemap: https://lamat-boxes-and-packaging.lamatboxes.workers.dev/sitemap.xml
+Sitemap: https://lamatboxesanddecor.com/sitemap.xml

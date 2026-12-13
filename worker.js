@@ -87,9 +87,18 @@ async function sitemap(url, env) {
   return new Response(xml, { headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
 }
 
+// The shop's own web address. The old workers.dev address and www. send customers and Google here,
+// keeping the rest of the link. The staff app is left where it is, so staff phones stay signed in.
+const HOME_HOST = "lamatboxesanddecor.com";
+const OLD_HOSTS = ["lamat-boxes-and-packaging.lamatboxes.workers.dev", "www.lamatboxesanddecor.com"];
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (OLD_HOSTS.includes(url.hostname) && !url.pathname.startsWith("/staff")) {
+      url.hostname = HOME_HOST;
+      return Response.redirect(url.toString(), 301);
+    }
     if (url.pathname === "/sitemap.xml") return sitemap(url, env);
     const m = url.pathname.match(/^\/p\/(?:.*-)?([A-Za-z0-9]{1,8})\/?$/);
     if (m && (req.method === "GET" || req.method === "HEAD")) return productPage(req, url, m[1], env);

@@ -849,7 +849,7 @@ function finishOrder(o, status, saleUid = "") {
 /* WhatsApp updates to the customer. The shop's alert bot can only message people who signed up to it, so
    staff send these from their own WhatsApp: one tap opens a chat with the customer and the message filled in.
    Each update sent is remembered on the order (data.updates: [{what, by, at}]) so nobody sends it twice. */
-const SITE_URL = "https://lamat-boxes-and-packaging.lamatboxes.workers.dev";
+const SITE_URL = "https://lamatboxesanddecor.com";
 const intlPhone = n => { const d = String(n || "").replace(/\D/g, ""); return d.startsWith("0") ? "233" + d.slice(1) : d; };
 function updateChoices(d) {
   if (d.status === "cancelled") return [];
