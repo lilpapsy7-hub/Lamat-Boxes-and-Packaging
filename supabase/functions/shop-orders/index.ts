@@ -205,6 +205,7 @@ async function start(body: any, ip = "") {
   for (const w of wanted) if (!w?.hamper) pieces.set(String(w?.uid), (pieces.get(String(w?.uid)) ?? 0) + (Number(w?.qty) || 0));
   const items = [];
   let sub = 0n, hamperNo = 0;
+  const askNames: string[] = []; // hamper items without a price yet
   for (const w of wanted) {
     const qty = Number(w?.qty);
     if (!Number.isInteger(qty) || qty < 1 || qty > 999) return fail("Quantities must be whole numbers.");
@@ -215,7 +216,9 @@ async function start(body: any, ip = "") {
       if (!bp || !catHas(bp, wordsOf(h.box_words))) return fail("The hamper box is no longer sold. Please build your hamper again.");
       const box = priceOf(bp, String(w.hamper.box?.size ?? ""));
       if (typeof box === "string") return fail(box);
-      const list = (Array.isArray(h.items) ? h.items : []).filter((i: any) => i && i.name && toCents(i.price) !== null);
+      // An item the owner left without a price is still offered: it goes on the order at 0 with "price by phone",
+      // and the shop confirms its price when they call (paid on collection or delivery, like a rider delivery fee).
+      const list = (Array.isArray(h.items) ? h.items : []).filter((i: any) => i && i.name);
       const want = Array.isArray(w.hamper.items) ? w.hamper.items.slice(0, 40) : [];
       if (!want.length) return fail("Your hamper is empty. Please add something to it.");
       if (qty > 50) return fail("Please call the shop for more than 50 hampers.");
@@ -230,7 +233,9 @@ async function start(body: any, ip = "") {
         const q = Number(it?.qty);
         if (!f) return fail("The hamper items have changed. Please build your hamper again.");
         if (!Number.isInteger(q) || q < 1 || q > 20) return fail("Quantities must be whole numbers.");
-        add("hamper-item", `${tag}: ${f.name}`, toCents(f.price)!, q * qty);
+        const fp = toCents(f.price);
+        if (fp === null) askNames.push(`${tag}: ${f.name}`);
+        add("hamper-item", `${tag}: ${f.name}${fp === null ? " (price by phone)" : ""}`, fp ?? 0n, q * qty);
       }
       const fee = toCents(h.fee) ?? 0n;
       if (fee > 0n) add("hamper", `${tag} packing`, fee, qty);
@@ -259,6 +264,7 @@ async function start(body: any, ip = "") {
       note += " Please gift wrap it.";
     }
   }
+  if (askNames.length) note = (note ? note + "\n" : "") + `Price to confirm by phone, paid on collection or delivery: ${askNames.join(", ")}.`;
   // Delivery: checked against the owner's settings, never trusted from the browser.
   const dset = cat.delivery ?? { mode: "off" };
   let delivery: any = null, deliveryFee = 0n;

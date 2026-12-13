@@ -226,7 +226,11 @@ let hampers = JSON.parse(localStorage.getItem(HAMPER_KEY) || "{}");
 const saveHampers = () => localStorage.setItem(HAMPER_KEY, JSON.stringify(hampers));
 const hset = () => { const h = xset().hamper; return h && h.on ? h : null; };
 const hamperBoxes = () => { const h = hset(); return h ? catalog.products.filter(p => catHas(p, wordsOf(h.box_words))) : []; };
-const fillers = () => { const h = hset(); return h ? (Array.isArray(h.items) ? h.items : []).filter(i => i && i.name && toCents(i.price) !== null) : []; };
+// An item with no price yet (the owner leaves it blank) can still go in a hamper: its price is confirmed by phone.
+const fillers = () => { const h = hset(); return h ? (Array.isArray(h.items) ? h.items : []).filter(i => i && i.name) : []; };
+const fPrice = f => toCents(f.price) ?? 0n, askPrice = f => toCents(f.price) === null;
+const ASK_WORDS = "price confirmed when we call";
+const nameList = l => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l.join("");
 const hamperOn = () => hset() && hamperBoxes().length && fillers().length;
 // A product at a size, without any bulk price.
 function baseFor(uid, size) {
@@ -244,10 +248,10 @@ function hamperParts(h) {
   const box = baseFor(...splitKey(h.box || ""));
   if (!box || !catHas(box.p, wordsOf(x.box_words))) return null;
   const list = fillers(), items = [];
-  for (const [name, q] of Object.entries(h.items || {})) { const f = list.find(i => i.name === name); if (f && q > 0) items.push({ name, qty: q, price: toCents(f.price) }); }
+  for (const [name, q] of Object.entries(h.items || {})) { const f = list.find(i => i.name === name); if (f && q > 0) items.push({ name, qty: q, price: fPrice(f), ask: askPrice(f) }); }
   if (!items.length) return null;
   const fee = toCents(x.fee) ?? 0n;
-  return { box, items, fee, total: box.price + items.reduce((a, i) => a + i.price * BigInt(i.qty), 0n) + fee };
+  return { box, items, fee, ask: items.filter(i => i.ask).map(i => i.name), total: box.price + items.reduce((a, i) => a + i.price * BigInt(i.qty), 0n) + fee };
 }
 const hamperText = parts => parts.items.map(i => `${i.qty > 1 ? i.qty + " × " : ""}${i.name}`).join(", ");
 // One basket line: the product, the chosen size (if it has sizes), the name to show and the price (after any bulk discount).
@@ -665,7 +669,12 @@ function totalsHtml(withDelivery = false) {
     ? `<div class="del-from"><span>Delivery</span><span>from ${money((dset().areas || []).reduce((m, a) => { const c = toCents(a.fee); return c !== null && (m === null || c < m) ? c : m; }, null) ?? 0n)} by area, chosen at checkout</span></div>` : "";
   return `<div class="totals">${t.tax > 0n || showDel || t.wrap > 0n ? `<div><span>Subtotal</span><span>${money(t.sub)}</span></div>` : ""}${t.wrap > 0n ? `<div><span>Gift wrap</span><span>${money(t.wrap)}</span></div>` : ""}${t.tax > 0n ? `<div><span>Tax (${esc(rate)}%)</span><span>${money(t.tax)}</span></div>` : ""}${delRow}${fromRow}
     ${t.saved > 0n ? `<div class="saved"><span>Bulk savings (already taken off)</span><span>−${money(t.saved)}</span></div>` : ""}
-    <div class="grand"><span>Total</span><span>${money(t.total)}</span></div></div>`;
+    <div class="grand"><span>Total</span><span>${money(t.total)}</span></div>${askNote()}</div>`;
+}
+// Hamper items without a price yet: named under the total, paid when the customer collects or receives the order.
+function askNote() {
+  const names = [...new Set(lines().flatMap(l => (l.hamper && l.hamper.ask) || []))];
+  return names.length ? `<p class="ask-note">Plus ${esc(nameList(names))} in your hamper: ${ASK_WORDS}, and you pay it when you collect or receive your order.</p>` : "";
 }
 const TROLLEY = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 4h2.3l2.4 11.1c.15.7.77 1.2 1.48 1.2h8.9c.7 0 1.3-.47 1.47-1.15L21 8H6.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.3" cy="19.6" r="1.5" fill="currentColor"/><circle cx="17" cy="19.6" r="1.5" fill="currentColor"/></svg>`;
 function renderBasket() {
@@ -678,7 +687,7 @@ function renderBasket() {
     $("#panel-body").innerHTML = `<div class="cart-top"><span>${n} item${n === 1 ? "" : "s"}</span><button type="button" class="cart-clear" id="cart-clear">${bin}Clear cart</button></div>`
       + ls.map(l => { const img = photoUrl(l.p.image), nx = l.hamper ? null : bulkTiers(l.p).find(t => t.min > pieces(l.p.uid)); return `<div class="cline${l.hamper ? " hamper" : ""}">
         <span class="cl-ph">${l.hamper ? iconFor("hamper", "gift") : img ? `<img src="${esc(img)}" alt="" loading="lazy">` : iconFor(l.p.name, l.p.category)}</span>
-        <div class="cl-tx"><b>${esc(l.hamper ? "Custom hamper" : l.p.name)}</b>${l.hamper ? `<small>${esc(l.hamper.box.label)}, with ${esc(hamperText(l.hamper))}${l.hamper.fee > 0n ? `, packed for ${money(l.hamper.fee)}` : ""}</small>` : ""}${l.size ? `<small>${optWord(l.p) === "option" ? "Option" : "Size"}: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each${l.off ? ` <s>${money(l.base)}</s> <em class="bulk-on">Bulk ${l.off}% off</em>` : ""}</small>
+        <div class="cl-tx"><b>${esc(l.hamper ? "Custom hamper" : l.p.name)}</b>${l.hamper ? `<small>${esc(l.hamper.box.label)}, with ${esc(hamperText(l.hamper))}${l.hamper.fee > 0n ? `, packed for ${money(l.hamper.fee)}` : ""}</small>${l.hamper.ask.length ? `<small class="ask-note">${esc(nameList(l.hamper.ask))}: ${ASK_WORDS}</small>` : ""}` : ""}${l.size ? `<small>${optWord(l.p) === "option" ? "Option" : "Size"}: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each${l.off ? ` <s>${money(l.base)}</s> <em class="bulk-on">Bulk ${l.off}% off</em>` : ""}</small>
           ${nx && pieces(l.p.uid) >= nx.min / 5 ? `<small class="bulk-nudge">Add ${nx.min - pieces(l.p.uid)} more to save ${nx.off}% on every piece</small>` : ""}
           <div class="cl-row"><div class="stepper"><button data-m="${esc(l.key)}" aria-label="One less">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}" aria-label="One more">+</button></div>
           <button type="button" class="cl-rm" data-rm="${esc(l.key)}">Remove</button></div></div>
@@ -898,7 +907,8 @@ async function showOrder(reference, tries = 0) {
   try { o = await call("functions/v1/shop-orders/status", { reference }); }
   catch (e) { $("#panel-body").innerHTML = `<div class="done"><div class="tick bad">!</div><h3>We couldn't check this order</h3><p class="muted">${esc(e.message)}</p></div>`; return; }
   if (o.status === "pending" && tries < 6) return setTimeout(() => showOrder(reference, tries + 1), 2500);
-  const items = (o.items || []).map(i => `<div class="line"><div class="nm">${esc(i.name)}<small>${i.quantity} × ${CURRENCY} ${esc(i.price)}</small></div><b>${CURRENCY} ${esc(i.line_total)}</b></div>`).join("");
+  const items = (o.items || []).map(i => { const ask = i.product_uid === "hamper-item" && toCents(i.price) === 0n; // priced by phone
+    return `<div class="line"><div class="nm">${esc(i.name)}<small>${i.quantity} × ${ask ? "price confirmed by phone" : `${CURRENCY} ${esc(i.price)}`}</small></div><b>${ask ? "On call" : `${CURRENCY} ${esc(i.line_total)}`}</b></div>`; }).join("");
   if (o.status === "placed") {
     $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "later" }); refreshHelp(o.reference);
   } else if (o.status === "paid") {
@@ -1247,7 +1257,7 @@ function renderHamperCta() {
   if (!el) return;
   el.hidden = !hamperOn();
   if (el.hidden) return;
-  const from = fillers().reduce((m, f) => { const c = toCents(f.price); return m === null || c < m ? c : m; }, null);
+  const from = fillers().filter(f => !askPrice(f)).reduce((m, f) => { const c = toCents(f.price); return m === null || c < m ? c : m; }, null);
   const boxFrom = hamperBoxes().reduce((m, p) => { const c = minPrice(p); return m === null || c < m ? c : m; }, null);
   el.innerHTML = `<div class="hc-art" aria-hidden="true">${iconFor("gift", "gift")}</div>
     <div><span class="qc-kick">New · Build your own</span><h2>Make your own hamper</h2>
@@ -1267,25 +1277,26 @@ function renderHamper() {
   const parts = hb.box ? hamperParts({ box: hb.box, items: hb.items }) : null;
   const box = boxes.find(b => b.key === hb.box);
   const picked = Object.values(hb.items).reduce((a, q) => a + q, 0);
-  const total = (box ? box.price : 0n) + fillers().reduce((a, f) => a + toCents(f.price) * BigInt(hb.items[f.name] || 0), 0n) + (box || picked ? fee : 0n);
+  const asked = fillers().filter(f => askPrice(f) && hb.items[f.name]).map(f => f.name);
+  const total = (box ? box.price : 0n) + fillers().reduce((a, f) => a + fPrice(f) * BigInt(hb.items[f.name] || 0), 0n) + (box || picked ? fee : 0n);
   $("#panel-title").textContent = "Build your hamper";
   $("#panel-body").innerHTML = `<div class="hb">
     <div class="hb-main">
       <section class="co-sec"><h3><i>1</i>Choose your box</h3><div class="hb-boxes">${boxes.map(b => `<button type="button" class="hb-box${b.key === hb.box ? " on" : ""}" data-box="${esc(b.key)}" aria-pressed="${b.key === hb.box}">
         <span class="hb-ph">${photoUrl(b.p.image) ? `<img src="${esc(photoUrl(b.p.image))}" alt="" loading="lazy">` : iconFor(b.p.name, b.p.category)}</span><b>${esc(b.p.name)}</b>${b.label ? `<small>${esc(b.label)}</small>` : ""}<span class="hb-pr">${money(b.price)}</span></button>`).join("")}</div></section>
-      <section class="co-sec"><h3><i>2</i>Fill it</h3><p class="co-hint">Add as many of each as you like.</p><div class="hb-items">${fillers().map(f => { const q = hb.items[f.name] || 0; return `<div class="hb-it${q ? " on" : ""}"><span><b>${esc(f.name)}</b><small>${money(toCents(f.price))}</small></span>
+      <section class="co-sec"><h3><i>2</i>Fill it</h3><p class="co-hint">Add as many of each as you like.</p><div class="hb-items">${fillers().map(f => { const q = hb.items[f.name] || 0; return `<div class="hb-it${q ? " on" : ""}"><span><b>${esc(f.name)}</b><small>${askPrice(f) ? "Price on call" : money(fPrice(f))}</small></span>
         ${q ? `<div class="stepper"><button type="button" data-fm="${esc(f.name)}" aria-label="One less ${esc(f.name)}">−</button><span>${q}</span><button type="button" data-fp="${esc(f.name)}" aria-label="One more ${esc(f.name)}">+</button></div>` : `<button type="button" class="btn sm ghost" data-fp="${esc(f.name)}">Add</button>`}</div>`; }).join("")}</div></section>
     </div>
     <aside class="hb-side co-sec"><h3>Your hamper</h3>
       <div class="hb-sum">${box ? `<div><span>${esc(box.p.name)}${box.label ? ` (${esc(box.label)})` : ""}</span><span>${money(box.price)}</span></div>` : `<div class="muted"><span>No box chosen yet</span></div>`}
-        ${fillers().filter(f => hb.items[f.name]).map(f => `<div><span>${hb.items[f.name]} × ${esc(f.name)}</span><span>${money(toCents(f.price) * BigInt(hb.items[f.name]))}</span></div>`).join("")}
+        ${fillers().filter(f => hb.items[f.name]).map(f => `<div><span>${hb.items[f.name]} × ${esc(f.name)}</span><span>${askPrice(f) ? "On call" : money(fPrice(f) * BigInt(hb.items[f.name]))}</span></div>`).join("")}
         ${fee > 0n ? `<div><span>Packing and ribbon</span><span>${money(fee)}</span></div>` : ""}</div>
-      <div class="totals"><div class="grand"><span>Hamper price</span><span>${money(total)}</span></div></div>
+      <div class="totals"><div class="grand"><span>Hamper price${asked.length ? " so far" : ""}</span><span>${money(total)}</span></div>${asked.length ? `<p class="ask-note">Plus ${esc(nameList(asked))}: ${ASK_WORDS}.</p>` : ""}</div>
       <div class="hb-qty"><span>How many hampers like this?</span><div class="stepper"><button type="button" id="hq-m" aria-label="One less">−</button><span>${hb.qty}</span><button type="button" id="hq-p" aria-label="One more">+</button></div></div>
       <p class="err" id="hb-err"></p>
       <button class="btn" id="hb-add" type="button">${TROLLEY}Add to cart · ${money(total * BigInt(hb.qty))}</button>
       <button class="btn ghost" data-close type="button">Cancel</button></aside>
-    <div class="hb-bar" id="hb-bar"><span><small>${box ? `${esc(box.p.name)}${picked ? ` + ${picked} ${picked === 1 ? "item" : "items"}` : ""}` : "Choose a box to start"}</small><b>${money(total * BigInt(hb.qty))}</b><em id="hb-err2"></em></span>
+    <div class="hb-bar" id="hb-bar"><span><small>${box ? `${esc(box.p.name)}${picked ? ` + ${picked} ${picked === 1 ? "item" : "items"}` : ""}` : "Choose a box to start"}</small><b>${money(total * BigInt(hb.qty))}${asked.length ? " +" : ""}</b><em id="hb-err2"></em></span>
       <button class="btn" id="hb-add2" type="button">${TROLLEY}Add to cart</button></div></div>`;
   wirePanel();
   const body = $("#panel-body");

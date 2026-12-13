@@ -1414,7 +1414,7 @@ function extrasSummary() {
   const x = extrasSetting(), out = [];
   out.push(x.gift?.on ? `Gift wrap ${CURRENCY} ${x.gift.wrap_fee}` : "Gift wrap off");
   const n = (x.hamper?.items || []).length;
-  out.push(!x.hamper?.on ? "Hamper builder off" : n ? `Hamper builder on, ${n} items to choose from` : "Hamper builder: add items to switch it on");
+  out.push(!x.hamper?.on ? "Hamper builder off" : n ? `Hamper builder on, ${n} items to choose from${(k => k ? `, ${k} still without a price` : "")((x.hamper?.items || []).filter(i => !i.price).length)}` : "Hamper builder: add items to switch it on");
   const ready = Object.values(x.inside || {}).filter(l => Array.isArray(l) && l.length).length;
   if (ready) out.push(`${ready} ready-made hamper${ready > 1 ? "s" : ""} show what's inside`);
   out.push(x.bulk?.on && (x.bulk.tiers || []).length ? `Bulk prices: ${(x.bulk.tiers || []).map(t => `${t.min}+ ${t.off}% off`).join(", ")}` : "Bulk prices off");
@@ -1433,7 +1433,7 @@ function extrasSheet() {
     <label class="check"><input type="checkbox" id="h-on" ${x.hamper?.on ? "checked" : ""}> Show "Make your own hamper" on the website</label>
     <label>Packing fee per hamper (${CURRENCY})</label><input id="h-fee" inputmode="decimal" value="${esc(x.hamper?.fee || "")}">
     <label>Boxes customers can choose: categories containing</label><input id="h-box" value="${esc(x.hamper?.box_words || "")}" placeholder="box">
-    <label>Things to put inside, one per line with the price</label><textarea id="h-items" rows="7" placeholder="Ferrero Rocher (16 pcs) 120\nRed wine 150">${esc((x.hamper?.items || []).map(i => `${i.name} ${i.price}`).join("\n"))}</textarea>
+    <label>Things to put inside, one per line with the price (leave the price off to confirm it by phone)</label><textarea id="h-items" rows="7" placeholder="Ferrero Rocher (16 pcs) 120\nRed wine 150">${esc((x.hamper?.items || []).map(i => `${i.name}${i.price ? " " + i.price : ""}`).join("\n"))}</textarea>
     <button type="button" class="btn ghost wide" id="h-sug" style="margin-top:8px">Fill in suggested items</button>
     <div class="muted" style="font-size:13px;margin-top:6px">Only list things you keep in stock. Suggested prices are guesses: change them to yours. The builder appears once there is at least one item.</div>
     ${readyHampers().length ? `<h3 style="margin:18px 0 4px">Ready-made hampers: what's inside</h3>
@@ -1457,10 +1457,12 @@ function extrasSheet() {
     const items = [];
     for (const raw of $s("#h-items").value.split("\n")) {
       const line = raw.trim(); if (!line) continue;
+      // A name with no price is fine: the website shows "Price on call" and the shop confirms it by phone.
       const m = line.match(/^(.*?)[\s:,\-–]+(?:GHS|GH₵|₵)?\s*(\d+(?:\.\d{1,2})?)$/i);
-      if (!m || !m[1].trim()) return err(`"${line}" needs a name and a price, like "Red wine 150".`);
-      if (items.some(i => i.name === m[1].trim())) return err(`"${m[1].trim()}" is listed twice.`);
-      items.push({ name: m[1].trim().slice(0, 60), price: fixed(toCents(m[2])) });
+      const name = (m && m[1].trim() ? m[1] : line).trim().slice(0, 60);
+      if (/\d$/.test(line) && !(m && m[1].trim())) return err(`"${line}" needs a name before the price, like "Red wine 150".`);
+      if (items.some(i => i.name === name)) return err(`"${name}" is listed twice.`);
+      items.push({ name, price: m && m[1].trim() ? fixed(toCents(m[2])) : "" });
     }
     if (items.length > 60) return err("Please keep the hamper list to 60 items or fewer.");
     const tiers = [];
