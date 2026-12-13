@@ -1345,3 +1345,10 @@ a.thumb { display: grid; color: inherit; text-decoration: none; }
 main section[id], #why, #products { scroll-margin-top: 140px; }
 @keyframes landflash { 0%, 40% { box-shadow: 0 0 0 4px rgba(214, 8, 94, .45); } 100% { box-shadow: 0 0 0 4px rgba(214, 8, 94, 0); } }
 #why:target { animation: landflash 1.6s ease-out; }
+.fc-why summary { cursor: pointer; list-style: none; color: #E2CFEA; }
+.fc-why summary::-webkit-details-marker { display: none; }
+.fc-why summary::after { content: " +"; }
+.fc-why[open] summary::after { content: " −"; }
+.fc-why summary:hover { color: #fff; text-decoration: underline; }
+.fc-why p { margin: 8px 0 0 !important; font-size: 13px; line-height: 1.45; color: #E2CFEA; max-width: 24em; }
+.fc-why p b { color: #fff; }
