@@ -1352,3 +1352,35 @@ main section[id], #why, #products { scroll-margin-top: 140px; }
 .fc-why summary:hover { color: #fff; text-decoration: underline; }
 .fc-why p { margin: 8px 0 0 !important; font-size: 13px; line-height: 1.45; color: #E2CFEA; max-width: 24em; }
 .fc-why p b { color: #fff; }
+
+/* footer: luxe finish (layered gradients, ribbon edge, glass panel) */
+.foot { position: relative; overflow: hidden; color: #E9DCF2;
+  background:
+    radial-gradient(900px 420px at 100% 0%, rgba(214, 8, 94, .42), transparent 65%),
+    radial-gradient(700px 380px at 0% 100%, rgba(246, 195, 67, .14), transparent 70%),
+    radial-gradient(600px 300px at 15% 10%, rgba(132, 71, 184, .45), transparent 70%),
+    linear-gradient(160deg, #3A0758 0%, #2A0442 55%, #1C022E 100%); }
+.foot::before { content: ""; position: absolute; inset: 0 0 auto; height: 4px;
+  background: linear-gradient(90deg, #D6085E, #F6C343 35%, #E8337B 65%, #8447B8); }
+.foot::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
+  background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.2px); background-size: 22px 22px;
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent 70%); mask-image: linear-gradient(to bottom, #000, transparent 70%); }
+.foot > .wrap { position: relative; z-index: 1; }
+.foot-band { margin-top: 34px; padding: 30px 34px !important; border: 1px solid rgba(255,255,255,.14); border-radius: 22px;
+  background: linear-gradient(135deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); box-shadow: 0 20px 50px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.12);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.fb-tag { background: linear-gradient(90deg, #fff 10%, #FFD6E7 55%, #F6C343); -webkit-background-clip: text; background-clip: text; color: transparent !important; }
+.foot-col h4 { position: relative; padding-bottom: 10px; }
+.foot-col h4::after { content: ""; position: absolute; left: 0; bottom: 0; width: 28px; height: 3px; border-radius: 3px; background: linear-gradient(90deg, #D6085E, #F6C343); }
+.foot-col a, .foot-col button, .fc-why summary { transition: color .15s, padding-left .15s; }
+.foot-col a:hover, .foot-col button:hover { padding-left: 4px; text-decoration: none; }
+.foot .soc { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.22); }
+.foot .soc:hover, .foot .soc:focus-visible { background: linear-gradient(135deg, #D6085E, #8447B8); border-color: transparent; color: #fff; }
+.foot-bar { border-top: 1px solid transparent !important;
+  border-image: linear-gradient(90deg, transparent, rgba(255,255,255,.22), transparent) 1; }
+.fb-legal a { position: relative; }
+.fb-legal a + a::before, .fb-legal span::before { content: "·"; position: absolute; left: -11px; color: rgba(255,255,255,.35); }
+.fb-legal span { position: relative; }
+@media (max-width: 720px) { .foot-band { margin-top: 24px; padding: 22px 18px !important; border-radius: 18px; } .fb-legal span::before { display: none; } }
+.foot-band { width: calc(100% - 40px); max-width: 1280px; margin-left: auto !important; margin-right: auto !important; box-sizing: border-box; }
+@media (max-width: 720px) { .foot-band { width: calc(100% - 28px); } }
