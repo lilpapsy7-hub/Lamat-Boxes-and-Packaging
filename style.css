@@ -1583,6 +1583,6 @@ header.top { top: var(--sat); }
   body .rt .basket-btn.cart-btn { position: relative; width: 40px; height: 40px; padding: 0 !important; gap: 0; justify-content: center; flex: 0 0 40px; border-radius: 50%; box-shadow: 0 4px 12px -4px rgba(214,8,94,.7); }
   body .cart-btn .cart-sum { display: none !important; }
   body .cart-btn .cart-ic { width: 24px; height: 24px; }
-  body .cart-btn .cart-ic svg:first-child { width: 22px; height: 22px; }
-  body .cart-btn .cart-ic b { top: -12px; right: -13px; min-width: 18px; height: 18px; line-height: 18px; font-size: 11px; padding: 0 4px; }
+  body .cart-btn .cart-ic svg:first-child { width: 22px; height: 22px; transform: translateX(-1.5px); }
+  body .cart-btn .cart-ic b { top: -11px; right: -10px; min-width: 18px; height: 18px; line-height: 18px; font-size: 11px; padding: 0 4px; }
 }
