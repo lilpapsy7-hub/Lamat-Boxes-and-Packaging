@@ -12,13 +12,17 @@ const TOKEN_KEY = "pm.token", SAVED_KEY = "pm.saved.v1";
 const CATEGORIES = [
   ["Vehicles", "car"], ["Property", "house"], ["Phones & tablets", "phone"], ["Electronics", "tv"], ["Computers", "laptop"],
   ["Home & furniture", "sofa"], ["Fashion", "shirt"], ["Beauty & health", "drop"], ["Babies & kids", "bottle"],
-  ["Food & agriculture", "leaf"], ["Animals & pets", "paw"], ["Services", "tools"], ["Jobs", "case"],
+  ["Food & drinks", "bowl"], ["Food & agriculture", "leaf"], ["Animals & pets", "paw"], ["Services", "tools"], ["Jobs", "case"],
   ["Repair & construction", "brick"], ["Sports & hobbies", "ball"], ["Events & tickets", "ticket"], ["Other", "dots"]];
 const CAT_NAMES = CATEGORIES.map(c => c[0]);
 const REGIONS = ["Greater Accra", "Ashanti", "Central", "Eastern", "Western", "Western North", "Volta", "Oti", "Northern",
   "Savannah", "North East", "Upper East", "Upper West", "Bono", "Bono East", "Ahafo"];
 const EVENTS = "Events & tickets";
-const NO_CONDITION = ["Property", "Services", "Jobs", "Animals & pets", "Food & agriculture", EVENTS];
+const NO_CONDITION = ["Property", "Services", "Jobs", "Animals & pets", "Food & agriculture", "Food & drinks", EVENTS];
+// Any kind of vendor can open a store.
+const STORE_TYPES = [["shop", "Shop or trader"], ["food", "Food vendor"], ["services", "Services"], ["events", "Event host"], ["farm", "Farm or agro"], ["other", "Other"]];
+const storeType = k => (STORE_TYPES.find(t => t[0] === k) || STORE_TYPES[0])[1];
+const typeOpts = sel => STORE_TYPES.map(([k, l]) => `<option value="${k}"${k === sel ? " selected" : ""}>${l}</option>`).join("");
 const isEvent = a => a.category === EVENTS && a.event_at;
 const evDay = t => new Date(t).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 const evTime = t => new Date(t).toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "");
@@ -84,6 +88,8 @@ const ICONS = {
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
   camera: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13.2" r="3.4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  bowl: '<path d="M3 11h18a9 9 0 0 1-18 0zM8 20h8M9 7c0-1.5 1-2 1-3.5M13 7c0-1.5 1-2 1-3.5"/>',
+  shield: '<path d="M12 3l7 3v5.5c0 4.4-3 8.2-7 9.5-4-1.3-7-5.1-7-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   ticket: '<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/><path d="M14 7v10" stroke-dasharray="2 2"/>',
   cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
@@ -298,7 +304,7 @@ async function viewAd(v, id) {
       </div>
       <div class="adinfo">
         <h1>${esc(a.title)}</h1>
-        <p class="byline">Sold by <a href="#/shop/${esc(s.slug || s.id)}">${esc(s.name)}</a>${s.verified ? `<span class="vf">${icon("check")}Verified seller</span>` : ""}</p>
+        <p class="byline">Sold by <a href="#/shop/${esc(s.slug || s.id)}">${esc(s.name)}</a>${s.verified ? `<span class="vf">${icon("check")}Verified seller</span>` : `<span class="nvf">ID not checked</span>`}</p>
         <p class="small dim">${a.views.toLocaleString()} people viewed this ad</p>
         <hr>
         ${priceHtml(a, true)}${a.negotiable ? ` <span class="neg">Negotiable</span>` : ""}
@@ -403,20 +409,21 @@ async function viewEvents(v, p) {
 /* ---------------- shops ---------------- */
 const logoOf = (s, cls = "av") => `<span class="${cls}">${s.logo_url ? `<img src="${esc(s.logo_url)}" alt="">` : esc((s.name || "?").trim()[0].toUpperCase())}</span>`;
 async function viewShops(v, p) {
-  const q = p.get("q") || "", reg = p.get("region") || "";
+  const q = p.get("q") || "", reg = p.get("region") || "", type = p.get("type") || "";
   v.innerHTML = `<div class="wrap">
-    <section class="shopshero"><h1>Shops on Papsy's</h1><p>Go straight to a seller you like and see everything they sell.</p>
+    <section class="shopshero"><h1>Shops and vendors on Papsy's</h1><p>Shops, food vendors, services, event hosts and farms. Go straight to one and see everything they offer.</p>
       <form id="sf" class="shopsearch" role="search"><input name="q" type="search" value="${esc(q)}" placeholder="Search shops by name or town" aria-label="Search shops">
         <select name="region" aria-label="Region">${opts(REGIONS, reg, "All Ghana")}</select><button class="btn gold">Find shops</button></form></section>
+    <div class="chips show typechips"><a href="#/shops?${qs({ q, region: reg })}" class="chip${type ? "" : " on"}">All</a>${STORE_TYPES.map(([k, l]) => `<a href="#/shops?${qs({ q, region: reg, type: k })}" class="chip${type === k ? " on" : ""}">${l}</a>`).join("")}</div>
     <div id="shoplist" class="shopgrid">${Array.from({ length: 6 }, () => `<div class="shopcard sk"><div class="ph"></div></div>`).join("")}</div></div>`;
   $("#sf").addEventListener("submit", e => { e.preventDefault(); const d = new FormData(e.target);
-    location.hash = `#/shops?${qs({ q: d.get("q").trim(), region: d.get("region") })}`; });
+    location.hash = `#/shops?${qs({ q: d.get("q").trim(), region: d.get("region"), type })}`; });
   let list;
-  try { list = await rpc("pm_shops", { p: { q: q || undefined, region: reg || undefined } }); }
+  try { list = await rpc("pm_shops", { p: { q: q || undefined, region: reg || undefined, type: type || undefined } }); }
   catch (e) { $("#shoplist").outerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
   $("#shoplist").innerHTML = list.length ? list.map(s => `<a class="shopcard" href="#/shop/${esc(s.slug)}">
       <div class="sc-top">${logoOf(s)}<div><b>${esc(s.name)}</b>${s.verified ? `<span class="vf">${icon("check")}Verified</span>` : ""}
-        <small>${icon("pin")}${esc([s.city, s.region].filter(Boolean).join(", "))}</small></div></div>
+        <small>${esc(storeType(s.store_type))} · ${esc([s.city, s.region].filter(Boolean).join(", "))}</small></div></div>
       ${s.bio ? `<p class="sc-bio">${esc(s.bio)}</p>` : ""}
       <div class="sc-ph">${[0, 1, 2].map(i => s.photos[i] ? `<img src="${esc(s.photos[i])}" alt="" loading="lazy">` : `<span></span>`).join("")}</div>
       <div class="sc-foot"><span>${s.ads} item${s.ads === 1 ? "" : "s"} · ${esc((s.cats || []).slice(0, 2).join(", "))}</span><span class="go">Visit shop</span></div></a>`).join("")
@@ -434,8 +441,8 @@ async function viewShop(v, slug, p) {
     <section class="shophead">
       <div class="sh-band"></div>
       <div class="sh-body">${logoOf(s, "av huge")}
-        <div class="sh-info"><h1>${esc(s.name)}${s.verified ? ` <span class="vf">${icon("check")}Verified</span>` : ""}</h1>
-          <p class="dim">${icon("pin")}${esc([s.city, s.region].filter(Boolean).join(", "))} · On Papsy's since ${since(s.since)} · ${s.ads} item${s.ads === 1 ? "" : "s"}${s.sold ? ` · ${s.sold} sold` : ""}</p>
+        <div class="sh-info"><h1>${esc(s.name)}${s.verified ? ` <span class="vf">${icon("check")}Verified</span>` : ` <span class="nvf">ID not checked</span>`}</h1>
+          <p class="dim">${esc(storeType(s.store_type))} · ${icon("pin")}${esc([s.city, s.region].filter(Boolean).join(", "))} · On Papsy's since ${since(s.since)} · ${s.ads} item${s.ads === 1 ? "" : "s"}${s.sold ? ` · ${s.sold} sold` : ""}</p>
           ${s.bio ? `<p class="sh-bio">${esc(s.bio)}</p>` : ""}</div>
         <div class="sh-acts" id="shc"><button class="btn gold" id="shshow">${icon("call")}Contact shop</button><button class="btn ghost" id="shshare">${icon("share")}Share shop</button></div>
       </div>
@@ -503,37 +510,38 @@ async function finishGoogle() {
 }
 const G_LOGO = `<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
 
+// Accounts are made with Google. Phone number + PIN stays only for shop staff, whose shop owner sets it up in the seller app.
 function authForm(mode, role) {
   const up = mode === "up"; role = role || "buyer";
   const seller = role === "seller";
-  return `<form id="af" class="form auth">
-    <h2>${up ? "Create your free account" : "Sign in"}</h2>
-    ${up ? `<fieldset class="roles"><legend>I want to</legend>
-      <label><input type="radio" name="role" value="buyer"${seller ? "" : " checked"}><span><b>Buy</b><small>Save ads and contact sellers</small></span></label>
-      <label><input type="radio" name="role" value="seller"${seller ? " checked" : ""}><span><b>Sell</b><small>Get a shop page and post goods</small></span></label></fieldset>` : ""}
-    <div class="gbox" hidden><button type="button" class="btn ghost wide gbtn">${G_LOGO}Continue with Google</button><p class="or"><span>or use your phone number</span></p></div>
+  if (mode === "staff") return `<form id="af" class="form auth">
+    <h2>Staff sign-in</h2><p class="dim">Use the phone number and PIN your shop owner gave you.</p>
     <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 123 4567" required></label>
-    ${up ? `<label><span class="nm">${seller ? "Shop name" : "Your name"}</span><input name="name" maxlength="50" autocomplete="${seller ? "organization" : "name"}" required></label>
-      <div class="row2"><label>Region<select name="region" required>${opts(REGIONS, "Greater Accra")}</select></label>
-      <label>Town or area<input name="city" maxlength="60" placeholder="e.g. Madina"></label></div>` : ""}
-    <label>${up ? "Choose a 6-digit PIN" : "6-digit PIN"}<input name="pin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="${up ? "new-password" : "current-password"}" required></label>
-    ${up ? `<p class="dim small sellnote"${seller ? "" : " hidden"}>Buyers will call and WhatsApp you on this number.</p>` : `<p class="dim small">Shop staff sign in here too, with the phone number and PIN their shop gave them.</p>`}
-    <button class="btn gold wide" data-submit>${up ? "Create account" : "Sign in"}</button>
-    <p class="center">${up ? `Already have an account? <a href="#" data-mode="in">Sign in</a>` : `New here? <a href="#" data-mode="up">Create a free account</a>`}</p></form>`;
+    <label>6-digit PIN<input name="pin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="current-password" required></label>
+    <button class="btn gold wide" data-submit>Sign in</button>
+    <p class="center"><a href="#" data-mode="in">Back to Google sign-in</a></p></form>`;
+  return `<div class="form auth">
+    <h2>${up ? "Create your free account" : "Sign in"}</h2>
+    <p class="dim">${up ? "Sign up with your Google account. It's free, and there's no PIN to remember." : "Sign in with the Google account you used to sign up."}</p>
+    <button type="button" class="btn ghost wide big gbtn">${G_LOGO}${up ? "Sign up with Google" : "Continue with Google"}</button>
+    <p class="dim small gwait" hidden>Google sign-in is being switched on. Please check back soon.</p>
+    ${up && seller ? `<p class="dim small">Want to sell? After you sign up, you'll fill in a short form to open your store.</p>` : ""}
+    <p class="center">${up ? `Already have an account? <a href="#" data-mode="in">Sign in</a>` : `New here? <a href="#" data-mode="up">Create a free account</a>`}</p>
+    ${up ? "" : `<p class="center small">Shop staff? <a href="#" data-mode="staff">Sign in with phone and PIN</a></p>`}</div>`;
 }
 function bindAuth(root, mode, done, role) {
   const paint = () => {
     root.innerHTML = authForm(mode, role);
-    googleEnabled().then(on => { const g = $(".gbox", root); if (g) g.hidden = !on; });
+    if (!DEMO) googleEnabled().then(on => { const b = $(".gbtn", root), w = $(".gwait", root); if (b && !on) { b.disabled = true; w.hidden = false; } });
   };
   paint();
-  root.addEventListener("change", e => {
-    if (e.target.name !== "role") return; role = e.target.value;
-    $(".nm", root).textContent = role === "seller" ? "Shop name" : "Your name";
-    $(".sellnote", root).hidden = role !== "seller";
-  });
-  root.addEventListener("click", e => {
-    if (e.target.closest(".gbtn")) { startGoogle(mode === "up" ? role : "buyer"); return; }
+  root.addEventListener("click", async e => {
+    if (e.target.closest(".gbtn")) {
+      const r = "buyer";
+      if (!DEMO) return startGoogle(r);
+      const t = await rpc("pm_google", { p_role: r }); localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav();
+      toast("Signed in (preview)"); return done();
+    }
     const m = e.target.closest("[data-mode]"); if (!m) return; e.preventDefault(); mode = m.dataset.mode; paint();
   });
   root.addEventListener("submit", async e => {
@@ -541,27 +549,36 @@ function bindAuth(root, mode, done, role) {
     const d = Object.fromEntries(new FormData(e.target)), btn = $("[data-submit]", e.target);
     btn.disabled = true;
     try {
-      const t = mode === "up" ? await rpc("pm_signup", { p_phone: d.phone, p_pin: d.pin, p_name: d.name, p_region: d.region, p_city: d.city, p_role: d.role })
-        : await rpc("pm_login", { p_phone: d.phone, p_pin: d.pin });
+      const t = await rpc("pm_login", { p_phone: d.phone, p_pin: d.pin });
       if (!t) throw new Error("That phone number and PIN don't match. Check them and try again.");
-      localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav();
-      toast(mode === "up" ? (d.role === "seller" ? "Your shop is ready. Post your first ad." : "Account created. Welcome!") : "Signed in"); done();
+      localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav(); toast("Signed in"); done();
     } catch (err) { toast(err.message); btn.disabled = false; }
   });
 }
 const authBox = (v, mode, role) => { v.innerHTML = `<div class="wrap narrow"><div class="card-plain" id="authbox"></div></div>`; bindAuth($("#authbox"), mode, () => route(), role); };
 
-// A buyer (or a Google account) opens a shop before posting.
+// Every account starts as a buyer. To sell, the person fills in this form to open a store.
 function openShopForm(v) {
   v.innerHTML = `<div class="wrap narrow"><form id="osf" class="form card-plain">
-    <h2>Open your shop</h2><p class="dim">You're signed up as a buyer. Open a free shop to post goods. Buyers will find all your goods on your own shop page.</p>
-    <label>Shop name<input name="name" maxlength="50" required value="${esc(me.name)}"></label>
-    ${me.phone ? "" : `<label>Phone number buyers should call<input name="phone" type="tel" inputmode="tel" placeholder="024 123 4567" required></label>`}
+    <h2>Open your store</h2><p class="dim">Fill this in once to start selling. Your store gets its own page with all your goods, and you get the seller app to track stock and sales.</p>
+    <label>What kind of vendor are you?<select name="store_type" required>${typeOpts(me.store_type || "shop")}</select></label>
+    <label>Store name<input name="name" maxlength="50" required placeholder="e.g. Ama's Fabrics or Auntie Akos Waakye" value="${esc(me.role === "seller" ? me.name : "")}"></label>
+    <label>What do you sell?<textarea name="bio" maxlength="600" rows="3" placeholder="e.g. Waakye and kelewele, open 6am to 2pm, delivery around Madina."></textarea></label>
+    ${me.phone ? "" : `<label>Contact number for buyers<input name="phone" type="tel" inputmode="tel" placeholder="024 123 4567" required>
+      <small class="dim">Buyers call and WhatsApp you on this. It shows on your store page. You don't use it to sign in.</small></label>`}
+    <label class="check"><input type="checkbox" name="whatsapp" checked> Buyers can WhatsApp me on this number</label>
+    ${me.ghana_card ? "" : `<label>Ghana Card number<input name="ghana_card" required autocomplete="off" autocapitalize="characters" placeholder="GHA-123456789-0" pattern="[Gg][Hh][Aa][\\s-]*\\d{9}[\\s-]*\\d">
+      <small class="dim">To stop fraud, every store's ID is checked before it gets the Verified badge. Only your number is kept, privately. We never keep a photo of your card.</small></label>`}
     <div class="row2"><label>Region<select name="region" required>${opts(REGIONS, me.region || "Greater Accra")}</select></label>
-      <label>Town or area<input name="city" maxlength="60" value="${esc(me.city)}"></label></div>
-    <button class="btn gold wide">Open my shop</button></form></div>`;
-  $("#osf").addEventListener("submit", async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
-    try { await rpc("pm_become_seller", { p_token: token(), p: d }); await loadMe(true); toast("Your shop is open"); route(); } catch (err) { toast(err.message); } });
+      <label>Town or area<input name="city" maxlength="60" placeholder="e.g. Madina" value="${esc(me.city)}"></label></div>
+    <label class="check"><input type="checkbox" required> I agree to sell honestly and follow the <a href="#/safety" target="_blank">safety rules</a></label>
+    <button class="btn gold wide">Open my store</button></form></div>`;
+  $("#osf").addEventListener("submit", async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); const btn = $("button", e.target); btn.disabled = true;
+    try {
+      await rpc("pm_become_seller", { p_token: token(), p: d });
+      await rpc("pm_save_profile", { p_token: token(), p: { name: d.name, bio: d.bio || "", region: d.region, city: d.city || "", whatsapp: !!d.whatsapp } });
+      await loadMe(true); toast("Your store is open. Post your first item."); route();
+    } catch (err) { toast(err.message); btn.disabled = false; } });
 }
 
 /* ---------------- post / edit an ad ---------------- */
@@ -652,6 +669,7 @@ async function viewPost(v, id, fromApp, preCat) {
 async function viewMe(v) {
   try { await loadMe(true); } catch (e) { v.innerHTML = `<div class="wrap"><p class="empty">${esc(e.message)}</p></div>`; return; }
   if (!me) return authBox(v, "in");
+  if (me.role === "seller" && !me.phone) return openShopForm(v);
   const seller = me.role === "seller", staff = me.staff;
   const ads = me.ads || [];
   const live = ads.filter(a => a.status === "active");
@@ -663,14 +681,15 @@ async function viewMe(v) {
     v.innerHTML = `<div class="wrap">
       <section class="sellerhead"><span class="av big">${esc(me.name.trim()[0].toUpperCase())}</span><div>
         <h1>${esc(me.name)}</h1><p class="dim">${esc(who)} · Buyer account</p></div></section>
-      <div class="opencta"><div><b>Want to sell too?</b><p>Open a free shop. You get your own shop page, and a seller app to track stock and sales.</p></div><a class="btn coral" href="#/post">Open my shop</a></div>
+      <div class="opencta"><div><b>Want to sell?</b><p>Open a free store. You get your own store page, and a seller app to track stock and sales.</p></div><a class="btn coral" href="#/post">Open a store</a></div>
       <div class="head"><h2>Saved ads</h2><a href="#/saved">See all</a></div>${grid(savedList().slice(0, 8), `<p class="empty">Tap the heart on any ad to save it.</p>`)}
       ${signout}</div>`;
   } else {
     v.innerHTML = `<div class="wrap">
       <section class="sellerhead"><span class="av big">${me.logo_url ? `<img src="${esc(me.logo_url)}" alt="">` : esc(me.name.trim()[0].toUpperCase())}</span><div>
         <h1>${esc(me.name)}</h1><p class="dim">${staff ? `Signed in as ${esc(staff.name)} (staff)` : esc(who)}</p></div>
-        <div class="hb">${me.slug ? `<a class="btn ghost small" href="#/shop/${esc(me.slug)}">View my shop</a>` : ""}${staff ? "" : `<button class="btn ghost small" id="editp">Edit shop</button>`}</div></section>
+        <div class="hb">${me.slug ? `<a class="btn ghost small" href="#/shop/${esc(me.slug)}">View my store</a>` : ""}${staff ? "" : `<button class="btn ghost small" id="editp">Edit store</button>`}</div></section>
+      ${!staff && seller && !me.verified ? `<div class="idnote">${icon("shield")}<div><b>ID check pending</b><p>Your store is open, but shows "ID not checked" until your Ghana Card${me.ghana_card ? ` (${esc(me.ghana_card)})` : ""} is checked. We'll do this soon.</p></div></div>` : ""}
       <a class="appband" href="seller/"><span>${icon("chart")}<span><b>Seller app</b><small>Today's sales, record a sale, stock${staff ? "" : ", staff"}</small></span></span><span class="btn gold small">Open</span></a>
       <div class="stats">${stat(live.length, "live ads")}${stat(ads.reduce((s, a) => s + (a.views || 0), 0), "views")}${stat(ads.reduce((s, a) => s + (a.contacts || 0), 0), "buyers who asked for your number")}</div>
       <div class="head"><h2>My ads</h2><a href="#/post" class="btn gold small">Post an ad</a></div>
@@ -697,7 +716,8 @@ async function viewMe(v) {
     openSheet(`<form id="prf" class="form"><h2>Your shop</h2>
       <div class="logorow"><span class="av big" id="lg">${logo ? `<img src="${esc(logo)}" alt="">` : esc(me.name.trim()[0].toUpperCase())}</span>
         <label class="btn ghost small">Change logo<input type="file" accept="image/*" hidden id="lgf"></label></div>
-      <label>Shop name<input name="name" maxlength="50" value="${esc(me.name)}" required></label>
+      <label>Store name<input name="name" maxlength="50" value="${esc(me.name)}" required></label>
+      <label>Kind of vendor<select name="store_type">${typeOpts(me.store_type)}</select></label>
       <label>About your shop <small>What you sell, opening hours, delivery</small><textarea name="bio" rows="3" maxlength="600">${esc(me.bio)}</textarea></label>
       <div class="row2"><label>Region<select name="region">${opts(REGIONS, me.region)}</select></label><label>Town or area<input name="city" maxlength="60" value="${esc(me.city)}"></label></div>
       <label class="tick"><input type="checkbox" name="whatsapp"${me.whatsapp ? " checked" : ""}> Buyers can reach me on WhatsApp</label>
@@ -705,7 +725,7 @@ async function viewMe(v) {
     $("#lgf").onchange = async e => { const f = e.target.files[0]; if (!f) return;
       try { $("#lg").innerHTML = "…"; logo = await uploadPhoto(await shrink(f, 400)); $("#lg").innerHTML = `<img src="${esc(logo)}" alt="">`; } catch (err) { toast(err.message); } };
     $("#prf").addEventListener("submit", async e => { e.preventDefault(); const d = new FormData(e.target);
-      try { await rpc("pm_save_profile", { p_token: token(), p: { name: d.get("name"), bio: d.get("bio"), region: d.get("region"), city: d.get("city"), whatsapp: !!d.get("whatsapp"), logo_url: logo } });
+      try { await rpc("pm_save_profile", { p_token: token(), p: { name: d.get("name"), bio: d.get("bio"), region: d.get("region"), city: d.get("city"), whatsapp: !!d.get("whatsapp"), logo_url: logo, store_type: d.get("store_type") } });
         closeSheet(); toast("Shop saved"); viewMe(v); } catch (err) { toast(err.message); } });
   };
 }
@@ -725,14 +745,15 @@ async function viewAdmin(v, tab) {
   try { o = await rpc("pm_admin_overview", { p_token: token() }); } catch (e) { v.innerHTML = `<div class="wrap"><p class="empty">${esc(e.message)}</p></div>`; return; }
   tab = tab || "reports";
   v.innerHTML = `<div class="wrap"><h1 class="ptitle">Admin</h1>
-    <div class="stats">${[["ads", "live ads"], ["users", "accounts"], ["contacts", "contact taps"]].map(([k, l]) => `<div><b>${Number(o.totals[k]).toLocaleString()}</b><span>${l}</span></div>`).join("")}</div>
-    <div class="tabs"><a href="#/admin/reports" class="${tab === "reports" ? "on" : ""}">Reports (${o.reports.length})</a><a href="#/admin/users" class="${tab === "users" ? "on" : ""}">Accounts</a></div>
+    <div class="stats">${[["waiting", "stores waiting for ID check"], ["ads", "live ads"], ["users", "accounts"], ["contacts", "contact taps"]].map(([k, l]) => `<div><b>${Number(o.totals[k]).toLocaleString()}</b><span>${l}</span></div>`).join("")}</div>
+    <div class="tabs"><a href="#/admin/reports" class="${tab === "reports" ? "on" : ""}">Reports (${o.reports.length})</a><a href="#/admin/users" class="${tab === "users" ? "on" : ""}">Accounts${o.totals.waiting ? ` (${o.totals.waiting} to check)` : ""}</a></div>
     ${tab === "reports" ? (o.reports.length ? `<div class="mylist">${o.reports.map(r => `<div class="myrow"><a class="thumb" href="#/ad/${r.ad.id}">${r.ad.photo ? `<img src="${esc(r.ad.photo)}" alt="">` : ""}</a>
         <div class="mi"><a class="t" href="#/ad/${r.ad.id}">${esc(r.ad.title)}</a><span>${esc(r.reason)}</span><span class="dim small">by ${esc(r.ad.seller)} · ${ago(r.created_at)}</span></div>
         <div class="ma"><button class="btn ghost small danger" data-rmad="${r.ad.id}">Take ad down</button><button class="btn ghost small" data-clear="${r.id}">Ignore</button></div></div>`).join("")}</div>`
       : `<p class="empty">No reports. All quiet.</p>`)
     : `<div class="mylist">${o.users.map(u => `<div class="myrow"><span class="av">${esc(u.name[0].toUpperCase())}</span>
-        <div class="mi"><b>${esc(u.name)}${u.verified ? " ✓" : ""}</b><span class="dim small">${esc(nicePhone(u.phone))} · ${esc(u.region)} · ${u.ads} ads · ${u.status}</span></div>
+        <div class="mi"><b>${esc(u.name)}${u.verified ? " ✓" : ""}</b><span class="dim small">${esc(u.phone.includes("@") ? u.phone : nicePhone(u.phone))} · ${esc(u.region)} · ${u.ads} ads · ${u.status}</span>
+          ${u.ghana_card ? `<span class="small">Ghana Card: <b>${esc(u.ghana_card)}</b>${u.waiting ? ` <span class="nvf">Waiting for ID check</span>` : ""}</span>` : ""}</div>
         <div class="ma"><button class="btn ghost small" data-ver="${u.id}" data-v="${!u.verified}" data-s="${u.status}">${u.verified ? "Unverify" : "Verify"}</button>
           <button class="btn ghost small${u.status === "active" ? " danger" : ""}" data-blk="${u.id}" data-s="${u.status === "active" ? "blocked" : "active"}" data-v="${u.verified}">${u.status === "active" ? "Block" : "Unblock"}</button></div></div>`).join("")}</div>`}</div>`;
   const act = async (fn, args, msg) => { try { await rpc(fn, { p_token: token(), ...args }); toast(msg); viewAdmin(v, tab); } catch (e) { toast(e.message); } };
@@ -815,7 +836,7 @@ function demoDb() {
     { id: "u3", name: "Prime Autos Gh", phone: "233554445566", region: "Greater Accra", city: "Spintex", verified: true, whatsapp: true, since: "2024-11-20" },
     { id: "u4", name: "Homes by Yaw", phone: "233277778899", region: "Greater Accra", city: "East Legon", verified: true, whatsapp: false, since: "2025-08-09" },
     { id: "u5", name: "Efua's Closet", phone: "233249990000", region: "Central", city: "Cape Coast", verified: false, whatsapp: true, since: "2026-09-01" },
-    { id: "u6", name: "Tamale Agro Supplies", phone: "233208887766", region: "Northern", city: "Tamale", verified: false, whatsapp: true, since: "2026-02-17" }];
+    { id: "u6", name: "Tamale Agro Supplies", store_type: "farm", phone: "233208887766", region: "Northern", city: "Tamale", verified: false, whatsapp: true, since: "2026-02-17" }];
   const A = (id, u, category, title, price, condition, photos, hrs, extra = {}) => ({ id, user_id: u, category, title, price, condition,
     photos: photos.map(p => `demo/${p}.webp`), negotiable: false, status: "active", views: 20 + (id.charCodeAt(1) * 7) % 400, contacts: (id.charCodeAt(1) * 3) % 30,
     created_at: new Date(now - hrs * H).toISOString(), description: "", region: users.find(x => x.id === u).region, city: users.find(x => x.id === u).city, ...extra });
@@ -860,16 +881,17 @@ async function demoRpc(name, a) {
       if (evs && (p.sort || "new") === "new") l.sort((x, y) => new Date(x.event_at) - new Date(y.event_at)); else l.sort((x, y) => p.sort === "cheap" ? (x.price ?? 1e15) - (y.price ?? 1e15) : p.sort === "dear" ? (y.price ?? -1) - (x.price ?? -1) : new Date(y.created_at) - new Date(x.created_at));
       return l.slice(p.offset || 0, (p.offset || 0) + (p.limit || 40)).map(pub);
     }
-    case "pm_shops": { const q = ((a.p || {}).q || "").toLowerCase(), r = (a.p || {}).region;
+    case "pm_shops": { const q = ((a.p || {}).q || "").toLowerCase(), r = (a.p || {}).region, ty = (a.p || {}).type;
       return d.users.map(u => { const l = d.ads.filter(x => x.user_id === u.id && x.status === "active");
-        return { id: u.id, name: u.name, slug: u.id, bio: u.bio || "", logo_url: "", region: u.region, city: u.city, verified: u.verified, since: u.since,
+        return { id: u.id, name: u.name, slug: u.id, bio: u.bio || "", logo_url: "", region: u.region, city: u.city, verified: u.verified, since: u.since, store_type: u.store_type || "shop",
           ads: l.length, cats: [...new Set(l.map(x => x.category))], photos: l.slice(0, 3).map(x => x.photos[0]).filter(Boolean) }; })
-        .filter(x => x.ads && (!r || x.region === r) && (!q || `${x.name} ${x.city}`.toLowerCase().includes(q))).sort((x, y) => y.verified - x.verified || y.ads - x.ads); }
+        .filter(x => x.ads && (!r || x.region === r) && (!ty || x.store_type === ty) && (!q || `${x.name} ${x.city}`.toLowerCase().includes(q))).sort((x, y) => y.verified - x.verified || y.ads - x.ads); }
     case "pm_shop": { const u = user(a.p_slug); if (!u) return null;
-      return { id: u.id, name: u.name, slug: u.id, bio: u.bio || "", logo_url: "", region: u.region, city: u.city, verified: u.verified, since: u.since, whatsapp: u.whatsapp,
+      return { id: u.id, name: u.name, slug: u.id, bio: u.bio || "", logo_url: "", region: u.region, city: u.city, verified: u.verified, since: u.since, whatsapp: u.whatsapp, store_type: u.store_type || "shop",
         ads: d.ads.filter(x => x.user_id === u.id && x.status === "active").length, sold: d.ads.filter(x => x.user_id === u.id && x.status === "sold").length }; }
     case "pm_contact_shop": return (user(a.p_id) || {}).phone || null;
-    case "pm_become_seller": { const u = meU(); Object.assign(u, { role: "seller", name: a.p.name, region: a.p.region || u.region, city: a.p.city || u.city }); save(); return null; }
+    case "pm_become_seller": { const u = meU(); if (!u.ghana_card && !/^GHA[\s-]*\d{9}[\s-]*\d$/i.test(a.p.ghana_card || "")) err("Enter your Ghana Card number, like GHA-123456789-0");
+      Object.assign(u, { role: "seller", store_type: a.p.store_type || "shop", ghana_card: u.ghana_card || "GHA-•••••" + String(a.p.ghana_card).replace(/\D/g, "").slice(-5).replace(/(\d{4})(\d)/, "$1-$2"), phone: u.phone || intl(a.p.phone), name: a.p.name, region: a.p.region || u.region, city: a.p.city || u.city }); save(); return null; }
     case "pm_counts": return d.ads.filter(x => x.status === "active").reduce((o, x) => (o[x.category] = (o[x.category] || 0) + 1, o), {});
     case "pm_ad": { const ad = d.ads.find(x => x.id === a.p_id && ["active", "sold"].includes(x.status)); if (!ad) return null;
       ad.views++; save(); const r = pub(ad); r.seller.ads = d.ads.filter(x => x.user_id === ad.user_id && x.status === "active").length; return r; }
@@ -882,11 +904,13 @@ async function demoRpc(name, a) {
       const u = { id: "u" + Date.now(), name: a.p_name.trim(), phone: ph, pin: a.p_pin, region: a.p_region, city: a.p_city || "", role: a.p_role === "buyer" ? "buyer" : "seller", verified: false, whatsapp: true, since: new Date().toISOString(), is_admin: d.users.length < 7 };
       d.users.push(u); const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t;
     }
+    case "pm_google": { const u = { id: "u" + Date.now(), name: "Preview user", phone: null, region: "Greater Accra", city: "", role: a.p_role === "seller" ? "seller" : "buyer", verified: false, whatsapp: true, since: new Date().toISOString(), is_admin: false };
+      d.users.push(u); const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t; }
     case "pm_login": { const u = d.users.find(x => x.phone === intl(a.p_phone) && x.pin && x.pin === a.p_pin); if (!u) return null;
       const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t; }
     case "pm_logout": delete d.sessions[a.p_token]; save(); return null;
     case "pm_me": { const u = meU(); return { ...u, role: u.role || "seller", slug: u.id, bio: u.bio || "", logo_url: "", is_admin: !!u.is_admin, ads: d.ads.filter(x => x.user_id === u.id && x.status !== "removed").sort((x, y) => new Date(y.created_at) - new Date(x.created_at)) }; }
-    case "pm_save_profile": { const u = meU(); Object.assign(u, { name: a.p.name, region: a.p.region, city: a.p.city, whatsapp: a.p.whatsapp }); save(); return null; }
+    case "pm_save_profile": { const u = meU(); Object.assign(u, { name: a.p.name, region: a.p.region, city: a.p.city, whatsapp: a.p.whatsapp, bio: a.p.bio ?? u.bio, store_type: a.p.store_type || u.store_type }); save(); return null; }
     case "pm_save_ad": {
       const u = meU(), p = a.p; let ad = p.id && d.ads.find(x => x.id === p.id);
       if (ad && ad.user_id !== u.id) err("That ad is not yours");
@@ -903,9 +927,9 @@ async function demoRpc(name, a) {
       else d.ads.filter(x => x.id === a.p_id && x.user_id === u.id).forEach(x => (x.status = a.p_status)); save(); return null; }
     case "pm_claim_admin": err("That admin code is not valid");
     case "pm_admin_overview": { meU();
-      return { totals: { ads: d.ads.filter(x => x.status === "active").length, users: d.users.length, contacts: d.ads.reduce((s, x) => s + x.contacts, 0) },
+      return { totals: { waiting: d.users.filter(u => u.ghana_card && !u.verified).length, ads: d.ads.filter(x => x.status === "active").length, users: d.users.length, contacts: d.ads.reduce((s, x) => s + x.contacts, 0) },
         reports: d.reports.map(r => { const ad = d.ads.find(x => x.id === r.ad_id) || {}; return { ...r, ad: { id: ad.id, title: ad.title, photo: (ad.photos || [])[0], seller: (user(ad.user_id) || {}).name } }; }),
-        users: d.users.map(u => ({ ...u, status: u.status || "active", ads: d.ads.filter(x => x.user_id === u.id && x.status === "active").length })) }; }
+        users: d.users.map(u => ({ ...u, status: u.status || "active", waiting: !!u.ghana_card && !u.verified, ads: d.ads.filter(x => x.user_id === u.id && x.status === "active").length })) }; }
     case "pm_admin_set_ad": d.ads.filter(x => x.id === a.p_id).forEach(x => (x.status = a.p_status)); d.reports = d.reports.filter(r => r.ad_id !== a.p_id); save(); return null;
     case "pm_admin_set_user": d.users.filter(u => u.id === a.p_id).forEach(u => { u.status = a.p_status; u.verified = a.p_verified; }); save(); return null;
     case "pm_admin_clear_report": d.reports = d.reports.filter(r => r.id !== a.p_report); save(); return null;

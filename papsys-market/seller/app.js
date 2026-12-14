@@ -65,16 +65,31 @@ function paintNav(tab) {
 
 /* ---------------- sign in ---------------- */
 function viewSignIn(v) {
-  v.innerHTML = `<div class="wrap narrow"><form id="af" class="form card-plain">
-    <h2>Seller app</h2><p class="dim">Sign in with your shop's phone number and PIN. Staff use the number and PIN their shop owner gave them.</p>
+  v.innerHTML = `<div class="wrap narrow"><div class="form card-plain">
+    <h2>Seller app</h2><p class="dim">Sellers sign in with their Google account.</p>
+    <button type="button" class="btn ghost wide big gbtn" id="gbtn">${G_LOGO}Continue with Google</button>
+    <p class="center small">No store yet? Sign in, then <a href="../#/post">open your store</a></p>
+    <details class="staffin"><summary>Shop staff? Sign in with the phone number and PIN your shop owner gave you</summary>
+    <form id="af" class="form" style="margin-top:12px">
     <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 123 4567" required></label>
-    <label>6-digit PIN<input name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="current-password" required></label>
-    <button class="btn gold wide">Sign in</button>
-    <p class="center small">No shop yet? <a href="../#/post">Open one on Papsy's Market Place</a>. Signed up with Google? <a href="../#/me">Sign in on the market</a> first.</p></form></div>`;
+    <label>6-digit PIN<input name="pin" type="password" inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="current-password" required></label>
+    <button class="btn gold wide">Sign in as staff</button></form></details></div></div>`;
+  fetch(`${API}/auth/v1/settings`, { headers: { apikey: KEY } }).then(r => r.json()).then(j => { if (!j.external?.google) { $("#gbtn").disabled = true; $("#gbtn").insertAdjacentHTML("afterend", `<p class="dim small">Google sign-in is being switched on. Please check back soon.</p>`); } }).catch(() => {});
+  $("#gbtn").onclick = () => { location.href = `${API}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(location.origin + location.pathname)}`; };
   $("#af").addEventListener("submit", async e => { e.preventDefault(); const d = new FormData(e.target); const b = $("button", e.target); b.disabled = true;
     try { const t = await rpc("pm_login", { p_phone: d.get("phone"), p_pin: d.get("pin") });
       if (!t) throw new Error("That phone number and PIN don't match."); localStorage.setItem(TOKEN_KEY, t); await loadMe(); route(); }
     catch (err) { toast(err.message); b.disabled = false; } });
+}
+const G_LOGO = `<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
+// Back from Google: trade the Google sign-in for a market session.
+async function finishGoogle() {
+  const h = new URLSearchParams(location.hash.slice(1)); const at = h.get("access_token"), err = h.get("error_description");
+  if (!at && !err) return; history.replaceState(null, "", location.pathname + "#/today");
+  if (err) return toast(err);
+  try { const r = await fetch(`${API}/rest/v1/rpc/pm_google`, { method: "POST", headers: { apikey: KEY, Authorization: `Bearer ${at}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_role: "buyer" }) });
+    const t = await r.json(); if (!r.ok || typeof t !== "string") throw new Error((t && t.message) || "Google sign-in didn't finish. Try again.");
+    localStorage.setItem(TOKEN_KEY, t); } catch (e) { toast(e.message); }
 }
 
 /* ---------------- today ---------------- */
@@ -114,7 +129,7 @@ const saleRows = (list, canUndo) => list.length ? `<div class="salelist">${list.
       <small>${time(s.created_at)} · ${METHODS[s.method] || s.method}${s.buyer_name ? ` · ${esc(s.buyer_name)}` : ""}${s.staff_name ? ` · by ${esc(s.staff_name)}` : ""}</small></div>
     <b class="amt">${money(s.total)}</b>${canUndo ? `<button class="linkbtn danger" data-undo="${s.id}" aria-label="Undo this sale">Undo</button>` : ""}</div>`).join("")}</div>`
   : `<p class="dim">No sales yet. Tap <b>Record a sale</b> when you sell something.</p>`;
-const fail = (v, e) => { if (e.notSeller) { v.innerHTML = `<div class="wrap narrow"><div class="empty"><p>This account is a buyer account.</p><p><a href="../#/post">Open your shop</a> to use the seller app.</p></div></div>`; return; }
+const fail = (v, e) => { if (e.notSeller) { v.innerHTML = `<div class="wrap narrow"><div class="empty"><p>You don't have a store yet.</p><p><a href="../#/post">Open your store</a> to use the seller app.</p></div></div>`; return; }
   if (e.signedOut) return route(); v.innerHTML = `<div class="wrap"><p class="empty">${esc(e.message)}</p></div>`; };
 
 /* ---------------- goods ---------------- */
@@ -253,6 +268,7 @@ async function route() {
   paintNav(tab);
   if (!me) return viewSignIn(v);
   if (me.role !== "seller") return fail(v, { notSeller: true });
+  if (!me.phone) { v.innerHTML = `<div class="wrap narrow"><div class="empty"><p>Finish opening your store first.</p><p><a href="../#/post">Fill in the store form</a></p></div></div>`; return; }
   document.body.dataset.tab = tab;
   if (tab === "goods") return viewGoods(v);
   if (tab === "sell") return viewSell(v);
@@ -261,5 +277,5 @@ async function route() {
   return viewToday(v);
 }
 addEventListener("hashchange", route);
-route();
+finishGoogle().finally(route);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
