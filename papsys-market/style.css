@@ -477,3 +477,6 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
   .opencta, .appband { flex-wrap: wrap; }
   .sellerhead .hb { margin-left: 0; width: 100%; }
 }
+.form label.check { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; font-weight: 400; }
+.form label.check input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; accent-color: var(--forest); }
+.form label small.dim { font-weight: 400; font-size: 12.5px; }

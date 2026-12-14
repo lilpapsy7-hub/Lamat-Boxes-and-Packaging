@@ -480,7 +480,7 @@ async function googleEnabled() {
 }
 function startGoogle(role) {
   sessionStorage.setItem("pm.googleRole", role || "buyer");
-  sessionStorage.setItem("pm.googleNext", role === "seller" || location.hash.includes("/post") ? "#/post" : "#/me");
+  sessionStorage.setItem("pm.googleNext", location.hash.includes("/post") ? "#/post" : "#/me");
   const back = location.origin + location.pathname;
   location.href = `${API}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(back)}`;
 }
@@ -515,13 +515,10 @@ function authForm(mode, role) {
     <p class="center"><a href="#" data-mode="in">Back to Google sign-in</a></p></form>`;
   return `<div class="form auth">
     <h2>${up ? "Create your free account" : "Sign in"}</h2>
-    ${up ? `<fieldset class="roles"><legend>I want to</legend>
-      <label><input type="radio" name="role" value="buyer"${seller ? "" : " checked"}><span><b>Buy</b><small>Save ads and contact sellers</small></span></label>
-      <label><input type="radio" name="role" value="seller"${seller ? " checked" : ""}><span><b>Sell</b><small>Get a shop page and post goods</small></span></label></fieldset>`
-      : `<p class="dim">Sign in with the Google account you used to sign up.</p>`}
+    <p class="dim">${up ? "Sign up with your Google account. It's free, and there's no PIN to remember." : "Sign in with the Google account you used to sign up."}</p>
     <button type="button" class="btn ghost wide big gbtn">${G_LOGO}${up ? "Sign up with Google" : "Continue with Google"}</button>
     <p class="dim small gwait" hidden>Google sign-in is being switched on. Please check back soon.</p>
-    ${up ? `<p class="dim small sellnote"${seller ? "" : " hidden"}>Next, you'll add your shop name and the phone number buyers should call.</p>` : ""}
+    ${up && seller ? `<p class="dim small">Want to sell? After you sign up, you'll fill in a short form to open your store.</p>` : ""}
     <p class="center">${up ? `Already have an account? <a href="#" data-mode="in">Sign in</a>` : `New here? <a href="#" data-mode="up">Create a free account</a>`}</p>
     ${up ? "" : `<p class="center small">Shop staff? <a href="#" data-mode="staff">Sign in with phone and PIN</a></p>`}</div>`;
 }
@@ -531,13 +528,9 @@ function bindAuth(root, mode, done, role) {
     if (!DEMO) googleEnabled().then(on => { const b = $(".gbtn", root), w = $(".gwait", root); if (b && !on) { b.disabled = true; w.hidden = false; } });
   };
   paint();
-  root.addEventListener("change", e => {
-    if (e.target.name !== "role") return; role = e.target.value;
-    $(".sellnote", root).hidden = role !== "seller";
-  });
   root.addEventListener("click", async e => {
     if (e.target.closest(".gbtn")) {
-      const r = mode === "up" ? role : "buyer";
+      const r = "buyer";
       if (!DEMO) return startGoogle(r);
       const t = await rpc("pm_google", { p_role: r }); localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav();
       toast("Signed in (preview)"); return done();
@@ -557,17 +550,25 @@ function bindAuth(root, mode, done, role) {
 }
 const authBox = (v, mode, role) => { v.innerHTML = `<div class="wrap narrow"><div class="card-plain" id="authbox"></div></div>`; bindAuth($("#authbox"), mode, () => route(), role); };
 
-// A buyer (or a Google account) opens a shop before posting.
+// Every account starts as a buyer. To sell, the person fills in this form to open a store.
 function openShopForm(v) {
   v.innerHTML = `<div class="wrap narrow"><form id="osf" class="form card-plain">
-    <h2>${me.role === "seller" ? "Set up your shop" : "Open your shop"}</h2><p class="dim">${me.role === "seller" ? "Add your shop name and the number buyers should call." : "You're signed up as a buyer. Open a free shop to post goods."} Buyers will find all your goods on your own shop page.</p>
-    <label>Shop name<input name="name" maxlength="50" required value="${esc(me.name)}"></label>
-    ${me.phone ? "" : `<label>Phone number buyers should call<input name="phone" type="tel" inputmode="tel" placeholder="024 123 4567" required></label>`}
+    <h2>Open your store</h2><p class="dim">Fill this in once to start selling. Your store gets its own page with all your goods, and you get the seller app to track stock and sales.</p>
+    <label>Store name<input name="name" maxlength="50" required placeholder="e.g. Ama's Fabrics" value="${esc(me.role === "seller" ? me.name : "")}"></label>
+    <label>What do you sell?<textarea name="bio" maxlength="600" rows="3" placeholder="e.g. Kente, Ankara and batik fabrics. Sewing on order."></textarea></label>
+    ${me.phone ? "" : `<label>Contact number for buyers<input name="phone" type="tel" inputmode="tel" placeholder="024 123 4567" required>
+      <small class="dim">Buyers call and WhatsApp you on this. It shows on your store page. You don't use it to sign in.</small></label>`}
+    <label class="check"><input type="checkbox" name="whatsapp" checked> Buyers can WhatsApp me on this number</label>
     <div class="row2"><label>Region<select name="region" required>${opts(REGIONS, me.region || "Greater Accra")}</select></label>
-      <label>Town or area<input name="city" maxlength="60" value="${esc(me.city)}"></label></div>
-    <button class="btn gold wide">Open my shop</button></form></div>`;
-  $("#osf").addEventListener("submit", async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
-    try { await rpc("pm_become_seller", { p_token: token(), p: d }); await loadMe(true); toast("Your shop is open"); route(); } catch (err) { toast(err.message); } });
+      <label>Town or area<input name="city" maxlength="60" placeholder="e.g. Madina" value="${esc(me.city)}"></label></div>
+    <label class="check"><input type="checkbox" required> I agree to sell honestly and follow the <a href="#/safety" target="_blank">safety rules</a></label>
+    <button class="btn gold wide">Open my store</button></form></div>`;
+  $("#osf").addEventListener("submit", async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); const btn = $("button", e.target); btn.disabled = true;
+    try {
+      await rpc("pm_become_seller", { p_token: token(), p: d });
+      await rpc("pm_save_profile", { p_token: token(), p: { name: d.name, bio: d.bio || "", region: d.region, city: d.city || "", whatsapp: !!d.whatsapp } });
+      await loadMe(true); toast("Your store is open. Post your first item."); route();
+    } catch (err) { toast(err.message); btn.disabled = false; } });
 }
 
 /* ---------------- post / edit an ad ---------------- */
@@ -670,14 +671,14 @@ async function viewMe(v) {
     v.innerHTML = `<div class="wrap">
       <section class="sellerhead"><span class="av big">${esc(me.name.trim()[0].toUpperCase())}</span><div>
         <h1>${esc(me.name)}</h1><p class="dim">${esc(who)} · Buyer account</p></div></section>
-      <div class="opencta"><div><b>Want to sell too?</b><p>Open a free shop. You get your own shop page, and a seller app to track stock and sales.</p></div><a class="btn coral" href="#/post">Open my shop</a></div>
+      <div class="opencta"><div><b>Want to sell?</b><p>Open a free store. You get your own store page, and a seller app to track stock and sales.</p></div><a class="btn coral" href="#/post">Open a store</a></div>
       <div class="head"><h2>Saved ads</h2><a href="#/saved">See all</a></div>${grid(savedList().slice(0, 8), `<p class="empty">Tap the heart on any ad to save it.</p>`)}
       ${signout}</div>`;
   } else {
     v.innerHTML = `<div class="wrap">
       <section class="sellerhead"><span class="av big">${me.logo_url ? `<img src="${esc(me.logo_url)}" alt="">` : esc(me.name.trim()[0].toUpperCase())}</span><div>
         <h1>${esc(me.name)}</h1><p class="dim">${staff ? `Signed in as ${esc(staff.name)} (staff)` : esc(who)}</p></div>
-        <div class="hb">${me.slug ? `<a class="btn ghost small" href="#/shop/${esc(me.slug)}">View my shop</a>` : ""}${staff ? "" : `<button class="btn ghost small" id="editp">Edit shop</button>`}</div></section>
+        <div class="hb">${me.slug ? `<a class="btn ghost small" href="#/shop/${esc(me.slug)}">View my store</a>` : ""}${staff ? "" : `<button class="btn ghost small" id="editp">Edit store</button>`}</div></section>
       <a class="appband" href="seller/"><span>${icon("chart")}<span><b>Seller app</b><small>Today's sales, record a sale, stock${staff ? "" : ", staff"}</small></span></span><span class="btn gold small">Open</span></a>
       <div class="stats">${stat(live.length, "live ads")}${stat(ads.reduce((s, a) => s + (a.views || 0), 0), "views")}${stat(ads.reduce((s, a) => s + (a.contacts || 0), 0), "buyers who asked for your number")}</div>
       <div class="head"><h2>My ads</h2><a href="#/post" class="btn gold small">Post an ad</a></div>
@@ -895,7 +896,7 @@ async function demoRpc(name, a) {
       const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t; }
     case "pm_logout": delete d.sessions[a.p_token]; save(); return null;
     case "pm_me": { const u = meU(); return { ...u, role: u.role || "seller", slug: u.id, bio: u.bio || "", logo_url: "", is_admin: !!u.is_admin, ads: d.ads.filter(x => x.user_id === u.id && x.status !== "removed").sort((x, y) => new Date(y.created_at) - new Date(x.created_at)) }; }
-    case "pm_save_profile": { const u = meU(); Object.assign(u, { name: a.p.name, region: a.p.region, city: a.p.city, whatsapp: a.p.whatsapp }); save(); return null; }
+    case "pm_save_profile": { const u = meU(); Object.assign(u, { name: a.p.name, region: a.p.region, city: a.p.city, whatsapp: a.p.whatsapp, bio: a.p.bio ?? u.bio }); save(); return null; }
     case "pm_save_ad": {
       const u = meU(), p = a.p; let ad = p.id && d.ads.find(x => x.id === p.id);
       if (ad && ad.user_id !== u.id) err("That ad is not yours");

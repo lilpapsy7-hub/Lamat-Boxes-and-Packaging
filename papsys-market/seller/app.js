@@ -68,7 +68,7 @@ function viewSignIn(v) {
   v.innerHTML = `<div class="wrap narrow"><div class="form card-plain">
     <h2>Seller app</h2><p class="dim">Sellers sign in with their Google account.</p>
     <button type="button" class="btn ghost wide big gbtn" id="gbtn">${G_LOGO}Continue with Google</button>
-    <p class="center small">No shop yet? <a href="../#/post">Create one with Google</a></p>
+    <p class="center small">No store yet? Sign in, then <a href="../#/post">open your store</a></p>
     <details class="staffin"><summary>Shop staff? Sign in with the phone number and PIN your shop owner gave you</summary>
     <form id="af" class="form" style="margin-top:12px">
     <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 123 4567" required></label>
@@ -87,7 +87,7 @@ async function finishGoogle() {
   const h = new URLSearchParams(location.hash.slice(1)); const at = h.get("access_token"), err = h.get("error_description");
   if (!at && !err) return; history.replaceState(null, "", location.pathname + "#/today");
   if (err) return toast(err);
-  try { const r = await fetch(`${API}/rest/v1/rpc/pm_google`, { method: "POST", headers: { apikey: KEY, Authorization: `Bearer ${at}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_role: "seller" }) });
+  try { const r = await fetch(`${API}/rest/v1/rpc/pm_google`, { method: "POST", headers: { apikey: KEY, Authorization: `Bearer ${at}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_role: "buyer" }) });
     const t = await r.json(); if (!r.ok || typeof t !== "string") throw new Error((t && t.message) || "Google sign-in didn't finish. Try again.");
     localStorage.setItem(TOKEN_KEY, t); } catch (e) { toast(e.message); }
 }
@@ -129,7 +129,7 @@ const saleRows = (list, canUndo) => list.length ? `<div class="salelist">${list.
       <small>${time(s.created_at)} · ${METHODS[s.method] || s.method}${s.buyer_name ? ` · ${esc(s.buyer_name)}` : ""}${s.staff_name ? ` · by ${esc(s.staff_name)}` : ""}</small></div>
     <b class="amt">${money(s.total)}</b>${canUndo ? `<button class="linkbtn danger" data-undo="${s.id}" aria-label="Undo this sale">Undo</button>` : ""}</div>`).join("")}</div>`
   : `<p class="dim">No sales yet. Tap <b>Record a sale</b> when you sell something.</p>`;
-const fail = (v, e) => { if (e.notSeller) { v.innerHTML = `<div class="wrap narrow"><div class="empty"><p>This account is a buyer account.</p><p><a href="../#/post">Open your shop</a> to use the seller app.</p></div></div>`; return; }
+const fail = (v, e) => { if (e.notSeller) { v.innerHTML = `<div class="wrap narrow"><div class="empty"><p>You don't have a store yet.</p><p><a href="../#/post">Open your store</a> to use the seller app.</p></div></div>`; return; }
   if (e.signedOut) return route(); v.innerHTML = `<div class="wrap"><p class="empty">${esc(e.message)}</p></div>`; };
 
 /* ---------------- goods ---------------- */
@@ -268,7 +268,7 @@ async function route() {
   paintNav(tab);
   if (!me) return viewSignIn(v);
   if (me.role !== "seller") return fail(v, { notSeller: true });
-  if (!me.phone) { v.innerHTML = `<div class="wrap narrow"><div class="empty"><p>Finish setting up your shop first.</p><p><a href="../#/me">Add your shop name and phone number</a></p></div></div>`; return; }
+  if (!me.phone) { v.innerHTML = `<div class="wrap narrow"><div class="empty"><p>Finish opening your store first.</p><p><a href="../#/post">Fill in the store form</a></p></div></div>`; return; }
   document.body.dataset.tab = tab;
   if (tab === "goods") return viewGoods(v);
   if (tab === "sell") return viewSell(v);
