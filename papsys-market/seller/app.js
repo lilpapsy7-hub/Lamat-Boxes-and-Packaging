@@ -66,14 +66,14 @@ function paintNav(tab) {
 /* ---------------- sign in ---------------- */
 function viewSignIn(v) {
   v.innerHTML = `<div class="wrap narrow"><div class="form card-plain">
-    <h2>Seller app</h2><p class="dim">Shop owners sign in with Google. Staff sign in with the phone number and PIN their shop owner gave them.</p>
+    <h2>Seller app</h2><p class="dim">Sellers sign in with their Google account.</p>
     <button type="button" class="btn ghost wide big gbtn" id="gbtn">${G_LOGO}Continue with Google</button>
-    <p class="or"><span>Shop staff</span></p>
-    <form id="af" class="form">
+    <p class="center small">No shop yet? <a href="../#/post">Create one with Google</a></p>
+    <details class="staffin"><summary>Shop staff? Sign in with the phone number and PIN your shop owner gave you</summary>
+    <form id="af" class="form" style="margin-top:12px">
     <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 123 4567" required></label>
     <label>6-digit PIN<input name="pin" type="password" inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="current-password" required></label>
-    <button class="btn gold wide">Sign in as staff</button></form>
-    <p class="center small">No shop yet? <a href="../#/post">Open one on Papsy's Market Place</a>.</p></div></div>`;
+    <button class="btn gold wide">Sign in as staff</button></form></details></div></div>`;
   fetch(`${API}/auth/v1/settings`, { headers: { apikey: KEY } }).then(r => r.json()).then(j => { if (!j.external?.google) { $("#gbtn").disabled = true; $("#gbtn").insertAdjacentHTML("afterend", `<p class="dim small">Google sign-in is being switched on. Please check back soon.</p>`); } }).catch(() => {});
   $("#gbtn").onclick = () => { location.href = `${API}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(location.origin + location.pathname)}`; };
   $("#af").addEventListener("submit", async e => { e.preventDefault(); const d = new FormData(e.target); const b = $("button", e.target); b.disabled = true;
