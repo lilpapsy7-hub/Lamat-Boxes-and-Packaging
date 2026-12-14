@@ -1,12 +1,12 @@
 /* Papsy's Market Place: buy and sell anything in Ghana.
  * Anyone can post an ad with photos; buyers tap "Show contact" and call or WhatsApp the seller.
  * Accounts are phone number + 6-digit PIN. No payments go through the site.
- * Until API is filled in (or with ?demo in the address) it runs as a preview on sample ads kept in this browser. */
+ * Add ?demo to the address to try it on sample ads kept in this browser. */
 "use strict";
 
-const API = "";   // Supabase project URL, e.g. https://xxxx.supabase.co
-const KEY = "";   // its anon (publishable) key
-const DEMO = !API || new URLSearchParams(location.search).has("demo");
+const API = "https://vbvkwahmdckypmoczuhz.supabase.co";
+const KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZidmt3YWhtZGNreXBtb2N6dWh6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyMzkyODQsImV4cCI6MjExMjgxNTI4NH0.5otZapOjEbAUn39qZfjn0Dyv9sdKif7Ez1U2IChtKwI";
+const DEMO = new URLSearchParams(location.search).has("demo");
 const TOKEN_KEY = "pm.token", SAVED_KEY = "pm.saved.v1";
 
 const CATEGORIES = [
@@ -152,8 +152,7 @@ const remember = list => { window.__ads = window.__ads || {}; list.forEach(a => 
 const cover = (a, cls = "") => a.photos && a.photos[0]
   ? `<img src="${esc(a.photos[0])}" alt="" loading="lazy" class="${cls}">`
   : `<span class="noph">${icon(catIcon(a.category))}</span>`;
-const priceHtml = (a, big) => a.price == null ? `<span class="price${big ? " big" : ""}"><span class="ask">Contact for price</span></span>`
-  : (([w, f]) => `<span class="price${big ? " big" : ""}"><sup>GH₵</sup><b>${w}</b>${f ? `<sup>${f}</sup>` : ""}</span>`)(Number(a.price).toFixed(2).split(".").map((x, i) => i ? (x === "00" ? "" : x) : Number(x).toLocaleString("en-GH")));
+const priceHtml = (a, big) => `<span class="price${big ? " big" : ""}">${a.price == null ? `<span class="ask">Contact for price</span>` : esc(money(a.price))}</span>`;
 
 function card(a) {
   return `<a class="card" href="#/ad/${a.id}">
@@ -177,7 +176,7 @@ async function viewHome(v) {
     <section class="hero"><div class="wrap">
       <h1>Buy and sell anything in Ghana</h1>
       <p>Phones, cars, houses, fashion and services from sellers near you. Find it, call the seller, meet and pay in person.</p>
-      <a class="btn gold" href="#/post">Post a free ad</a><a class="btn ghost" href="#/browse">Browse all ads</a>
+      <a class="btn coral" href="#/post">Post a free ad</a><a class="btn light" href="#/browse">Browse all ads</a>
     </div></section>
     <div class="wrap">
       <div class="tiles" id="tiles">${Array.from({ length: 4 }, () => `<div class="tile"><h2>&nbsp;</h2><div class="four">${"<a><span class=\"noph\"></span></a>".repeat(4)}</div></div>`).join("")}</div>
@@ -301,7 +300,7 @@ async function viewAd(v, id) {
         <a href="#/seller/${s.id}" class="who"><span class="av">${esc(s.name.trim()[0].toUpperCase())}</span>
           <span><b>${esc(s.name)}</b><small>On Papsy's since ${since(s.since)} · ${s.ads} ad${s.ads === 1 ? "" : "s"}</small></span></a>
         <div id="contact">${sold ? `<p class="dim small">The seller marked this as sold.</p>` :
-          `<button class="btn gold" id="show">${icon("call")}Show contact</button>${s.whatsapp ? `<button class="btn amber" data-show="wa">${WA}Chat on WhatsApp</button>` : ""}`}</div>
+          `<button class="btn gold" id="show">${icon("call")}Show contact</button>${s.whatsapp ? `<button class="btn wa" data-show="wa">${WA}Chat on WhatsApp</button>` : ""}`}</div>
         <div class="acts">
           <button class="iconbtn${isSaved(a.id) ? " on" : ""}" data-save="${a.id}" aria-pressed="${isSaved(a.id)}">${icon("heart")}Save</button>
           <button class="iconbtn" id="share">${icon("share")}Share</button>
@@ -329,7 +328,7 @@ async function viewAd(v, id) {
     const wa = `https://wa.me/${intl(phone)}?text=${encodeURIComponent(msg())}`;
     $("#contact").innerHTML = `<p class="num">${esc(nicePhone(phone))}</p>
       <a class="btn gold" href="tel:+${intl(phone)}">${icon("call")}Call now</a>
-      ${s.whatsapp ? `<a class="btn amber" href="${wa}" target="_blank" rel="noopener">${WA}Chat on WhatsApp</a>` : ""}
+      ${s.whatsapp ? `<a class="btn wa" href="${wa}" target="_blank" rel="noopener">${WA}Chat on WhatsApp</a>` : ""}
       <p class="dim small">Tell the seller you found them on Papsy's Market Place.</p>`;
     if ($("#stick")) $("#stick").innerHTML = `<a class="btn gold" href="tel:+${intl(phone)}">${icon("call")}${esc(nicePhone(phone))}</a>${s.whatsapp ? `<a class="btn wa" href="${wa}" target="_blank" rel="noopener">${WA}WhatsApp</a>` : ""}`;
     return phone;

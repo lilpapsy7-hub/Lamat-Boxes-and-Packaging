@@ -1,5 +1,5 @@
 // Papsy's Market Place works on weak network: the app files and ad photos come from the phone's cache when they can.
-const CACHE = "papsys-v1";
+const CACHE = "papsys-v2";
 const PHOTOS = "papsys-photos-v1";
 const FILES = ["./", "index.html", "style.css", "app.js", "icon.svg", "icon-192.png", "manifest.webmanifest", "fonts/outfit.woff2", "fonts/figtree.woff2"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

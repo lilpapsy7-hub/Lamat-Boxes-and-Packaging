@@ -236,7 +236,7 @@ begin
   if coalesce(p->>'region', '') = '' then raise exception 'Choose the region'; end if;
   select coalesce(array_agg(v), '{}') into photos
     from (select jsonb_array_elements_text(coalesce(p->'photos', '[]'::jsonb)) v limit 8) z
-   where v like 'https://%';
+   where v like 'https://vbvkwahmdckypmoczuhz.supabase.co/storage/v1/object/public/market-photos/pm/' || u.id || '/%';
   if aid is not null then
     select user_id into owner from public.pm_ads where id = aid;
     if owner is not null and owner <> u.id then raise exception 'That ad is not yours'; end if;
@@ -346,3 +346,8 @@ grant execute on function public.pm_me(text) to service_role;
 
 -- To make yourself admin: insert a one-time code, then enter it at #/admin while signed in.
 --   insert into public.pm_admin_codes(code_hash) values (encode(extensions.digest('<your secret code>', 'sha256'), 'hex'));
+
+-- Public bucket for ad photos (uploads only through the pm-photo function).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('market-photos', 'market-photos', true, 2097152, array['image/webp','image/jpeg','image/png'])
+on conflict (id) do nothing;

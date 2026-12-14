@@ -1,0 +1,7 @@
+// Papsy's Market Place: plain static site on Cloudflare (no build step), separate from the Lamat shop.
+{
+  "name": "papsys-market-place",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": ".", "not_found_handling": "none" },
+  "workers_dev": true
+}
