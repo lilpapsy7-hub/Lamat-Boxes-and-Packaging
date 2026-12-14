@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B4F3C">
+<meta name="description" content="Papsy's Market Place: buy and sell anything in Ghana. Post a free ad with photos, or find what you need near you and call the seller.">
+<title>Papsy's Market Place</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="#/" aria-label="Papsy's Market Place, home">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M6 9.5A3.5 3.5 0 0 1 9.5 6h12.2a3.5 3.5 0 0 1 2.5 1l9.8 9.8a3.5 3.5 0 0 1 0 5L22.8 33a3.5 3.5 0 0 1-5 0L7 22.2a3.5 3.5 0 0 1-1-2.5z" fill="#F2B705"/><circle cx="13.5" cy="13.5" r="3" fill="#0B4F3C"/><path d="M16.5 26.5l9-9" stroke="#0B4F3C" stroke-width="2.6" stroke-linecap="round"/></svg>
+      <span class="word"><b>Papsy's</b><small>Market Place</small></span>
+    </a>
+    <button class="loc" id="loc" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg><span><small>Ads near</small><b id="locname">All Ghana</b></span></button>
+    <form class="hsearch" id="hsearch" role="search">
+      <select name="cat" id="hcat" aria-label="Category"><option value="">All</option></select>
+      <input name="q" type="search" placeholder="Search Papsy's Market Place" aria-label="Search ads" autocomplete="off">
+      <button aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+    </form>
+    <a href="#/me" class="acct" data-nav="me"><small id="hello">Hello, sign in</small><b>Account &amp; ads</b></a>
+    <a href="#/saved" class="acct hide-s" data-nav="saved"><small>Your</small><b>Saved</b></a>
+    <a href="#/post" class="sell">Post an ad</a>
+  </div>
+  <nav class="subnav" id="subnav" aria-label="Categories"></nav>
+</header>
+<div id="notice" class="notice" hidden></div>
+<main id="view"><p class="muted center pad">Loading…</p></main>
+<footer class="foot"><div class="wrap">
+  <p><b>Papsy's Market Place</b> is free to use. Sellers post ads and buyers contact them directly. Meet in a public place, check the item, then pay.</p>
+  <p class="foot-links"><a href="#/post">Post an ad</a><a href="#/safety">Staying safe</a><a href="#/admin">Admin</a></p>
+</div></footer>
+<nav class="bnav" aria-label="Main">
+  <a href="#/" data-nav="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Home</a>
+  <a href="#/browse" data-nav="browse"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>Search</a>
+  <a href="#/post" data-nav="post" class="plus"><span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>Sell</a>
+  <a href="#/saved" data-nav="saved"><svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>Saved</a>
+  <a href="#/me" data-nav="me"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1-4 4-5.6 7.5-5.6s6.5 1.6 7.5 5.6"/></svg>My ads</a>
+</nav>
+<div id="sheet" class="sheet" hidden><div class="shade" data-close></div><div class="sheet-panel" role="dialog" aria-modal="true"><button class="x" data-close aria-label="Close">×</button><div id="sheet-body"></div></div></div>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
