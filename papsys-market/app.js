@@ -480,7 +480,7 @@ async function googleEnabled() {
 }
 function startGoogle(role) {
   sessionStorage.setItem("pm.googleRole", role || "buyer");
-  sessionStorage.setItem("pm.googleNext", location.hash.includes("/post") ? "#/post" : "#/me");
+  sessionStorage.setItem("pm.googleNext", role === "seller" || location.hash.includes("/post") ? "#/post" : "#/me");
   const back = location.origin + location.pathname;
   location.href = `${API}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(back)}`;
 }
@@ -503,37 +503,45 @@ async function finishGoogle() {
 }
 const G_LOGO = `<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
 
+// Accounts are made with Google. Phone number + PIN stays only for shop staff, whose shop owner sets it up in the seller app.
 function authForm(mode, role) {
   const up = mode === "up"; role = role || "buyer";
   const seller = role === "seller";
-  return `<form id="af" class="form auth">
+  if (mode === "staff") return `<form id="af" class="form auth">
+    <h2>Staff sign-in</h2><p class="dim">Use the phone number and PIN your shop owner gave you.</p>
+    <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 123 4567" required></label>
+    <label>6-digit PIN<input name="pin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="current-password" required></label>
+    <button class="btn gold wide" data-submit>Sign in</button>
+    <p class="center"><a href="#" data-mode="in">Back to Google sign-in</a></p></form>`;
+  return `<div class="form auth">
     <h2>${up ? "Create your free account" : "Sign in"}</h2>
     ${up ? `<fieldset class="roles"><legend>I want to</legend>
       <label><input type="radio" name="role" value="buyer"${seller ? "" : " checked"}><span><b>Buy</b><small>Save ads and contact sellers</small></span></label>
-      <label><input type="radio" name="role" value="seller"${seller ? " checked" : ""}><span><b>Sell</b><small>Get a shop page and post goods</small></span></label></fieldset>` : ""}
-    <div class="gbox" hidden><button type="button" class="btn ghost wide gbtn">${G_LOGO}Continue with Google</button><p class="or"><span>or use your phone number</span></p></div>
-    <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 123 4567" required></label>
-    ${up ? `<label><span class="nm">${seller ? "Shop name" : "Your name"}</span><input name="name" maxlength="50" autocomplete="${seller ? "organization" : "name"}" required></label>
-      <div class="row2"><label>Region<select name="region" required>${opts(REGIONS, "Greater Accra")}</select></label>
-      <label>Town or area<input name="city" maxlength="60" placeholder="e.g. Madina"></label></div>` : ""}
-    <label>${up ? "Choose a 6-digit PIN" : "6-digit PIN"}<input name="pin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="${up ? "new-password" : "current-password"}" required></label>
-    ${up ? `<p class="dim small sellnote"${seller ? "" : " hidden"}>Buyers will call and WhatsApp you on this number.</p>` : `<p class="dim small">Shop staff sign in here too, with the phone number and PIN their shop gave them.</p>`}
-    <button class="btn gold wide" data-submit>${up ? "Create account" : "Sign in"}</button>
-    <p class="center">${up ? `Already have an account? <a href="#" data-mode="in">Sign in</a>` : `New here? <a href="#" data-mode="up">Create a free account</a>`}</p></form>`;
+      <label><input type="radio" name="role" value="seller"${seller ? " checked" : ""}><span><b>Sell</b><small>Get a shop page and post goods</small></span></label></fieldset>`
+      : `<p class="dim">Sign in with the Google account you used to sign up.</p>`}
+    <button type="button" class="btn ghost wide big gbtn">${G_LOGO}${up ? "Sign up with Google" : "Continue with Google"}</button>
+    <p class="dim small gwait" hidden>Google sign-in is being switched on. Please check back soon.</p>
+    ${up ? `<p class="dim small sellnote"${seller ? "" : " hidden"}>Next, you'll add your shop name and the phone number buyers should call.</p>` : ""}
+    <p class="center">${up ? `Already have an account? <a href="#" data-mode="in">Sign in</a>` : `New here? <a href="#" data-mode="up">Create a free account</a>`}</p>
+    ${up ? "" : `<p class="center small">Shop staff? <a href="#" data-mode="staff">Sign in with phone and PIN</a></p>`}</div>`;
 }
 function bindAuth(root, mode, done, role) {
   const paint = () => {
     root.innerHTML = authForm(mode, role);
-    googleEnabled().then(on => { const g = $(".gbox", root); if (g) g.hidden = !on; });
+    if (!DEMO) googleEnabled().then(on => { const b = $(".gbtn", root), w = $(".gwait", root); if (b && !on) { b.disabled = true; w.hidden = false; } });
   };
   paint();
   root.addEventListener("change", e => {
     if (e.target.name !== "role") return; role = e.target.value;
-    $(".nm", root).textContent = role === "seller" ? "Shop name" : "Your name";
     $(".sellnote", root).hidden = role !== "seller";
   });
-  root.addEventListener("click", e => {
-    if (e.target.closest(".gbtn")) { startGoogle(mode === "up" ? role : "buyer"); return; }
+  root.addEventListener("click", async e => {
+    if (e.target.closest(".gbtn")) {
+      const r = mode === "up" ? role : "buyer";
+      if (!DEMO) return startGoogle(r);
+      const t = await rpc("pm_google", { p_role: r }); localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav();
+      toast("Signed in (preview)"); return done();
+    }
     const m = e.target.closest("[data-mode]"); if (!m) return; e.preventDefault(); mode = m.dataset.mode; paint();
   });
   root.addEventListener("submit", async e => {
@@ -541,11 +549,9 @@ function bindAuth(root, mode, done, role) {
     const d = Object.fromEntries(new FormData(e.target)), btn = $("[data-submit]", e.target);
     btn.disabled = true;
     try {
-      const t = mode === "up" ? await rpc("pm_signup", { p_phone: d.phone, p_pin: d.pin, p_name: d.name, p_region: d.region, p_city: d.city, p_role: d.role })
-        : await rpc("pm_login", { p_phone: d.phone, p_pin: d.pin });
+      const t = await rpc("pm_login", { p_phone: d.phone, p_pin: d.pin });
       if (!t) throw new Error("That phone number and PIN don't match. Check them and try again.");
-      localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav();
-      toast(mode === "up" ? (d.role === "seller" ? "Your shop is ready. Post your first ad." : "Account created. Welcome!") : "Signed in"); done();
+      localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav(); toast("Signed in"); done();
     } catch (err) { toast(err.message); btn.disabled = false; }
   });
 }
@@ -554,7 +560,7 @@ const authBox = (v, mode, role) => { v.innerHTML = `<div class="wrap narrow"><di
 // A buyer (or a Google account) opens a shop before posting.
 function openShopForm(v) {
   v.innerHTML = `<div class="wrap narrow"><form id="osf" class="form card-plain">
-    <h2>Open your shop</h2><p class="dim">You're signed up as a buyer. Open a free shop to post goods. Buyers will find all your goods on your own shop page.</p>
+    <h2>${me.role === "seller" ? "Set up your shop" : "Open your shop"}</h2><p class="dim">${me.role === "seller" ? "Add your shop name and the number buyers should call." : "You're signed up as a buyer. Open a free shop to post goods."} Buyers will find all your goods on your own shop page.</p>
     <label>Shop name<input name="name" maxlength="50" required value="${esc(me.name)}"></label>
     ${me.phone ? "" : `<label>Phone number buyers should call<input name="phone" type="tel" inputmode="tel" placeholder="024 123 4567" required></label>`}
     <div class="row2"><label>Region<select name="region" required>${opts(REGIONS, me.region || "Greater Accra")}</select></label>
@@ -652,6 +658,7 @@ async function viewPost(v, id, fromApp, preCat) {
 async function viewMe(v) {
   try { await loadMe(true); } catch (e) { v.innerHTML = `<div class="wrap"><p class="empty">${esc(e.message)}</p></div>`; return; }
   if (!me) return authBox(v, "in");
+  if (me.role === "seller" && !me.phone) return openShopForm(v);
   const seller = me.role === "seller", staff = me.staff;
   const ads = me.ads || [];
   const live = ads.filter(a => a.status === "active");
@@ -869,7 +876,7 @@ async function demoRpc(name, a) {
       return { id: u.id, name: u.name, slug: u.id, bio: u.bio || "", logo_url: "", region: u.region, city: u.city, verified: u.verified, since: u.since, whatsapp: u.whatsapp,
         ads: d.ads.filter(x => x.user_id === u.id && x.status === "active").length, sold: d.ads.filter(x => x.user_id === u.id && x.status === "sold").length }; }
     case "pm_contact_shop": return (user(a.p_id) || {}).phone || null;
-    case "pm_become_seller": { const u = meU(); Object.assign(u, { role: "seller", name: a.p.name, region: a.p.region || u.region, city: a.p.city || u.city }); save(); return null; }
+    case "pm_become_seller": { const u = meU(); Object.assign(u, { role: "seller", phone: u.phone || intl(a.p.phone), name: a.p.name, region: a.p.region || u.region, city: a.p.city || u.city }); save(); return null; }
     case "pm_counts": return d.ads.filter(x => x.status === "active").reduce((o, x) => (o[x.category] = (o[x.category] || 0) + 1, o), {});
     case "pm_ad": { const ad = d.ads.find(x => x.id === a.p_id && ["active", "sold"].includes(x.status)); if (!ad) return null;
       ad.views++; save(); const r = pub(ad); r.seller.ads = d.ads.filter(x => x.user_id === ad.user_id && x.status === "active").length; return r; }
@@ -882,6 +889,8 @@ async function demoRpc(name, a) {
       const u = { id: "u" + Date.now(), name: a.p_name.trim(), phone: ph, pin: a.p_pin, region: a.p_region, city: a.p_city || "", role: a.p_role === "buyer" ? "buyer" : "seller", verified: false, whatsapp: true, since: new Date().toISOString(), is_admin: d.users.length < 7 };
       d.users.push(u); const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t;
     }
+    case "pm_google": { const u = { id: "u" + Date.now(), name: "Preview user", phone: null, region: "Greater Accra", city: "", role: a.p_role === "seller" ? "seller" : "buyer", verified: false, whatsapp: true, since: new Date().toISOString(), is_admin: false };
+      d.users.push(u); const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t; }
     case "pm_login": { const u = d.users.find(x => x.phone === intl(a.p_phone) && x.pin && x.pin === a.p_pin); if (!u) return null;
       const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t; }
     case "pm_logout": delete d.sessions[a.p_token]; save(); return null;
