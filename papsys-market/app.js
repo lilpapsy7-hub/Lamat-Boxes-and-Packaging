@@ -13,11 +13,16 @@ const CATEGORIES = [
   ["Vehicles", "car"], ["Property", "house"], ["Phones & tablets", "phone"], ["Electronics", "tv"], ["Computers", "laptop"],
   ["Home & furniture", "sofa"], ["Fashion", "shirt"], ["Beauty & health", "drop"], ["Babies & kids", "bottle"],
   ["Food & agriculture", "leaf"], ["Animals & pets", "paw"], ["Services", "tools"], ["Jobs", "case"],
-  ["Repair & construction", "brick"], ["Sports & hobbies", "ball"], ["Other", "dots"]];
+  ["Repair & construction", "brick"], ["Sports & hobbies", "ball"], ["Events & tickets", "ticket"], ["Other", "dots"]];
 const CAT_NAMES = CATEGORIES.map(c => c[0]);
 const REGIONS = ["Greater Accra", "Ashanti", "Central", "Eastern", "Western", "Western North", "Volta", "Oti", "Northern",
   "Savannah", "North East", "Upper East", "Upper West", "Bono", "Bono East", "Ahafo"];
-const NO_CONDITION = ["Property", "Services", "Jobs", "Animals & pets", "Food & agriculture"];
+const EVENTS = "Events & tickets";
+const NO_CONDITION = ["Property", "Services", "Jobs", "Animals & pets", "Food & agriculture", EVENTS];
+const isEvent = a => a.category === EVENTS && a.event_at;
+const evDay = t => new Date(t).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const evTime = t => new Date(t).toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "");
+const evPrice = a => a.price == null ? "Tickets: ask host" : Number(a.price) === 0 ? "Free entry" : `From ${money(a.price)}`;
 
 /* ---------------- small helpers ---------------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -80,6 +85,10 @@ const ICONS = {
   camera: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13.2" r="3.4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+  ticket: '<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/><path d="M14 7v10" stroke-dasharray="2 2"/>',
+  cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  store: '<path d="M4 9l1.5-5h13L20 9M4 9v11h16V9M4 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3M10 20v-5h4v5"/>',
 };
 const icon = (n, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 const WA = `<svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.3 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.6-4-4.7-4.2-.1-.2-1.1-1.5-1.1-2.9s.7-2.1 1-2.4c.3-.3.6-.3.8-.3h.6c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.3.5-.4.4c-.1.1-.3.3-.1.6.2.3.8 1.3 1.6 2.1 1.1 1 2 1.3 2.3 1.4.3.1.5.1.6-.1l.9-1.1c.2-.3.4-.2.7-.1l1.9.9c.3.1.5.2.5.3.1.2.1.8-.1 1.4z"/></svg>`;
@@ -156,14 +165,14 @@ const priceHtml = (a, big) => `<span class="price${big ? " big" : ""}">${a.price
 
 function card(a) {
   return `<a class="card" href="#/ad/${a.id}">
-    <div class="ph">${cover(a)}
+    <div class="ph">${cover(a)}${isEvent(a) ? `<span class="evdate"><b>${new Date(a.event_at).getDate()}</b>${new Date(a.event_at).toLocaleDateString("en-GB", { month: "short" })}</span>` : ""}
       ${a.boosted ? `<span class="boost">Top ad</span>` : ""}
       ${a.status === "sold" ? `<span class="sold">Sold</span>` : ""}
       <button class="heart${isSaved(a.id) ? " on" : ""}" data-save="${a.id}" aria-label="Save this ad" aria-pressed="${isSaved(a.id)}">${icon("heart")}</button></div>
     <div class="info"><div class="t">${esc(a.title)}</div>
-      ${priceHtml(a)}${a.negotiable ? ` <span class="neg">Negotiable</span>` : ""}
-      <div class="m">${icon("pin")}<span>${esc(a.city || a.region)}</span></div>
-      <div class="w">${a.condition ? `<span class="cond">${a.condition === "new" ? "Brand new" : "Used"}</span>` : ""}<span>${ago(a.created_at)}</span></div></div></a>`;
+      ${isEvent(a) ? `<div class="evline">${icon("cal")}${esc(evDay(a.event_at))}, ${esc(evTime(a.event_at))}</div><div class="evp">${esc(evPrice(a))}</div>` : `${priceHtml(a)}${a.negotiable ? ` <span class="neg">Negotiable</span>` : ""}`}
+      <div class="m">${icon("pin")}<span>${esc(isEvent(a) ? a.venue || a.city || a.region : a.city || a.region)}</span></div>
+      ${a.stock != null && a.stock > 0 && a.stock <= 3 ? `<div class="low">Only ${a.stock} left</div>` : ""}<div class="w">${a.condition ? `<span class="cond">${a.condition === "new" ? "Brand new" : "Used"}</span>` : ""}<span>${ago(a.created_at)}</span></div></div></a>`;
 }
 const grid = (list, empty) => list.length ? `<div class="grid">${remember(list).map(card).join("")}</div>` : empty;
 const opts = (list, val, first) => (first !== undefined ? `<option value="">${esc(first)}</option>` : "") +
@@ -182,18 +191,21 @@ async function viewHome(v) {
       <div class="tiles" id="tiles">${Array.from({ length: 4 }, () => `<div class="tile"><h2>&nbsp;</h2><div class="four">${"<a><span class=\"noph\"></span></a>".repeat(4)}</div></div>`).join("")}</div>
       <section class="box"><h2>Shop by category</h2><div class="cats">${CATEGORIES.map(([n, i]) =>
         `<a href="#/browse?${qs({ cat: n })}" class="cat"><span class="ci">${icon(i)}</span><span>${esc(n)}</span><small data-count="${esc(n)}"></small></a>`).join("")}</div></section>
+      <section class="box" id="evbox" hidden><div class="head"><h2>Upcoming events</h2><a href="#/events">See all events</a></div><div id="evrow"></div></section>
       <section class="box"><div class="head"><h2>Fresh ads${region() ? ` near ${esc(region())}` : ""}</h2><a href="#/browse">See all</a></div>
       <div id="fresh">${skel(8)}</div></section>
     </div>`;
   let counts = {};
   try { counts = await rpc("pm_counts"); } catch {}
   $$("[data-count]").forEach(el => { const n = counts[el.dataset.count]; el.textContent = n ? `${n.toLocaleString()} ad${n > 1 ? "s" : ""}` : ""; });
+  rpc("pm_search", { p: { events: true, limit: 8, region: region() || undefined } }).then(l => {
+    if (l.length) { $("#evbox").hidden = false; $("#evrow").innerHTML = `<div class="grid rowscroll">${remember(l).map(card).join("")}</div>`; } }).catch(() => {});
   let fresh = [];
   try { fresh = await rpc("pm_search", { p: { limit: 40, region: region() || undefined } }); }
   catch (e) { $("#fresh").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
   $("#fresh").innerHTML = grid(fresh.slice(0, 18), `<p class="empty">No ads here yet. <a href="#/post">Post the first one.</a></p>`);
   // Four tiles: the busiest categories, each with four of its newest ads. On a phone the sign-up tile goes first.
-  const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([c]) => c).filter(c => fresh.some(a => a.category === c)).slice(0, me ? 4 : 3);
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([c]) => c).filter(c => c !== EVENTS && fresh.some(a => a.category === c)).slice(0, me ? 4 : 3);
   const tile = c => { const l = fresh.filter(a => a.category === c).slice(0, 4);
     return `<div class="tile"><h2>${esc(c)}</h2><div class="four">${l.map(a => `<a href="#/ad/${a.id}">${cover(a)}<span class="t">${esc(a.title)}</span></a>`).join("")}</div>
       <a class="more" href="#/browse?${qs({ cat: c })}">See all in ${esc(c)}</a></div>`; };
@@ -274,7 +286,8 @@ async function viewAd(v, id) {
   remember([a]);
   document.title = `${a.title} · Papsy's Market Place`;
   const s = a.seller, ph = a.photos || [], sold = a.status === "sold";
-  const facts = [["Category", a.category], a.condition && ["Condition", a.condition === "new" ? "Brand new" : "Used"], ["Location", place(a)], ["Posted", ago(a.created_at)], ["Ad ID", a.id.slice(0, 8).toUpperCase()]].filter(Boolean);
+  const ev = isEvent(a);
+  const facts = ev ? [["Date", evDay(a.event_at)], ["Time", evTime(a.event_at)], ["Venue", a.venue], ["Area", place(a)], ["Entry", evPrice(a)]] : [["Category", a.category], a.condition && ["Condition", a.condition === "new" ? "Brand new" : "Used"], ["Location", place(a)], ["Posted", ago(a.created_at)], ["Ad ID", a.id.slice(0, 8).toUpperCase()]].filter(Boolean);
   v.innerHTML = `<div class="wrap"><div class="adpage">
     <nav class="crumbs"><a href="#/">Home</a><span>›</span><a href="#/browse?${qs({ cat: a.category })}">${esc(a.category)}</a><span>›</span><a href="#/browse?${qs({ cat: a.category, region: a.region })}">${esc(a.region)}</a></nav>
     <div class="adgrid">
@@ -285,22 +298,23 @@ async function viewAd(v, id) {
       </div>
       <div class="adinfo">
         <h1>${esc(a.title)}</h1>
-        <p class="byline">Sold by <a href="#/seller/${s.id}">${esc(s.name)}</a>${s.verified ? `<span class="vf">${icon("check")}Verified seller</span>` : ""}</p>
+        <p class="byline">Sold by <a href="#/shop/${esc(s.slug || s.id)}">${esc(s.name)}</a>${s.verified ? `<span class="vf">${icon("check")}Verified seller</span>` : ""}</p>
         <p class="small dim">${a.views.toLocaleString()} people viewed this ad</p>
         <hr>
         ${priceHtml(a, true)}${a.negotiable ? ` <span class="neg">Negotiable</span>` : ""}
         <hr>
+        ${ev ? `<div class="evbox">${icon("cal")}<div><b>${esc(evDay(a.event_at))} at ${esc(evTime(a.event_at))}</b><span>${esc(a.venue)}, ${esc(place(a))}</span></div><button class="btn ghost small" id="ics">Add to calendar</button></div>` : ""}
         <dl class="facts">${facts.map(([k, val]) => `<dt>${k}</dt><dd>${esc(val)}</dd>`).join("")}</dl>
         ${a.description ? `<hr><h2>About this item</h2><p class="desc">${esc(a.description)}</p>` : ""}
       </div>
       <aside class="buybox">
         ${priceHtml(a, true)}
         <p class="row">${icon("pin")}${esc(place(a))}</p>
-        <p class="instock">${sold ? `<span class="dim">Sold</span>` : "Available"}</p>
-        <a href="#/seller/${s.id}" class="who"><span class="av">${esc(s.name.trim()[0].toUpperCase())}</span>
-          <span><b>${esc(s.name)}</b><small>On Papsy's since ${since(s.since)} · ${s.ads} ad${s.ads === 1 ? "" : "s"}</small></span></a>
+        <p class="instock">${sold ? `<span class="dim">Sold</span>` : a.stock != null ? `${a.stock} in stock` : "Available"}</p>
+        <a href="#/shop/${esc(s.slug || s.id)}" class="who">${logoOf(s)}
+          <span><b>${esc(s.name)}</b><small>On Papsy's since ${since(s.since)} · ${s.ads} ad${s.ads === 1 ? "" : "s"}</small><span class="vs">Visit shop</span></span></a>
         <div id="contact">${sold ? `<p class="dim small">The seller marked this as sold.</p>` :
-          `<button class="btn gold" id="show">${icon("call")}Show contact</button>${s.whatsapp ? `<button class="btn wa" data-show="wa">${WA}Chat on WhatsApp</button>` : ""}`}</div>
+          `<button class="btn gold" id="show">${icon("call")}${isEvent(a) ? "Contact the host" : "Show contact"}</button>${s.whatsapp ? `<button class="btn wa" data-show="wa">${WA}Chat on WhatsApp</button>` : ""}`}</div>
         <div class="acts">
           <button class="iconbtn${isSaved(a.id) ? " on" : ""}" data-save="${a.id}" aria-pressed="${isSaved(a.id)}">${icon("heart")}Save</button>
           <button class="iconbtn" id="share">${icon("share")}Share</button>
@@ -339,6 +353,14 @@ async function viewAd(v, id) {
     if (b.dataset.show === "wa") location.href = `https://wa.me/${intl(p)}?text=${encodeURIComponent(msg())}`;
     else location.href = `tel:+${intl(p)}`;
   });
+  if ($("#ics")) $("#ics").onclick = () => {
+    const f = t => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+    const end = new Date(new Date(a.event_at).getTime() + 3 * 3600e3);
+    const txt = x => String(x || "").replace(/[\\,;]/g, m => "\\" + m).replace(/\n/g, "\\n");
+    const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Papsy's Market Place//EN", "BEGIN:VEVENT", `UID:${a.id}@papsys`, `DTSTAMP:${f(Date.now())}`,
+      `DTSTART:${f(a.event_at)}`, `DTEND:${f(end)}`, `SUMMARY:${txt(a.title)}`, `LOCATION:${txt(`${a.venue}, ${place(a)}`)}`, `DESCRIPTION:${txt(url)}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+    const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar" })); link.download = "event.ics"; link.click();
+  };
   $("#share").onclick = async () => {
     const text = `${a.title} · ${money(a.price)} on Papsy's Market Place`;
     if (navigator.share) { try { await navigator.share({ title: a.title, text, url }); } catch {} return; }
@@ -358,16 +380,85 @@ async function viewAd(v, id) {
     $("#similar").innerHTML = grid(l.filter(x => x.id !== a.id).slice(0, 12), `<p class="empty">No other ads in ${esc(a.category)} yet.</p>`); }).catch(() => ($("#similar").innerHTML = ""));
 }
 
-/* ---------------- a seller's ads ---------------- */
-async function viewSeller(v, id) {
+/* ---------------- events ---------------- */
+async function viewEvents(v, p) {
+  const reg = p.has("region") ? p.get("region") : region();
+  v.innerHTML = `<div class="wrap">
+    <section class="shopshero ev"><h1>Events in Ghana</h1><p>Parties, concerts, festivals, church programmes and workshops. Find what's on and contact the host for tickets.</p>
+      <form id="ef" class="shopsearch"><select name="region" aria-label="Region">${opts(REGIONS, reg, "All Ghana")}</select>
+        <a class="btn coral" href="#/post?${qs({ cat: EVENTS })}">Post your event</a></form></section>
+    <div id="evlist">${skel(4)}</div></div>`;
+  $("#ef").region.onchange = e => { location.hash = `#/events?${qs({ region: e.target.value || "all" })}`; };
+  let l;
+  try { l = await rpc("pm_search", { p: { events: true, limit: 60, region: reg && reg !== "all" ? reg : undefined } }); }
+  catch (e) { $("#evlist").innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  const day = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const today = day(Date.now()), week = today + 7 * 864e5;
+  const groups = [["Today", l.filter(a => day(a.event_at) <= today)], ["This week", l.filter(a => day(a.event_at) > today && day(a.event_at) < week)],
+    ["Coming up", l.filter(a => day(a.event_at) >= week)]].filter(g => g[1].length);
+  $("#evlist").innerHTML = groups.length ? groups.map(([h, g]) => `<section class="box"><div class="head"><h2>${h}</h2></div>${grid(g, "")}</section>`).join("")
+    : `<div class="empty"><p>No upcoming events${reg && reg !== "all" ? ` in ${esc(reg)}` : ""} yet.</p><p><a href="#/post?${qs({ cat: EVENTS })}">Post your event</a>. It's free.</p></div>`;
+}
+
+/* ---------------- shops ---------------- */
+const logoOf = (s, cls = "av") => `<span class="${cls}">${s.logo_url ? `<img src="${esc(s.logo_url)}" alt="">` : esc((s.name || "?").trim()[0].toUpperCase())}</span>`;
+async function viewShops(v, p) {
+  const q = p.get("q") || "", reg = p.get("region") || "";
+  v.innerHTML = `<div class="wrap">
+    <section class="shopshero"><h1>Shops on Papsy's</h1><p>Go straight to a seller you like and see everything they sell.</p>
+      <form id="sf" class="shopsearch" role="search"><input name="q" type="search" value="${esc(q)}" placeholder="Search shops by name or town" aria-label="Search shops">
+        <select name="region" aria-label="Region">${opts(REGIONS, reg, "All Ghana")}</select><button class="btn gold">Find shops</button></form></section>
+    <div id="shoplist" class="shopgrid">${Array.from({ length: 6 }, () => `<div class="shopcard sk"><div class="ph"></div></div>`).join("")}</div></div>`;
+  $("#sf").addEventListener("submit", e => { e.preventDefault(); const d = new FormData(e.target);
+    location.hash = `#/shops?${qs({ q: d.get("q").trim(), region: d.get("region") })}`; });
+  let list;
+  try { list = await rpc("pm_shops", { p: { q: q || undefined, region: reg || undefined } }); }
+  catch (e) { $("#shoplist").outerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  $("#shoplist").innerHTML = list.length ? list.map(s => `<a class="shopcard" href="#/shop/${esc(s.slug)}">
+      <div class="sc-top">${logoOf(s)}<div><b>${esc(s.name)}</b>${s.verified ? `<span class="vf">${icon("check")}Verified</span>` : ""}
+        <small>${icon("pin")}${esc([s.city, s.region].filter(Boolean).join(", "))}</small></div></div>
+      ${s.bio ? `<p class="sc-bio">${esc(s.bio)}</p>` : ""}
+      <div class="sc-ph">${[0, 1, 2].map(i => s.photos[i] ? `<img src="${esc(s.photos[i])}" alt="" loading="lazy">` : `<span></span>`).join("")}</div>
+      <div class="sc-foot"><span>${s.ads} item${s.ads === 1 ? "" : "s"} · ${esc((s.cats || []).slice(0, 2).join(", "))}</span><span class="go">Visit shop</span></div></a>`).join("")
+    : `<div class="empty" style="grid-column:1/-1"><p>No shops found${q ? ` for “${esc(q)}”` : ""}.</p><p><a href="#/post">Open your own shop</a>. It's free.</p></div>`;
+}
+
+async function viewShop(v, slug, p) {
   v.innerHTML = `<div class="wrap">${skel(4)}</div>`;
-  let list = [];
-  try { list = await rpc("pm_search", { p: { seller: id, limit: 60 } }); } catch (e) { v.innerHTML = `<div class="wrap"><p class="empty">${esc(e.message)}</p></div>`; return; }
-  const s = list[0] ? list[0].seller : null;
-  v.innerHTML = `<div class="wrap">${s ? `<section class="sellerhead"><span class="av big">${esc(s.name.trim()[0].toUpperCase())}</span><div>
-      <h1>${esc(s.name)}${s.verified ? ` <span class="vf">${icon("check")}Verified</span>` : ""}</h1>
-      <p class="dim">On Papsy's since ${since(s.since)} · ${list.length} active ad${list.length === 1 ? "" : "s"}</p></div></section>` : `<h1 class="ptitle">Seller</h1>`}
-    ${grid(list, `<p class="empty">This seller has no ads up right now.</p>`)}</div>`;
+  let s;
+  try { s = await rpc("pm_shop", { p_slug: slug }); } catch (e) { v.innerHTML = `<div class="wrap"><p class="empty">${esc(e.message)}</p></div>`; return; }
+  if (!s) { v.innerHTML = `<div class="wrap"><div class="empty"><p>This shop isn't open right now.</p><p><a href="#/shops">See other shops</a></p></div></div>`; return; }
+  document.title = `${s.name} · Papsy's Market Place`;
+  const cat = p.get("cat") || "", q = p.get("q") || "";
+  v.innerHTML = `<div class="wrap">
+    <section class="shophead">
+      <div class="sh-band"></div>
+      <div class="sh-body">${logoOf(s, "av huge")}
+        <div class="sh-info"><h1>${esc(s.name)}${s.verified ? ` <span class="vf">${icon("check")}Verified</span>` : ""}</h1>
+          <p class="dim">${icon("pin")}${esc([s.city, s.region].filter(Boolean).join(", "))} · On Papsy's since ${since(s.since)} · ${s.ads} item${s.ads === 1 ? "" : "s"}${s.sold ? ` · ${s.sold} sold` : ""}</p>
+          ${s.bio ? `<p class="sh-bio">${esc(s.bio)}</p>` : ""}</div>
+        <div class="sh-acts" id="shc"><button class="btn gold" id="shshow">${icon("call")}Contact shop</button><button class="btn ghost" id="shshare">${icon("share")}Share shop</button></div>
+      </div>
+    </section>
+    <form class="psearch" id="shs" role="search"><input name="q" type="search" value="${esc(q)}" placeholder="Search in ${esc(s.name)}" aria-label="Search this shop"><button class="btn gold">Search</button></form>
+    <div class="chips show" id="shcats"></div>
+    <div id="shads">${skel(8)}</div></div>`;
+  const url = `${location.origin}${location.pathname}#/shop/${s.slug}`;
+  $("#shs").addEventListener("submit", e => { e.preventDefault(); location.hash = `#/shop/${s.slug}?${qs({ q: new FormData(e.target).get("q").trim(), cat })}`; });
+  $("#shshare").onclick = async () => { if (navigator.share) { try { await navigator.share({ title: s.name, text: `${s.name} on Papsy's Market Place`, url }); } catch {} return; }
+    try { await navigator.clipboard.writeText(url); toast("Shop link copied"); } catch { prompt("Copy this link", url); } };
+  $("#shshow").onclick = async () => {
+    let ph; try { ph = await rpc("pm_contact_shop", { p_id: s.id }); } catch (e) { return toast(e.message); }
+    if (!ph) return toast("This shop can't be contacted right now");
+    const msg = `Hello ${s.name}, I found your shop on Papsy's Market Place. ${url}`;
+    $("#shc").innerHTML = `<a class="btn gold" href="tel:+${intl(ph)}">${icon("call")}${esc(nicePhone(ph))}</a>${s.whatsapp ? `<a class="btn wa" href="https://wa.me/${intl(ph)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">${WA}WhatsApp</a>` : ""}`;
+  };
+  let all = [];
+  try { all = await rpc("pm_search", { p: { seller: s.id, limit: 60, q: q || undefined } }); } catch (e) { $("#shads").innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  const cats = [...new Set(all.map(a => a.category))];
+  $("#shcats").innerHTML = cats.length > 1 ? [["", "Everything"], ...cats.map(c => [c, c])].map(([c, l]) =>
+    `<a class="chip${c === cat ? " on" : ""}" href="#/shop/${esc(s.slug)}?${qs({ q, cat: c })}">${esc(l)}</a>`).join("") : "";
+  $("#shads").innerHTML = grid(all.filter(a => !cat || a.category === cat), `<p class="empty">${q ? `Nothing matches “${esc(q)}” in this shop.` : "This shop has nothing up right now."}</p>`);
 }
 
 /* ---------------- saved ---------------- */
@@ -378,48 +469,109 @@ function viewSaved(v) {
 }
 
 /* ---------------- sign in / sign up ---------------- */
-function authForm(mode, next) {
-  const up = mode === "up";
+// Google sign-in shows only once Google is switched on in Supabase (Authentication > Providers).
+let googleOn = null;
+async function googleEnabled() {
+  if (DEMO) return false;
+  if (googleOn !== null) return googleOn;
+  try { const r = await fetch(`${API}/auth/v1/settings`, { headers: { apikey: KEY } }); googleOn = !!(await r.json()).external?.google; }
+  catch { googleOn = false; }
+  return googleOn;
+}
+function startGoogle(role) {
+  sessionStorage.setItem("pm.googleRole", role || "buyer");
+  sessionStorage.setItem("pm.googleNext", location.hash.includes("/post") ? "#/post" : "#/me");
+  const back = location.origin + location.pathname;
+  location.href = `${API}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(back)}`;
+}
+// Back from Google: the address ends with #access_token=…; trade it for a market session.
+async function finishGoogle() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const at = h.get("access_token"), err = h.get("error_description");
+  if (!at && !err) return false;
+  history.replaceState(null, "", location.pathname + location.search + (sessionStorage.getItem("pm.googleNext") || "#/me"));
+  if (err) { toast(err); return true; }
+  try {
+    const r = await fetch(`${API}/rest/v1/rpc/pm_google`, { method: "POST",
+      headers: { apikey: KEY, Authorization: `Bearer ${at}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_role: sessionStorage.getItem("pm.googleRole") || "buyer" }) });
+    const t = await r.json();
+    if (!r.ok || typeof t !== "string") throw new Error((t && t.message) || "Google sign-in didn't finish. Try again.");
+    localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav(); toast("Signed in with Google");
+  } catch (e) { toast(e.message); }
+  return true;
+}
+const G_LOGO = `<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
+
+function authForm(mode, role) {
+  const up = mode === "up"; role = role || "buyer";
+  const seller = role === "seller";
   return `<form id="af" class="form auth">
     <h2>${up ? "Create your free account" : "Sign in"}</h2>
-    <p class="dim">${up ? "Buyers will call and WhatsApp you on this number." : "Use the phone number and PIN you signed up with."}</p>
+    ${up ? `<fieldset class="roles"><legend>I want to</legend>
+      <label><input type="radio" name="role" value="buyer"${seller ? "" : " checked"}><span><b>Buy</b><small>Save ads and contact sellers</small></span></label>
+      <label><input type="radio" name="role" value="seller"${seller ? " checked" : ""}><span><b>Sell</b><small>Get a shop page and post goods</small></span></label></fieldset>` : ""}
+    <div class="gbox" hidden><button type="button" class="btn ghost wide gbtn">${G_LOGO}Continue with Google</button><p class="or"><span>or use your phone number</span></p></div>
     <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 123 4567" required></label>
-    ${up ? `<label>Your name or shop name<input name="name" maxlength="50" autocomplete="name" required></label>
+    ${up ? `<label><span class="nm">${seller ? "Shop name" : "Your name"}</span><input name="name" maxlength="50" autocomplete="${seller ? "organization" : "name"}" required></label>
       <div class="row2"><label>Region<select name="region" required>${opts(REGIONS, "Greater Accra")}</select></label>
       <label>Town or area<input name="city" maxlength="60" placeholder="e.g. Madina"></label></div>` : ""}
     <label>${up ? "Choose a 6-digit PIN" : "6-digit PIN"}<input name="pin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="${up ? "new-password" : "current-password"}" required></label>
-    <button class="btn gold wide">${up ? "Create account" : "Sign in"}</button>
-    <p class="center">${up ? `Already have an account? <a href="#" data-mode="in">Sign in</a>` : `New here? <a href="#" data-mode="up">Create a free account</a>`}</p>
-    <input type="hidden" name="next" value="${esc(next || "")}"></form>`;
+    ${up ? `<p class="dim small sellnote"${seller ? "" : " hidden"}>Buyers will call and WhatsApp you on this number.</p>` : `<p class="dim small">Shop staff sign in here too, with the phone number and PIN their shop gave them.</p>`}
+    <button class="btn gold wide" data-submit>${up ? "Create account" : "Sign in"}</button>
+    <p class="center">${up ? `Already have an account? <a href="#" data-mode="in">Sign in</a>` : `New here? <a href="#" data-mode="up">Create a free account</a>`}</p></form>`;
 }
-function bindAuth(root, mode, done) {
-  root.addEventListener("click", e => { const m = e.target.closest("[data-mode]"); if (!m) return; e.preventDefault();
-    root.innerHTML = authForm(m.dataset.mode); mode = m.dataset.mode; });
+function bindAuth(root, mode, done, role) {
+  const paint = () => {
+    root.innerHTML = authForm(mode, role);
+    googleEnabled().then(on => { const g = $(".gbox", root); if (g) g.hidden = !on; });
+  };
+  paint();
+  root.addEventListener("change", e => {
+    if (e.target.name !== "role") return; role = e.target.value;
+    $(".nm", root).textContent = role === "seller" ? "Shop name" : "Your name";
+    $(".sellnote", root).hidden = role !== "seller";
+  });
+  root.addEventListener("click", e => {
+    if (e.target.closest(".gbtn")) { startGoogle(mode === "up" ? role : "buyer"); return; }
+    const m = e.target.closest("[data-mode]"); if (!m) return; e.preventDefault(); mode = m.dataset.mode; paint();
+  });
   root.addEventListener("submit", async e => {
     if (e.target.id !== "af") return; e.preventDefault();
-    const d = Object.fromEntries(new FormData(e.target)), btn = $("button.btn", e.target);
+    const d = Object.fromEntries(new FormData(e.target)), btn = $("[data-submit]", e.target);
     btn.disabled = true;
     try {
-      const t = mode === "up" ? await rpc("pm_signup", { p_phone: d.phone, p_pin: d.pin, p_name: d.name, p_region: d.region, p_city: d.city })
+      const t = mode === "up" ? await rpc("pm_signup", { p_phone: d.phone, p_pin: d.pin, p_name: d.name, p_region: d.region, p_city: d.city, p_role: d.role })
         : await rpc("pm_login", { p_phone: d.phone, p_pin: d.pin });
       if (!t) throw new Error("That phone number and PIN don't match. Check them and try again.");
       localStorage.setItem(TOKEN_KEY, t); await loadMe(true); paintNav();
-      toast(mode === "up" ? "Account created. Welcome!" : "Signed in"); done();
+      toast(mode === "up" ? (d.role === "seller" ? "Your shop is ready. Post your first ad." : "Account created. Welcome!") : "Signed in"); done();
     } catch (err) { toast(err.message); btn.disabled = false; }
   });
 }
+const authBox = (v, mode, role) => { v.innerHTML = `<div class="wrap narrow"><div class="card-plain" id="authbox"></div></div>`; bindAuth($("#authbox"), mode, () => route(), role); };
+
+// A buyer (or a Google account) opens a shop before posting.
+function openShopForm(v) {
+  v.innerHTML = `<div class="wrap narrow"><form id="osf" class="form card-plain">
+    <h2>Open your shop</h2><p class="dim">You're signed up as a buyer. Open a free shop to post goods. Buyers will find all your goods on your own shop page.</p>
+    <label>Shop name<input name="name" maxlength="50" required value="${esc(me.name)}"></label>
+    ${me.phone ? "" : `<label>Phone number buyers should call<input name="phone" type="tel" inputmode="tel" placeholder="024 123 4567" required></label>`}
+    <div class="row2"><label>Region<select name="region" required>${opts(REGIONS, me.region || "Greater Accra")}</select></label>
+      <label>Town or area<input name="city" maxlength="60" value="${esc(me.city)}"></label></div>
+    <button class="btn gold wide">Open my shop</button></form></div>`;
+  $("#osf").addEventListener("submit", async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
+    try { await rpc("pm_become_seller", { p_token: token(), p: d }); await loadMe(true); toast("Your shop is open"); route(); } catch (err) { toast(err.message); } });
+}
 
 /* ---------------- post / edit an ad ---------------- */
-async function viewPost(v, id) {
+async function viewPost(v, id, fromApp, preCat) {
   await loadMe().catch(() => {});
-  if (!me) {
-    v.innerHTML = `<div class="wrap narrow"><div class="card-plain" id="authbox">${authForm("up")}</div></div>`;
-    bindAuth($("#authbox"), "up", () => route());
-    return;
-  }
+  if (!me) return authBox(v, "up", "seller");
+  if (me.role !== "seller" || !me.phone) return openShopForm(v);
   const old = id ? (me.ads || []).find(a => a.id === id) : null;
   if (id && !old) { v.innerHTML = `<div class="wrap"><p class="empty">That ad isn't one of yours.</p></div>`; return; }
-  const ad = old ? { ...old } : { category: "", title: "", description: "", price: null, negotiable: false, condition: "", region: me.region || "", city: me.city || "", photos: [] };
+  const ad = old ? { ...old } : { category: CAT_NAMES.includes(preCat) ? preCat : "", title: "", description: "", price: null, negotiable: false, condition: "", region: me.region || "", city: me.city || "", photos: [] };
   const photos = (ad.photos || []).map(u => ({ url: u }));
   v.innerHTML = `<div class="wrap narrow"><h1 class="ptitle">${old ? "Edit your ad" : "Post an ad"}</h1>
     <form id="pf" class="form card-plain" novalidate>
@@ -429,6 +581,10 @@ async function viewPost(v, id) {
         <div class="phs" id="phs"></div></div>
       <div class="row2"><label>Price (GH₵)<input name="price" inputmode="decimal" value="${ad.price ?? ""}" placeholder="Leave empty to ask for offers"></label>
         <label class="tick"><input type="checkbox" name="negotiable"${ad.negotiable ? " checked" : ""}> Price is negotiable</label></div>
+      <div id="evf" class="evfields"><div class="row2"><label>Event date<input name="evdate" type="date" value="${ad.event_at ? new Date(ad.event_at).toLocaleDateString("en-CA") : ""}"></label>
+        <label>Starts at<input name="evtime" type="time" value="${ad.event_at ? new Date(ad.event_at).toTimeString().slice(0, 5) : ""}"></label></div>
+        <label>Venue<input name="venue" maxlength="120" value="${esc(ad.venue || "")}" placeholder="e.g. Independence Square"></label></div>
+      <label><span id="stocklab">How many do you have? <small>Leave empty if you don't count stock. It goes down by itself when you record a sale in the seller app.</small></span> <small>Leave empty if you don't count stock. It goes down by itself when you record a sale in the seller app.</small><input name="stock" inputmode="numeric" value="${ad.stock ?? ""}" placeholder="e.g. 10"></label>
       <fieldset class="seg" id="condf"><legend>Condition</legend>
         ${[["new", "Brand new"], ["used", "Used"], ["", "Doesn't apply"]].map(([val, l]) => `<label><input type="radio" name="condition" value="${val}"${ad.condition === val ? " checked" : ""}><span>${l}</span></label>`).join("")}</fieldset>
       <div class="row2"><label>Region<select name="region" required>${opts(REGIONS, ad.region, "Choose")}</select></label>
@@ -456,7 +612,14 @@ async function viewPost(v, id) {
     if (r) { photos.splice(+r.dataset.rm, 1); drawPhotos(); }
     if (m) { photos.unshift(photos.splice(+m.dataset.first, 1)[0]); drawPhotos(); }
   });
-  const condToggle = () => { $("#condf").hidden = NO_CONDITION.includes(form.category.value); };
+  const condToggle = () => {
+    const ev = form.category.value === EVENTS;
+    $("#condf").hidden = NO_CONDITION.includes(form.category.value); $("#evf").hidden = !ev;
+    $("#stocklab").innerHTML = ev ? "Tickets available <small>Leave empty if there's no limit</small>"
+      : "How many do you have? <small>Leave empty if you don't count stock. It goes down by itself when you record a sale in the seller app.</small>";
+    form.price.placeholder = ev ? "0 for free entry" : "Leave empty to ask for offers";
+    form.title.placeholder = ev ? "e.g. Accra Food Festival 2027" : "e.g. iPhone 12 Pro 128GB, black";
+  };
   form.category.addEventListener("change", condToggle); condToggle(); drawPhotos();
   form.addEventListener("submit", async e => {
     e.preventDefault();
@@ -465,6 +628,10 @@ async function viewPost(v, id) {
     if (!d.get("category")) return toast("Choose a category");
     if (String(d.get("title")).trim().length < 3) return toast("Give your ad a title");
     if (!d.get("region")) return toast("Choose the region");
+    const isEv = d.get("category") === EVENTS;
+    if (isEv && (!d.get("evdate") || !d.get("evtime"))) return toast("Choose the date and time of the event");
+    if (isEv && String(d.get("venue")).trim().length < 2) return toast("Enter the venue");
+    const evAt = isEv ? new Date(`${d.get("evdate")}T${d.get("evtime")}`).toISOString() : "";
     if (!photos.length && !confirm("Post without photos? Ads with photos get many more calls.")) return;
     const btn = $("#pub"); btn.disabled = true;
     try {
@@ -473,10 +640,10 @@ async function viewPost(v, id) {
       const newId = await rpc("pm_save_ad", { p_token: token(), p: { id: old ? old.id : undefined, category: d.get("category"),
         title: d.get("title"), description: d.get("description"), price, negotiable: !!d.get("negotiable"),
         condition: NO_CONDITION.includes(d.get("category")) ? "" : d.get("condition") || "", region: d.get("region"), city: d.get("city"),
-        photos: photos.map(p => p.url) } });
+        photos: photos.map(p => p.url), stock: String(d.get("stock") || "").replace(/\D/g, ""), event_at: evAt, venue: isEv ? d.get("venue") : "" } });
       await loadMe(true);
       toast(old ? "Changes saved" : "Your ad is live");
-      location.hash = `#/ad/${newId}`;
+      if (fromApp) location.href = "seller/#/goods"; else location.hash = `#/ad/${newId}`;
     } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = old ? "Save changes" : "Post ad"; }
   });
 }
@@ -484,31 +651,40 @@ async function viewPost(v, id) {
 /* ---------------- my ads / account ---------------- */
 async function viewMe(v) {
   try { await loadMe(true); } catch (e) { v.innerHTML = `<div class="wrap"><p class="empty">${esc(e.message)}</p></div>`; return; }
-  if (!me) {
-    v.innerHTML = `<div class="wrap narrow"><div class="card-plain" id="authbox">${authForm("in")}</div></div>`;
-    bindAuth($("#authbox"), "in", () => route());
-    return;
-  }
+  if (!me) return authBox(v, "in");
+  const seller = me.role === "seller", staff = me.staff;
   const ads = me.ads || [];
   const live = ads.filter(a => a.status === "active");
   const stat = (n, l) => `<div><b>${Number(n).toLocaleString()}</b><span>${l}</span></div>`;
   const label = { active: "Live", sold: "Sold", closed: "Closed" };
-  v.innerHTML = `<div class="wrap">
-    <section class="sellerhead"><span class="av big">${esc(me.name.trim()[0].toUpperCase())}</span><div>
-      <h1>${esc(me.name)}</h1><p class="dim">${esc(nicePhone(me.phone))} · ${esc([me.city, me.region].filter(Boolean).join(", "))}</p></div>
-      <button class="btn ghost small" id="editp">Edit profile</button></section>
-    <div class="stats">${stat(live.length, "live ads")}${stat(ads.reduce((s, a) => s + (a.views || 0), 0), "views")}${stat(ads.reduce((s, a) => s + (a.contacts || 0), 0), "buyers who asked for your number")}</div>
-    <div class="head"><h2>My ads</h2><a href="#/post" class="btn gold small">Post an ad</a></div>
-    ${ads.length ? `<div class="mylist">${ads.map(a => `<div class="myrow">
-        <a href="#/ad/${a.id}" class="thumb">${cover(a)}</a>
-        <div class="mi"><a href="#/ad/${a.id}" class="t">${esc(a.title)}</a><span class="p">${esc(money(a.price))}</span>
-          <span class="dim small"><span class="st ${a.status}">${label[a.status] || a.status}</span> ${icon("eye")} ${a.views || 0} · ${icon("call")} ${a.contacts || 0} · ${ago(a.created_at)}</span></div>
-        <div class="ma">
-          <a class="btn ghost small" href="#/post/${a.id}">Edit</a>
-          ${a.status === "active" ? `<button class="btn ghost small" data-st="sold" data-id="${a.id}">Mark sold</button>` : `<button class="btn ghost small" data-st="active" data-id="${a.id}">Put back up</button>`}
-          <button class="btn ghost small danger" data-st="delete" data-id="${a.id}">Delete</button></div></div>`).join("")}</div>`
-      : `<div class="empty"><p>You have no ads yet.</p><p><a href="#/post">Post your first ad</a>. It's free.</p></div>`}
-    <p class="center pad"><button class="linkbtn" id="out">Sign out</button></p></div>`;
+  const signout = `<p class="center pad"><button class="linkbtn" id="out">Sign out</button></p>`;
+  const who = [me.phone ? nicePhone(me.phone) : me.email, [me.city, me.region].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
+  if (!seller) {
+    v.innerHTML = `<div class="wrap">
+      <section class="sellerhead"><span class="av big">${esc(me.name.trim()[0].toUpperCase())}</span><div>
+        <h1>${esc(me.name)}</h1><p class="dim">${esc(who)} · Buyer account</p></div></section>
+      <div class="opencta"><div><b>Want to sell too?</b><p>Open a free shop. You get your own shop page, and a seller app to track stock and sales.</p></div><a class="btn coral" href="#/post">Open my shop</a></div>
+      <div class="head"><h2>Saved ads</h2><a href="#/saved">See all</a></div>${grid(savedList().slice(0, 8), `<p class="empty">Tap the heart on any ad to save it.</p>`)}
+      ${signout}</div>`;
+  } else {
+    v.innerHTML = `<div class="wrap">
+      <section class="sellerhead"><span class="av big">${me.logo_url ? `<img src="${esc(me.logo_url)}" alt="">` : esc(me.name.trim()[0].toUpperCase())}</span><div>
+        <h1>${esc(me.name)}</h1><p class="dim">${staff ? `Signed in as ${esc(staff.name)} (staff)` : esc(who)}</p></div>
+        <div class="hb">${me.slug ? `<a class="btn ghost small" href="#/shop/${esc(me.slug)}">View my shop</a>` : ""}${staff ? "" : `<button class="btn ghost small" id="editp">Edit shop</button>`}</div></section>
+      <a class="appband" href="seller/"><span>${icon("chart")}<span><b>Seller app</b><small>Today's sales, record a sale, stock${staff ? "" : ", staff"}</small></span></span><span class="btn gold small">Open</span></a>
+      <div class="stats">${stat(live.length, "live ads")}${stat(ads.reduce((s, a) => s + (a.views || 0), 0), "views")}${stat(ads.reduce((s, a) => s + (a.contacts || 0), 0), "buyers who asked for your number")}</div>
+      <div class="head"><h2>My ads</h2><a href="#/post" class="btn gold small">Post an ad</a></div>
+      ${ads.length ? `<div class="mylist">${ads.map(a => `<div class="myrow">
+          <a href="#/ad/${a.id}" class="thumb">${cover(a)}</a>
+          <div class="mi"><a href="#/ad/${a.id}" class="t">${esc(a.title)}</a><span class="p">${esc(money(a.price))}${a.stock != null ? ` <span class="dim small">· ${a.stock} in stock</span>` : ""}</span>
+            <span class="dim small"><span class="st ${a.status}">${label[a.status] || a.status}</span> ${icon("eye")} ${a.views || 0} · ${icon("call")} ${a.contacts || 0} · ${ago(a.created_at)}</span></div>
+          <div class="ma">
+            <a class="btn ghost small" href="#/post/${a.id}">Edit</a>
+            ${a.status === "active" ? `<button class="btn ghost small" data-st="sold" data-id="${a.id}">Mark sold</button>` : `<button class="btn ghost small" data-st="active" data-id="${a.id}">Put back up</button>`}
+            ${staff ? "" : `<button class="btn ghost small danger" data-st="delete" data-id="${a.id}">Delete</button>`}</div></div>`).join("")}</div>`
+        : `<div class="empty"><p>You have no ads yet.</p><p><a href="#/post">Post your first ad</a>. It's free.</p></div>`}
+      ${signout}</div>`;
+  }
   $$("[data-st]").forEach(b => b.onclick = async () => {
     if (b.dataset.st === "delete" && !confirm("Delete this ad for good?")) return;
     try { await rpc("pm_set_ad", { p_token: token(), p_id: b.dataset.id, p_status: b.dataset.st });
@@ -516,22 +692,28 @@ async function viewMe(v) {
     catch (e) { toast(e.message); }
   });
   $("#out").onclick = async () => { try { await rpc("pm_logout", { p_token: token() }); } catch {} localStorage.removeItem(TOKEN_KEY); me = null; paintNav(); route(); };
-  $("#editp").onclick = () => {
-    openSheet(`<form id="prf" class="form"><h2>Your profile</h2>
-      <label>Name or shop name<input name="name" maxlength="50" value="${esc(me.name)}" required></label>
+  if ($("#editp")) $("#editp").onclick = () => {
+    let logo = me.logo_url;
+    openSheet(`<form id="prf" class="form"><h2>Your shop</h2>
+      <div class="logorow"><span class="av big" id="lg">${logo ? `<img src="${esc(logo)}" alt="">` : esc(me.name.trim()[0].toUpperCase())}</span>
+        <label class="btn ghost small">Change logo<input type="file" accept="image/*" hidden id="lgf"></label></div>
+      <label>Shop name<input name="name" maxlength="50" value="${esc(me.name)}" required></label>
+      <label>About your shop <small>What you sell, opening hours, delivery</small><textarea name="bio" rows="3" maxlength="600">${esc(me.bio)}</textarea></label>
       <div class="row2"><label>Region<select name="region">${opts(REGIONS, me.region)}</select></label><label>Town or area<input name="city" maxlength="60" value="${esc(me.city)}"></label></div>
       <label class="tick"><input type="checkbox" name="whatsapp"${me.whatsapp ? " checked" : ""}> Buyers can reach me on WhatsApp</label>
       <button class="btn gold wide">Save</button></form>`);
+    $("#lgf").onchange = async e => { const f = e.target.files[0]; if (!f) return;
+      try { $("#lg").innerHTML = "…"; logo = await uploadPhoto(await shrink(f, 400)); $("#lg").innerHTML = `<img src="${esc(logo)}" alt="">`; } catch (err) { toast(err.message); } };
     $("#prf").addEventListener("submit", async e => { e.preventDefault(); const d = new FormData(e.target);
-      try { await rpc("pm_save_profile", { p_token: token(), p: { name: d.get("name"), region: d.get("region"), city: d.get("city"), whatsapp: !!d.get("whatsapp") } });
-        closeSheet(); toast("Profile saved"); viewMe(v); } catch (err) { toast(err.message); } });
+      try { await rpc("pm_save_profile", { p_token: token(), p: { name: d.get("name"), bio: d.get("bio"), region: d.get("region"), city: d.get("city"), whatsapp: !!d.get("whatsapp"), logo_url: logo } });
+        closeSheet(); toast("Shop saved"); viewMe(v); } catch (err) { toast(err.message); } });
   };
 }
 
 /* ---------------- admin ---------------- */
 async function viewAdmin(v, tab) {
   await loadMe().catch(() => {});
-  if (!me) { v.innerHTML = `<div class="wrap narrow"><div class="card-plain" id="authbox">${authForm("in")}</div></div>`; bindAuth($("#authbox"), "in", () => route()); return; }
+  if (!me) return authBox(v, "in");
   if (!me.is_admin) {
     v.innerHTML = `<div class="wrap narrow"><form id="cf" class="form card-plain"><h2>Admin</h2><p class="dim">Enter your one-time admin code.</p>
       <label>Admin code<input name="code" autocomplete="off" required></label><button class="btn gold wide">Continue</button></form></div>`;
@@ -576,7 +758,7 @@ function paintNav() {
   $("#locname").textContent = region() || "All Ghana";
 }
 $("#hcat").innerHTML += CAT_NAMES.map(c => `<option>${esc(c)}</option>`).join("");
-$("#subnav").innerHTML = `<a href="#/browse" class="all" data-sub="">All ads</a>` + CAT_NAMES.map(c => `<a href="#/browse?${qs({ cat: c })}" data-sub="${esc(c)}">${esc(c)}</a>`).join("");
+$("#subnav").innerHTML = `<a href="#/browse" class="all" data-sub="">All ads</a><a href="#/shops" class="all" data-nav="shops">${icon("store")} Shops</a><a href="#/events" class="all" data-nav="events">${icon("ticket")} Events</a>` + CAT_NAMES.map(c => `<a href="#/browse?${qs({ cat: c })}" data-sub="${esc(c)}">${esc(c)}</a>`).join("");
 $("#loc").onclick = () => {
   openSheet(`<h2>Show ads near</h2><div class="picklist">${[["", "All Ghana"], ...REGIONS.map(r => [r, r])].map(([val, lab]) =>
     `<button data-v="${esc(val)}" class="${val === region() ? "on" : ""}">${esc(lab)}${val === region() ? icon("check") : ""}</button>`).join("")}</div>`);
@@ -590,7 +772,7 @@ async function route() {
   const p = new URLSearchParams(query || "");
   const v = $("#view");
   const nav = parts[0] || "home";
-  $$("[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === nav || (nav === "ad" && a.dataset.nav === "browse") ));
+  $$("[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === nav || (nav === "ad" && a.dataset.nav === "browse") || (nav === "shop" && a.dataset.nav === "shops")));
   document.body.dataset.page = nav;
   $("#hsearch").q.value = nav === "browse" ? p.get("q") || "" : "";
   $("#hcat").value = nav === "browse" ? p.get("cat") || "" : "";
@@ -598,9 +780,12 @@ async function route() {
   if (nav === "home") return viewHome(v);
   if (nav === "browse") return viewBrowse(v, p);
   if (nav === "ad") return viewAd(v, parts[1]);
-  if (nav === "seller") return viewSeller(v, parts[1]);
+  if (nav === "seller") return viewShop(v, parts[1], p);
+  if (nav === "shops") return viewShops(v, p);
+  if (nav === "events") return viewEvents(v, p);
+  if (nav === "shop") return viewShop(v, decodeURIComponent(parts[1] || ""), p);
   if (nav === "saved") return viewSaved(v);
-  if (nav === "post") return viewPost(v, parts[1]);
+  if (nav === "post") return viewPost(v, parts[1], p.has("app"), p.get("cat"));
   if (nav === "me") return viewMe(v);
   if (nav === "admin") return viewAdmin(v, parts[1]);
   if (nav === "safety") return viewSafety(v);
@@ -609,12 +794,15 @@ async function route() {
 $("#hsearch").addEventListener("submit", e => { e.preventDefault(); location.hash = `#/browse?${qs({ q: e.target.q.value.trim(), cat: e.target.cat.value })}`; });
 addEventListener("hashchange", route);
 if (DEMO) { const n = $("#notice"); n.hidden = false; n.innerHTML = `Preview: these are sample ads kept on this device. Nothing you post here is public yet.`; }
-loadMe().catch(() => {}).then(paintNav);
-route();
+(async () => {
+  if (!DEMO) await finishGoogle().catch(() => {});
+  loadMe().catch(() => {}).then(paintNav);
+  route();
+})();
 if ("serviceWorker" in navigator && !DEMO) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 /* ---------------- preview mode: the same functions, on sample ads in this browser ---------------- */
-const DEMO_KEY = "pm.demo.v1";
+const DEMO_KEY = "pm.demo.v2";
 function demoPhoto(blob) {
   return new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); });
 }
@@ -622,7 +810,7 @@ function demoDb() {
   try { const d = JSON.parse(localStorage.getItem(DEMO_KEY)); if (d && d.ads) return d; } catch {}
   const H = 3600e3, now = Date.now();
   const users = [
-    { id: "u1", name: "Kofi Gadgets", phone: "233241234567", region: "Greater Accra", city: "Circle", verified: true, whatsapp: true, since: "2025-03-02" },
+    { id: "u1", bio: "Phones, laptops and gaming. Original items only. Come and test before you pay. Open Mon to Sat, 8am to 7pm.", name: "Kofi Gadgets", phone: "233241234567", region: "Greater Accra", city: "Circle", verified: true, whatsapp: true, since: "2025-03-02" },
     { id: "u2", name: "Ama Mensah", phone: "233201112233", region: "Ashanti", city: "Kumasi, Adum", verified: false, whatsapp: true, since: "2026-06-14" },
     { id: "u3", name: "Prime Autos Gh", phone: "233554445566", region: "Greater Accra", city: "Spintex", verified: true, whatsapp: true, since: "2024-11-20" },
     { id: "u4", name: "Homes by Yaw", phone: "233277778899", region: "Greater Accra", city: "East Legon", verified: true, whatsapp: false, since: "2025-08-09" },
@@ -649,6 +837,8 @@ function demoDb() {
     A("b6", "u2", "Home & furniture", "Retro fridge, mint green, 200L", null, "used", ["fridge"], 60, { description: "Works well. Make an offer." }),
     A("b7", "u1", "Electronics", "Polaroid instant camera, OneStep 2", 1300, "used", ["polaroid"], 70, {}),
     A("b8", "u1", "Electronics", "Wireless headphones, noise cancelling", 950, "new", ["headphones", "sony-headphones"], 80, {}),
+    A("e1", "u2", "Events & tickets", "Kumasi Christmas Food Bazaar", 0, "", ["living-room"], 2, { event_at: new Date(now + 4 * 864e5 + 6 * H).toISOString(), venue: "Rattray Park", description: "Local food, music and kids' corner. Free entry." }),
+    A("e2", "u5", "Events & tickets", "Cape Coast Beach Party", 80, "", ["polaroid"], 6, { event_at: new Date(now + 12 * 864e5).toISOString(), venue: "Oasis Beach Resort", description: "DJs all night. Tickets at the gate or call to book." }),
     A("b9", "u1", "Computers", "MacBook Air 13\", 8GB / 256GB", 6900, "used", ["macbook-air"], 96, {})];
   return { users, ads, sessions: {}, reports: [], seq: 1 };
 }
@@ -657,18 +847,29 @@ async function demoRpc(name, a) {
   const d = demoDb(), save = () => localStorage.setItem(DEMO_KEY, JSON.stringify(d));
   const user = id => d.users.find(u => u.id === id);
   const pub = ad => { const u = user(ad.user_id); const { user_id, contacts, ...rest } = ad;
-    return { ...rest, boosted: false, seller: { id: u.id, name: u.name, verified: u.verified, since: u.since, whatsapp: u.whatsapp } }; };
+    return { ...rest, boosted: false, seller: { id: u.id, name: u.name, slug: u.id, logo_url: "", verified: u.verified, since: u.since, whatsapp: u.whatsapp } }; };
   const meU = () => { const u = user(d.sessions[a.p_token]); if (!u) { const e = new Error("Please sign in again"); throw e; } return u; };
   const err = m => { throw new Error(m); };
   switch (name) {
     case "pm_search": {
       const p = a.p || {}, q = (p.q || "").toLowerCase();
-      let l = d.ads.filter(x => x.status === "active" && (!p.category || x.category === p.category) && (!p.region || x.region === p.region)
+      const evs = p.events || p.category === "Events & tickets";
+      let l = d.ads.filter(x => x.status === "active" && (!x.event_at || new Date(x.event_at) > Date.now() - 216e5) && (!evs || x.event_at) && (!p.category || x.category === p.category) && (!p.region || x.region === p.region)
         && (!p.condition || x.condition === p.condition) && (!p.min || (x.price ?? -1) >= +p.min) && (!p.max || (x.price != null && x.price <= +p.max))
         && (!p.seller || x.user_id === p.seller) && (!q || `${x.title} ${x.description} ${x.category} ${x.city}`.toLowerCase().includes(q)));
-      l.sort((x, y) => p.sort === "cheap" ? (x.price ?? 1e15) - (y.price ?? 1e15) : p.sort === "dear" ? (y.price ?? -1) - (x.price ?? -1) : new Date(y.created_at) - new Date(x.created_at));
+      if (evs && (p.sort || "new") === "new") l.sort((x, y) => new Date(x.event_at) - new Date(y.event_at)); else l.sort((x, y) => p.sort === "cheap" ? (x.price ?? 1e15) - (y.price ?? 1e15) : p.sort === "dear" ? (y.price ?? -1) - (x.price ?? -1) : new Date(y.created_at) - new Date(x.created_at));
       return l.slice(p.offset || 0, (p.offset || 0) + (p.limit || 40)).map(pub);
     }
+    case "pm_shops": { const q = ((a.p || {}).q || "").toLowerCase(), r = (a.p || {}).region;
+      return d.users.map(u => { const l = d.ads.filter(x => x.user_id === u.id && x.status === "active");
+        return { id: u.id, name: u.name, slug: u.id, bio: u.bio || "", logo_url: "", region: u.region, city: u.city, verified: u.verified, since: u.since,
+          ads: l.length, cats: [...new Set(l.map(x => x.category))], photos: l.slice(0, 3).map(x => x.photos[0]).filter(Boolean) }; })
+        .filter(x => x.ads && (!r || x.region === r) && (!q || `${x.name} ${x.city}`.toLowerCase().includes(q))).sort((x, y) => y.verified - x.verified || y.ads - x.ads); }
+    case "pm_shop": { const u = user(a.p_slug); if (!u) return null;
+      return { id: u.id, name: u.name, slug: u.id, bio: u.bio || "", logo_url: "", region: u.region, city: u.city, verified: u.verified, since: u.since, whatsapp: u.whatsapp,
+        ads: d.ads.filter(x => x.user_id === u.id && x.status === "active").length, sold: d.ads.filter(x => x.user_id === u.id && x.status === "sold").length }; }
+    case "pm_contact_shop": return (user(a.p_id) || {}).phone || null;
+    case "pm_become_seller": { const u = meU(); Object.assign(u, { role: "seller", name: a.p.name, region: a.p.region || u.region, city: a.p.city || u.city }); save(); return null; }
     case "pm_counts": return d.ads.filter(x => x.status === "active").reduce((o, x) => (o[x.category] = (o[x.category] || 0) + 1, o), {});
     case "pm_ad": { const ad = d.ads.find(x => x.id === a.p_id && ["active", "sold"].includes(x.status)); if (!ad) return null;
       ad.views++; save(); const r = pub(ad); r.seller.ads = d.ads.filter(x => x.user_id === ad.user_id && x.status === "active").length; return r; }
@@ -678,19 +879,20 @@ async function demoRpc(name, a) {
       const ph = intl(a.p_phone); if (!/^\d{11,15}$/.test(ph)) err("Enter a valid phone number");
       if (!/^\d{6}$/.test(a.p_pin || "")) err("Your PIN must be 6 digits"); if ((a.p_name || "").trim().length < 2) err("Enter your name or shop name");
       if (d.users.some(u => u.phone === ph)) err("This number already has an account. Sign in instead.");
-      const u = { id: "u" + Date.now(), name: a.p_name.trim(), phone: ph, pin: a.p_pin, region: a.p_region, city: a.p_city || "", verified: false, whatsapp: true, since: new Date().toISOString(), is_admin: d.users.length < 7 };
+      const u = { id: "u" + Date.now(), name: a.p_name.trim(), phone: ph, pin: a.p_pin, region: a.p_region, city: a.p_city || "", role: a.p_role === "buyer" ? "buyer" : "seller", verified: false, whatsapp: true, since: new Date().toISOString(), is_admin: d.users.length < 7 };
       d.users.push(u); const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t;
     }
     case "pm_login": { const u = d.users.find(x => x.phone === intl(a.p_phone) && x.pin && x.pin === a.p_pin); if (!u) return null;
       const t = "t" + Math.random().toString(36).slice(2); d.sessions[t] = u.id; save(); return t; }
     case "pm_logout": delete d.sessions[a.p_token]; save(); return null;
-    case "pm_me": { const u = meU(); return { ...u, is_admin: !!u.is_admin, ads: d.ads.filter(x => x.user_id === u.id && x.status !== "removed").sort((x, y) => new Date(y.created_at) - new Date(x.created_at)) }; }
+    case "pm_me": { const u = meU(); return { ...u, role: u.role || "seller", slug: u.id, bio: u.bio || "", logo_url: "", is_admin: !!u.is_admin, ads: d.ads.filter(x => x.user_id === u.id && x.status !== "removed").sort((x, y) => new Date(y.created_at) - new Date(x.created_at)) }; }
     case "pm_save_profile": { const u = meU(); Object.assign(u, { name: a.p.name, region: a.p.region, city: a.p.city, whatsapp: a.p.whatsapp }); save(); return null; }
     case "pm_save_ad": {
       const u = meU(), p = a.p; let ad = p.id && d.ads.find(x => x.id === p.id);
       if (ad && ad.user_id !== u.id) err("That ad is not yours");
       const fields = { category: p.category, title: p.title.trim(), description: p.description || "", price: p.price === "" ? null : +p.price,
-        negotiable: !!p.negotiable, condition: p.condition || "", region: p.region, city: p.city || "", photos: p.photos || [] };
+        negotiable: !!p.negotiable, condition: p.condition || "", region: p.region, city: p.city || "", photos: p.photos || [],
+        stock: p.stock === "" || p.stock == null ? null : +p.stock, event_at: p.event_at || null, venue: p.venue || "" };
       if (ad) Object.assign(ad, fields);
       else { ad = { id: "n" + Date.now().toString(36), user_id: u.id, status: "active", views: 0, contacts: 0, created_at: new Date().toISOString(), ...fields }; d.ads.unshift(ad); }
       try { save(); } catch { err("This preview is out of space for photos. Delete an ad and try again."); }

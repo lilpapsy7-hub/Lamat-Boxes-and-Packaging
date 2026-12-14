@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B4F3C">
+<meta name="robots" content="noindex">
+<title>Seller app · Papsy's Market Place</title>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="../fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="seller.css">
+</head>
+<body class="sapp">
+<header class="top"><div class="bar">
+  <a class="brand" href="#/"><svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M6 9.5A3.5 3.5 0 0 1 9.5 6h12.2a3.5 3.5 0 0 1 2.5 1l9.8 9.8a3.5 3.5 0 0 1 0 5L22.8 33a3.5 3.5 0 0 1-5 0L7 22.2a3.5 3.5 0 0 1-1-2.5z" fill="#F2B705"/><circle cx="13.5" cy="13.5" r="3" fill="#0B4F3C"/><path d="M16.5 26.5l9-9" stroke="#0B4F3C" stroke-width="2.6" stroke-linecap="round"/></svg>
+    <span class="word"><b id="shopname">Seller app</b><small id="whoami">Papsy's Market Place</small></span></a>
+  <nav class="snav" id="snav" aria-label="Seller app"></nav>
+  <a class="acct" href="../" id="tomarket"><small>Back to</small><b>Market</b></a>
+</div></header>
+<main id="view"><p class="muted center pad">Loading…</p></main>
+<nav class="bnav" id="bnav" aria-label="Seller app"></nav>
+<div id="sheet" class="sheet" hidden><div class="shade" data-close></div><div class="sheet-panel" role="dialog" aria-modal="true"><button class="x" data-close aria-label="Close">×</button><div id="sheet-body"></div></div></div>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
