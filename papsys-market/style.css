@@ -484,3 +484,4 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
 .idnote { display: flex; gap: 12px; align-items: flex-start; background: #FFF8E6; border: 1px solid #F2D58A; border-radius: 12px; padding: 14px 16px; margin-top: 14px; }
 .idnote .ic { width: 26px; height: 26px; color: #8A5A00; flex: none; }
 .idnote p { margin: 2px 0 0; font-size: 14px; color: #5B4A1A; }
+.typechips { margin-top: 14px; } .typechips .chip:hover { text-decoration: none; border-color: var(--forest); }
