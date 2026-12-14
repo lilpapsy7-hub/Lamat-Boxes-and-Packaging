@@ -20,15 +20,27 @@ let payChoice = "now";
 let payMethod = "";        // paying later: how the customer will pay (Cash, MoMo or Card)
 const PAY_METHODS = [["Cash", "Cash"], ["MoMo", "Mobile Money"], ["Card", "Card"]];
 const PAY_ONLINE_NOW = () => onlineAvailable && payChoice === "now";
+// MoMo prompt (like a delivery app): the customer picks their network and number, Paystack sends a payment request
+// to that phone and they approve it with their MoMo PIN. Switched on by the shop's LIVE Paystack key. On the test key
+// it shows only with ?momotest in the address, so it can be tried with Paystack's test number.
+let promptOn = false, promptNet = "", promptPhone = "";
+const PROMPT_NOW = () => promptOn && payChoice === "prompt";
+const NETWORKS = [["mtn", "MTN"], ["vod", "Telecel"], ["atl", "AirtelTigo"]];
+const netName = code => (NETWORKS.find(n => n[0] === code) || [, ""])[1];
+// The network a Ghana number usually belongs to (numbers can move network, so the customer can change it).
+const guessNet = n => { const d = String(n || "").replace(/\D/g, "").replace(/^233/, "0"), p = d.slice(0, 3);
+  return ["024", "025", "053", "054", "055", "059"].includes(p) ? "mtn" : ["020", "050"].includes(p) ? "vod" : ["026", "027", "056", "057"].includes(p) ? "atl" : ""; };
+const localMoMo = n => { const d = String(n || "").replace(/\D/g, ""); return d.length === 12 && d.startsWith("233") ? "0" + d.slice(3) : d.length === 9 ? "0" + d : d; };
 // Manual MoMo: the owner sets the shop's MoMo number in the staff app; the customer sends the money
 // and types the transaction ID, then staff confirm it once it shows on the shop's MoMo.
 const momoSet = () => (catalog.momo && catalog.momo.number ? catalog.momo : null);
 const PAY_MOMO_NOW = () => !!momoSet() && payChoice === "momo";
-const PAYING_LATER = () => !PAY_ONLINE_NOW() && !PAY_MOMO_NOW();
+const PAYING_LATER = () => !PAY_ONLINE_NOW() && !PAY_MOMO_NOW() && !PROMPT_NOW();
 function payOptions() {
   const o = [];
-  if (onlineAvailable) o.push(["now", "Pay now", "MoMo or card"]);
-  if (momoSet()) o.push(["momo", onlineAvailable ? "Send MoMo" : "Pay now by MoMo", "Send to our MoMo number"]);
+  if (promptOn) o.push(["prompt", "MoMo", "Approve on your phone"]);
+  if (onlineAvailable) o.push(["now", promptOn ? "Card" : "Pay now", promptOn ? "Visa or Mastercard" : "MoMo or card"]);
+  if (momoSet() && !promptOn) o.push(["momo", onlineAvailable ? "Send MoMo" : "Pay now by MoMo", "Send to our MoMo number"]);
   o.push(["shop", delivering() ? "Pay on delivery" : "Pay when I collect", "Cash, MoMo or card"]);
   if (!o.some(x => x[0] === payChoice)) payChoice = o[0][0];
   return o;
@@ -760,7 +772,11 @@ function renderCheckout() {
         <label for="sn">MoMo number you sent from <small>(if different from your phone)</small></label><input id="sn" type="tel" inputmode="tel">` : ""}
       ${PAYING_LATER() ? `<div class="howpay"><span>How will you pay${delivering() ? " on delivery" : " when you collect"}?</span><div class="choice three">${PAY_METHODS.map(([v, t]) =>
         `<label><input type="radio" name="pm" value="${v}" ${payMethod === v ? "checked" : ""}><span><b>${t}</b></span></label>`).join("")}</div></div>` : ""}
-      ${PAY_ONLINE_NOW() ? `<p class="co-hint">You'll go to Paystack's secure page to pay with MoMo (MTN, Telecel, AirtelTigo) or card.</p>` : ""}
+      ${PROMPT_NOW() ? `<div class="mprompt"><span class="mp-l">Your MoMo network</span><div class="choice three mnet">${NETWORKS.map(([v, t]) =>
+        `<label><input type="radio" name="mn" value="${v}" ${promptNet === v ? "checked" : ""}><span><b>${t}</b></span></label>`).join("")}</div>
+        <label for="mp">MoMo number <small>(the phone that gets the request)</small></label><input id="mp" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(promptPhone || d.momo || d.phone || "")}">
+        <p class="co-hint">We'll send a request for <b>${money(totals(true).total)}</b> to this phone. Approve it with your MoMo PIN and your order is paid.${rider ? " The delivery fee is paid separately, on delivery." : ""}</p></div>` : ""}
+      ${PAY_ONLINE_NOW() ? `<p class="co-hint">${promptOn ? "You'll go to Paystack's secure page to pay by card." : "You'll go to Paystack's secure page to pay with MoMo (MTN, Telecel, AirtelTigo) or card."}</p>` : ""}
     </section>
 
     <button class="btn ghost" type="button" id="back">‹ Back to cart</button></div>
@@ -771,7 +787,7 @@ function renderCheckout() {
       <p class="net-inline" data-netnote${netNoteText() ? "" : " hidden"}>${esc(netNoteText())}</p>
       <div class="err" id="err"></div>
       <button class="btn" id="pay" type="submit">${payLabel()}</button>
-      <div class="pay-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>${PAY_ONLINE_NOW() ? "Secure payment through Paystack" : "Your details are only used for this order"}</div>
+      <div class="pay-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>${PAY_ONLINE_NOW() || PROMPT_NOW() ? "Secure payment through Paystack" : "Your details are only used for this order"}</div>
       <ul class="co-trust"><li>Packed with care in Ghana</li><li>We call to confirm every order</li><li>${deliveryOn() ? "Pickup or delivery" : "Pickup at the shop"}</li></ul>
       </div></aside></form>`;
   const shownPrices = priceVersion;
@@ -779,13 +795,21 @@ function renderCheckout() {
   addressAssist($("#ad"));
   const rerender = change => {
     const keep = {}, pin = $("#ad") ? { pin: $("#ad").dataset.pin, pinFor: $("#ad").dataset.pinFor } : null;
-    for (const k of ["nm", "ph", "em", "nt", "ad", "lm", "tx", "sn"]) if ($("#" + k)) keep[k] = $("#" + k).value;
+    for (const k of ["nm", "ph", "em", "nt", "ad", "lm", "tx", "sn", "mp"]) if ($("#" + k)) keep[k] = $("#" + k).value;
     change(); renderCheckout();
     for (const [k, v] of Object.entries(keep)) if ($("#" + k)) $("#" + k).value = v;
     if (pin && pin.pin && $("#ad") && $("#ad").value === pin.pinFor) { Object.assign($("#ad").dataset, pin); $("#ad").dispatchEvent(new Event("pinrefresh")); }
   };
   $("#panel-body").querySelectorAll('input[name="pc"]').forEach(r => (r.onchange = () => rerender(() => (payChoice = r.value))));
   $("#panel-body").querySelectorAll('input[name="pm"]').forEach(r => (r.onchange = () => (payMethod = r.value)));
+  $("#panel-body").querySelectorAll('input[name="mn"]').forEach(r => (r.onchange = () => (promptNet = r.value)));
+  if ($("#mp")) { // pick the network from the number, unless the customer chose one themselves
+    let chose = false;
+    const pick = () => { if (chose) return; const g = guessNet($("#mp").value); if (g) { promptNet = g; const r = $(`input[name="mn"][value="${g}"]`); if (r) r.checked = true; } };
+    $("#panel-body").querySelectorAll('input[name="mn"]').forEach(r => r.addEventListener("change", () => (chose = true)));
+    $("#mp").oninput = () => { promptPhone = $("#mp").value; pick(); };
+    if (!promptNet) pick();
+  }
   $("#panel-body").querySelectorAll('input[name="ff"]').forEach(r => (r.onchange = () => rerender(() => (fulfil = r.value))));
   if ($("#ar")) $("#ar").onchange = () => rerender(() => (deliveryArea = $("#ar").value));
   $("#gf").onchange = () => rerender(() => (gift.on = $("#gf").checked));
@@ -805,6 +829,13 @@ function renderCheckout() {
       if (!/^[A-Za-z0-9.\-]{5,40}$/.test(txid)) return (err.textContent = "Please type the MoMo transaction ID from your confirmation message.");
       momo = { txid, sender: $("#sn").value.trim() };
     }
+    let prompt = null;
+    if (PROMPT_NOW()) {
+      const mp = localMoMo($("#mp").value);
+      if (!/^0[235]\d{8}$/.test(mp)) return (err.textContent = "Please type your 10-digit MoMo number, for example 024 123 4567.");
+      if (!promptNet) return (err.textContent = "Please choose your MoMo network: MTN, Telecel or AirtelTigo.");
+      prompt = { phone: mp, network: promptNet };
+    }
     if (PAYING_LATER() && !payMethod) return (err.textContent = "Please choose how you will pay: cash, MoMo or card.");
     let delivery = null;
     if (delivering()) {
@@ -816,7 +847,7 @@ function renderCheckout() {
       delivery = { area: dset().mode === "areas" ? deliveryArea : "", address };
     }
     const saved = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
-    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: delivery ? $("#ad").value.trim() : saved.address || "", landmark: delivery ? $("#lm").value.trim() : saved.landmark || "" }));
+    localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: customer.name, phone: customer.phone, email: customer.email, address: delivery ? $("#ad").value.trim() : saved.address || "", landmark: delivery ? $("#lm").value.trim() : saved.landmark || "", momo: prompt ? prompt.phone : saved.momo || "" }));
     if (DEMO) return (err.textContent = "This is the demo shop, so no order is sent.");
     // Offline: the order is not queued, because prices, stock and payment must be checked while the customer is here.
     if (!navigator.onLine) return (err.textContent = "You're offline. Your cart and details are saved on this phone, so you can place your order once you're back online.");
@@ -833,23 +864,85 @@ function renderCheckout() {
       if ($("#err")) $("#err").textContent = "Prices have been updated since you last went online. Please check your total, then place your order.";
       return;
     }
-    btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : "Sending your order…";
+    btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : PROMPT_NOW() ? "Sending the request to your phone…" : "Sending your order…";
     try {
       const human = await humanToken();
       const out = await call("functions/v1/shop-orders/start", {
         human, items: lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty }),
         customer, ...(delivery ? { delivery } : {}), ...(gift.on ? { gift: { message: gift.msg.trim().slice(0, 200), wrap: gift.wrap && giftFee() !== null } } : {}),
-        pay: PAY_ONLINE_NOW() ? "online" : PAY_MOMO_NOW() ? "momo" : "shop", ...(momo ? { momo } : PAYING_LATER() ? { pay_method: payMethod } : {}), return_url: location.href,
+        pay: PAY_ONLINE_NOW() ? "online" : PROMPT_NOW() ? "prompt" : PAY_MOMO_NOW() ? "momo" : "shop", ...(momo ? { momo } : prompt ? { prompt } : PAYING_LATER() ? { pay_method: payMethod } : {}),
+        ...(PAY_ONLINE_NOW() && promptOn ? { card_only: true } : {}), return_url: location.href,
       });
+      if (prompt && out.status === "failed") { err.textContent = out.text || "The MoMo payment didn't go through. No money was taken."; btn.disabled = false; btn.textContent = payLabel(); return; }
       localStorage.setItem("shopweb.lastOrder", out.reference); rememberOrder(out.reference);
-      if (out.pay_url) location.href = out.pay_url;
+      if (prompt) promptWait({ ...out, phone: prompt.phone, network: out.network || netName(prompt.network), code: prompt.network });
+      else if (out.pay_url) location.href = out.pay_url;
       else placed(out, customer.name, delivery, momo);
     } catch (ex) {
       err.textContent = ex.message; btn.disabled = false; btn.textContent = payLabel();
     }
   };
 }
-function payLabel() { return PAY_ONLINE_NOW() ? `Pay ${money(totals(true).total)}` : `Place order · ${money(totals(true).total)}`; }
+function payLabel() { return PAY_ONLINE_NOW() ? `Pay ${money(totals(true).total)}` : PROMPT_NOW() ? `Pay ${money(totals(true).total)} by MoMo` : `Place order · ${money(totals(true).total)}`; }
+/* ------------------------------------------------------------ waiting for the customer to approve a MoMo prompt
+   The page asks the shop every few seconds; the shop asks Paystack. Only Paystack's answer marks the order paid. */
+const PHONE_IC = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+const PROMPT_POLL_MS = 4000, PROMPT_GIVE_UP_MS = 5 * 60 * 1000;
+let promptRun = 0;
+function promptWait(o) {
+  const run = ++promptRun, started = Date.now(), nice = o.phone.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3");
+  view = "prompt"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#panel-title").textContent = "Approve on your phone";
+  const alive = () => run === promptRun && view === "prompt" && !$("#drawer").hidden;
+  const draw = (state, text = "") => {
+    if (state === "paid") { // the order is paid: clear the cart and show the receipt page
+      promptRun++; basket = {}; hampers = {}; gift = { on: false, wrap: false, msg: "" }; saveBasket(); saveHampers(); renderProducts(); renderCount();
+      return showOrder(o.reference);
+    }
+    if (state === "failed") {
+      promptRun++;
+      $("#panel-body").innerHTML = `<div class="done"><div class="tick bad">!</div><h3>Payment didn't go through</h3>
+        <p class="muted">${esc(text || "No money was taken.")} Your cart is still saved, so you can try again.</p></div>
+        <button class="btn" id="pw-again">Try again</button><button class="btn ghost" data-close>Back to the shop</button>`;
+      $("#pw-again").onclick = () => openPanel("checkout"); wirePanel(); return;
+    }
+    const otp = state === "otp", late = state === "late";
+    $("#panel-body").innerHTML = `<div class="pwait"><div class="pw-ic${late ? "" : " on"}">${PHONE_IC}</div>
+      <h3>${otp ? "One more step" : late ? "Still waiting for your approval" : "Check your phone"}</h3>
+      <p>We sent a request for <b>${CURRENCY} ${esc(o.total)}</b> to <b>${esc(nice)}</b>${o.network ? ` (${esc(o.network)})` : ""}.${otp ? "" : " Enter your MoMo PIN to approve it."}</p>
+      ${otp ? `<p class="pw-say">${esc(text || "Type the code you were given on your phone.")}</p><label for="pw-otp">Code</label><input id="pw-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="12"><div class="err" id="pw-err"></div><button class="btn" id="pw-send">Send code</button>`
+        : `<p class="pw-st" aria-live="polite">${late ? "We haven't heard from MoMo yet. If you approved it, tap Check again." : "Waiting for you to approve…"}</p>`}
+      ${o.code === "mtn" && !otp ? `<p class="pw-tip">No request on your phone? Dial <b>*170#</b>, choose <b>My Wallet</b>, then <b>My Approvals</b>.</p>` : ""}
+      ${late ? `<button class="btn" id="pw-check">Check again</button>` : ""}
+      <button class="btn ghost" id="pw-other">Pay another way</button>
+      <p class="pw-ref">Order ${esc(o.reference)}</p></div>`;
+    $("#pw-other").onclick = () => { promptRun++; openPanel("checkout"); };
+    if ($("#pw-check")) $("#pw-check").onclick = () => { $("#pw-check").disabled = true; check(true); };
+    if ($("#pw-send")) $("#pw-send").onclick = async () => {
+      const code = $("#pw-otp").value.trim(), e = $("#pw-err"); e.textContent = "";
+      if (!/^[A-Za-z0-9 ]{3,12}$/.test(code)) return (e.textContent = "Please type the code from your phone.");
+      $("#pw-send").disabled = true; $("#pw-send").textContent = "Sending…";
+      try { const r = await call("functions/v1/shop-orders/prompt", { reference: o.reference, otp: code }); show(r); schedule(); }
+      catch (ex) { e.textContent = ex.message; $("#pw-send").disabled = false; $("#pw-send").textContent = "Send code"; }
+    };
+    wirePanel();
+  };
+  let last = "";
+  const show = r => { if (r.status !== last || r.status === "paid" || r.status === "failed") { last = r.status; draw(r.status, r.text); } };
+  let timer = 0;
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(() => check(false), PROMPT_POLL_MS); };
+  async function check(byHand) {
+    if (!alive() && !byHand) return;
+    let r = null;
+    try { r = await call("functions/v1/shop-orders/prompt", { reference: o.reference }); } catch (e) { /* a lost connection: try again next time */ }
+    if (run !== promptRun) return;
+    if (r && (r.status === "paid" || r.status === "failed")) return show(r);
+    if (Date.now() - started > PROMPT_GIVE_UP_MS) { if (last !== "late" || byHand) { last = "late"; draw("late"); } return; }
+    if (r && r.status === "otp" && last !== "otp") show(r);
+    schedule();
+  }
+  show({ status: o.status === "otp" ? "otp" : o.status === "paid" ? "paid" : "waiting", text: o.text });
+  if (o.status !== "paid") schedule();
+}
 const payWords = () => ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[payMethod] || "cash, MoMo or card";
 /* ------------------------------------------------------------ thank-you message */
 // The owner sets the shop's phone, WhatsApp and a short thank-you note in the staff app ("contact" setting).
@@ -2250,9 +2343,13 @@ $("#foot-orders").onclick = openOrders;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
 wirePanel();
 const checkOnline = () => (DEMO ? Promise.resolve(params.has("pay"))
-  : call("functions/v1/shop-orders/info").then(r => !!r.pay_online).catch(() => false));
+  : call("functions/v1/shop-orders/info").then(r => {
+    promptOn = !!r.momo_prompt || (!!r.pay_online && params.has("momotest"));
+    return !!r.pay_online;
+  }).catch(() => false));
 checkOnline().then(v => {
   onlineAvailable = v;
+  if (promptOn && payChoice === "now") payChoice = "prompt"; // MoMo prompt first, like delivery apps
   if (v) {
     $("#hero-text").innerHTML = "Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. Pay securely online with <b>MoMo</b> or <b>card</b>, or pay when you collect.";
   }

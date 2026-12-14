@@ -11,6 +11,12 @@
 //        "momo" setting) and gives the transaction ID {momo:{txid, sender}}. The order goes to the Orders
 //        tab as "MoMo sent, check it"; staff confirm it once the money shows on the shop's MoMo, which
 //        records the sale as MoMo.
+//        pay "prompt": MoMo prompt, like paying in a delivery app. {prompt:{phone, network:"mtn"|"vod"|"atl"}}.
+//        Paystack sends a payment request to that MoMo number; the customer approves it with their MoMo PIN
+//        (Telecel may ask for a code first). The order is saved as pending and returns {reference, status:
+//        "waiting"|"otp"|"paid"|"failed", text}. It is marked paid only when Paystack confirms the payment
+//        (webhook, or /prompt asking Paystack), exactly like a payment on Paystack's page.
+//        pay "online" with card_only:true: Paystack's page with card only (MoMo then goes by prompt).
 //   POST /shop-orders/book     {setup, date, time, location, landmark, map, guests, customer:{name,phone,note}}
 //        A decor or picnic booking: saved as a "booking" record (source "website") for the shop apps.
 //   POST /shop-orders/chat-start {name, phone, message, transcript, page} -> {id, token}: a live chat with staff
@@ -19,6 +25,8 @@
 //        A chat closes by itself after 5 minutes with no message from either side (closed_by "timeout").
 //   POST /shop-orders/places   {q} -> {results:[{label, lat, lon}]}, or {lat, lon, reverse:true} -> {label}: address help
 //   POST /shop-orders/status   {reference}  -> checks with Paystack, returns the order summary.
+//   POST /shop-orders/prompt   {reference} -> asks Paystack how a MoMo prompt payment stands: {status: waiting|otp|paid|failed, text}
+//                              {reference, otp} -> sends the code the customer was given (Telecel) to Paystack.
 //   POST /shop-orders/track    {refs:[...]} -> "My orders" on the customer's device: each order's progress.
 //                              {reference, phone} -> the same for one order, when the phone matches (adds it to "My orders").
 //   POST /shop-orders/review   {reference, phone, answers:{quality,packaging,on_time,value,recommend} each 1-5, text, name}
@@ -31,7 +39,9 @@
 //   POST /shop-orders/wa-intent {kind:"cart", items, customer?} | {kind:"quote", quote:{item,qty,size,needed,notes}, customer}
 //                              -> a WhatsApp alert to the staff when a customer taps "Order on WhatsApp" or sends a quote.
 //   POST /shop-orders/webhook  (Paystack calls this; signature checked)
-//   POST /shop-orders/info     -> {pay_online}: true once the Paystack key is set
+//   POST /shop-orders/info     -> {pay_online}: true once the Paystack key is set; {momo_prompt}: true once it is the LIVE key
+// A payment Paystack made in TEST mode (domain "test") is never counted as money: its sale is saved already voided
+// and the order is marked cancelled for the staff, so a test can't end up handed over or in the takings.
 // When an order is paid online it is written as a "sale" record (payment MoMo or Card, served by
 // "Website") so it shows in the Windows and phone apps and in the reports, plus a "web_order" record
 // marked paid so staff see it in the phone app's Orders tab and hand it over.
@@ -121,6 +131,23 @@ const nowUtc = () => new Date().toISOString().slice(0, 23) + "000+00:00";
 const ghanaStamp = () => new Date().toISOString().slice(0, 19); // Ghana is on GMT all year
 
 const PAY_LATER = ["Cash", "MoMo", "Card"];
+// MoMo networks for prompts, with Paystack's codes. Telecel is the old Vodafone Cash.
+const NETWORKS: Record<string, string> = { mtn: "MTN", vod: "Telecel", atl: "AirtelTigo" };
+async function paystack(path: string, body?: unknown) {
+  try {
+    const res = await fetch(`${PAYSTACK}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { Authorization: `Bearer ${secret()}`, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const out = await res.json().catch(() => ({}));
+    return { http: res.status, out };
+  } catch (e) {
+    console.error("paystack unreachable", path.split("/")[1], String(e).slice(0, 120));
+    return { http: 0, out: {} as any }; // not known whether Paystack got it
+  }
+}
 
 /* Limits so nobody can flood the Orders tab with fake orders. */
 const since = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
@@ -141,6 +168,16 @@ async function tooMany(ip: string, phone: string): Promise<string> {
 async function start(body: any, ip = "") {
   const payOnline = body?.pay === "online";
   const payMomo = body?.pay === "momo";
+  const payPrompt = body?.pay === "prompt";
+  let prompt: { phone: string; network: string } | null = null;
+  if (payPrompt) {
+    const digits = String(body?.prompt?.phone ?? "").replace(/\D/g, "");
+    const local = digits.length === 12 && digits.startsWith("233") ? "0" + digits.slice(3) : digits.length === 9 ? "0" + digits : digits;
+    const network = String(body?.prompt?.network ?? "").toLowerCase();
+    if (!/^0[235]\d{8}$/.test(local)) return fail("Please type your 10-digit MoMo number, for example 024 123 4567.");
+    if (!NETWORKS[network]) return fail("Please choose your MoMo network.");
+    prompt = { phone: local, network };
+  }
   let momo: any = null;
   if (payMomo) {
     const txid = String(body?.momo?.txid ?? "").trim().replace(/\s+/g, "").slice(0, 40);
@@ -149,9 +186,9 @@ async function start(body: any, ip = "") {
     momo = { txid, sender };
   }
   // Paying later: the customer says how (Cash, MoMo or Card, the only values the Windows app accepts).
-  const payMethod = payOnline ? "" : payMomo ? "MoMo" : PAY_LATER.find((m) => m.toLowerCase() === String(body?.pay_method ?? "").toLowerCase()) ?? "";
-  if (!payOnline && !payMomo && body?.pay_method !== undefined && !payMethod) return fail("Please choose cash, MoMo or card.");
-  if (payOnline && !secret()) return fail("Online payment is not switched on yet. Please call the shop.", 503);
+  const payMethod = payOnline || payPrompt ? "" : payMomo ? "MoMo" : PAY_LATER.find((m) => m.toLowerCase() === String(body?.pay_method ?? "").toLowerCase()) ?? "";
+  if (!payOnline && !payMomo && !payPrompt && body?.pay_method !== undefined && !payMethod) return fail("Please choose cash, MoMo or card.");
+  if ((payOnline || payPrompt) && !secret()) return fail("Online payment is not switched on yet. Please call the shop.", 503);
   const c = body?.customer ?? {};
   const name = String(c.name ?? "").trim().slice(0, 80);
   const phone = String(c.phone ?? "").replace(/[^\d+]/g, "").slice(0, 16);
@@ -294,12 +331,24 @@ async function start(body: any, ip = "") {
 
   const reference = "WEB" + crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
   const ins = await db.from("web_orders").insert({
-    reference, customer: { name, phone, email, note, delivery, ...(payMethod ? { pay_method: payMethod } : {}), ...(momo ? { momo } : {}) }, items,
+    reference, customer: { name, phone, email, note, delivery, ...(payMethod ? { pay_method: payMethod } : {}), ...(momo ? { momo } : {}), ...(prompt ? { prompt } : {}) }, items,
     subtotal: fixed(sub), tax_rate: rate, tax: fixed(tax), total: fixed(total), amount_pesewas: Number(total),
-    status: payOnline ? "pending" : "placed",
+    status: payOnline || payPrompt ? "pending" : "placed",
   });
   if (ins.error) return fail("Could not save your order. Try again.", 500);
   if (ip) await db.from("auth_failures").insert({ what: "order", who: ip }); // counts orders per connection
+
+  if (payPrompt && prompt) {
+    // Paystack needs an email; customers paying by prompt don't have to give one, so one is made from the
+    // MoMo number on the shop's own website address (Paystack's receipt then goes nowhere: MoMo sends its own SMS).
+    const { http, out } = await paystack("/charge", {
+      email: email || `momo${prompt.phone}@lamatboxesanddecor.com`, amount: Number(total), currency: "GHS", reference,
+      mobile_money: { phone: prompt.phone, provider: prompt.network },
+      metadata: { shop_order: reference, customer_name: name, customer_phone: phone, paid_by: "momo prompt" },
+    });
+    console.log(`prompt ${reference} ${prompt.network}: http ${http}, ${out?.data?.status ?? out?.message ?? "no answer"}`);
+    return json({ reference, total: fixed(total), network: NETWORKS[prompt.network], ...(await promptAnswer(reference, http, out)) });
+  }
 
   if (!payOnline) {
     const rec = await db.from("records").insert({
@@ -325,7 +374,7 @@ async function start(body: any, ip = "") {
     headers: { Authorization: `Bearer ${secret()}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       email, amount: Number(total), currency: "GHS", reference,
-      channels: ["mobile_money", "card"],
+      channels: body?.card_only === true ? ["card"] : ["mobile_money", "card"],
       ...(returnUrl ? { callback_url: `${returnUrl}?order=${reference}` } : {}),
       metadata: { shop_order: reference, customer_name: name, customer_phone: phone },
     }),
@@ -342,49 +391,107 @@ async function start(body: any, ip = "") {
 async function settle(reference: string, tx: any) {
   const { data: order } = await db.from("web_orders").select("*").eq("reference", reference).maybeSingle();
   if (!order) return null;
-  if (order.status !== "pending") return order;
-  if (tx?.status !== "success") return order;
+  // A prompt order marked failed can still be paid: Paystack's word that the money came wins.
+  const open = order.status === "pending" || (order.status === "failed" && !!order.customer?.prompt);
+  if (!open) return order;
+  if (tx?.status !== "success" || tx?.reference !== reference) return order;
   if (Number(tx.amount) !== Number(order.amount_pesewas) || String(tx.currency).toUpperCase() !== "GHS") {
     await db.from("web_orders").update({ status: "failed", paystack: tx }).eq("reference", reference);
     return { ...order, status: "failed" };
   }
   const upd = await db.from("web_orders").update({ status: "paid", paid_at: new Date().toISOString(), paystack: tx })
-    .eq("reference", reference).eq("status", "pending").select().maybeSingle();
+    .eq("reference", reference).eq("status", order.status).select().maybeSingle();
   if (!upd.data) return (await db.from("web_orders").select("*").eq("reference", reference).maybeSingle()).data;
   const c = order.customer;
   const payment = tx.channel === "card" ? "Card" : "MoMo";
   const saleUid = reference.toLowerCase();
+  // Paystack test mode: no real money moved. Keep it out of the takings and off the staff's to-do list.
+  const test = tx.domain === "test";
+  const TEST_NOTE = "TEST payment (Paystack test mode): no real money was received. Do not hand this over.";
+  const how = c.prompt ? `MoMo prompt to ${c.prompt.phone}` : `Paystack ${tx.channel || ""}`;
   await db.from("records").upsert({
     kind: "sale", uid: saleUid, updated_at: nowUtc(), device: "website",
     data: {
       created_at: ghanaStamp(), staff_uid: "website", staff_name: "Website",
       subtotal: order.subtotal, tax_rate: order.tax_rate, tax: order.tax, total: order.total,
       payment, cash_given: null, change_given: null,
-      reference: `Web order ${reference}, paid online (Paystack ${tx.channel || ""}) by ${c.name}, ${c.phone}${c.delivery ? `. Deliver to ${c.delivery.area ? c.delivery.area + ": " : ""}${c.delivery.address}` : ""}`.slice(0, 400),
-      voided: 0, void_reason: "", items: order.items,
+      reference: `${test ? "TEST " : ""}Web order ${reference}, paid online (${how}) by ${c.name}, ${c.phone}${c.delivery ? `. Deliver to ${c.delivery.area ? c.delivery.area + ": " : ""}${c.delivery.address}` : ""}`.slice(0, 400),
+      voided: test ? 1 : 0, void_reason: test ? TEST_NOTE : "", items: order.items,
     },
   }, { onConflict: "kind,uid", ignoreDuplicates: true });
   await db.from("records").upsert({
     kind: "web_order", uid: saleUid, updated_at: nowUtc(), device: "website",
     data: {
-      reference, created_at: ghanaStamp(), status: "new", paid: true, payment, sale_uid: saleUid, delivery: c.delivery ?? null,
-      customer: { name: c.name, phone: c.phone, note: c.note }, items: order.items,
+      reference, created_at: ghanaStamp(), status: test ? "cancelled" : "new", paid: true, payment, sale_uid: saleUid, delivery: c.delivery ?? null,
+      ...(test ? { test: true, handled_by: "Website (test payment)", handled_at: ghanaStamp() } : {}),
+      ...(c.prompt ? { paid_from: `${c.prompt.phone} (${NETWORKS[c.prompt.network] ?? c.prompt.network})` } : {}),
+      customer: { name: c.name, phone: c.phone, note: test ? [TEST_NOTE, c.note].filter(Boolean).join("\n") : c.note }, items: order.items,
       subtotal: order.subtotal, tax_rate: order.tax_rate, tax: order.tax, total: order.total,
     },
   }, { onConflict: "kind,uid", ignoreDuplicates: true });
   inBackground(notifyStaff(orderAlert({
     reference, name: c.name, phone: c.phone, items: order.items, total: order.total, delivery: c.delivery ?? null, note: c.note,
-    pay: `Payment: PAID online by ${payment}`,
+    pay: test ? `Payment: ${TEST_NOTE}` : `Payment: PAID online by ${payment}${c.prompt ? ` (prompt to ${c.prompt.phone})` : ""}`,
   })));
   return upd.data;
 }
 
 async function verify(reference: string) {
-  const res = await fetch(`${PAYSTACK}/transaction/verify/${encodeURIComponent(reference)}`, {
-    headers: { Authorization: `Bearer ${secret()}` },
-  });
-  const out = await res.json().catch(() => ({}));
+  const { out } = await paystack(`/transaction/verify/${encodeURIComponent(reference)}`);
   return out?.data;
+}
+
+/* MoMo prompt: what Paystack said about the charge, in the words the website needs. */
+async function promptAnswer(reference: string, http: number, out: any): Promise<{ status: string; text: string }> {
+  const d = out?.data ?? {};
+  const st = String(d.status ?? "");
+  const said = cleanText(d.display_text || d.message || out?.message, 200);
+  if (st === "success") {
+    const o = await settle(reference, await verify(reference));
+    return o?.status === "paid" ? { status: "paid", text: "" } : { status: "waiting", text: said };
+  }
+  if (st === "send_otp") return { status: "otp", text: said || "Type the code you were given on your phone." };
+  if (["pay_offline", "pending", "ongoing", "processing"].includes(st)) return { status: "waiting", text: said };
+  // No clear answer (Paystack busy or out of reach): don't call it failed, the next check asks Paystack again.
+  if (!http || http >= 500) return { status: "waiting", text: "" };
+  // Paystack said no (a wrong number, a declined payment, or a step this shop can't take on its website).
+  await db.from("web_orders").update({ status: "failed", paystack: out }).eq("reference", reference).eq("status", "pending");
+  const why = cleanText(d.gateway_response || d.message || out?.message, 160);
+  return { status: "failed", text: why && !/^(failed|declined)$/i.test(why) ? why : "The MoMo payment didn't go through. No money was taken." };
+}
+
+const PROMPT_WAIT_MS = 4 * 60 * 1000; // Paystack gives the customer 3 minutes to approve
+async function promptCheck(body: any, ip: string) {
+  const reference = String(body?.reference ?? "");
+  if (!/^WEB[0-9A-F]{12}$/.test(reference)) return fail("Unknown order.", 404);
+  const { data: order } = await db.from("web_orders").select("*").eq("reference", reference).maybeSingle();
+  if (!order || !order.customer?.prompt) return fail("Unknown order.", 404);
+  if (order.status === "paid") return json({ reference, status: "paid", text: "" });
+  if (body?.otp !== undefined) {
+    if (order.status !== "pending") return json({ reference, status: "failed", text: "This payment has ended. Please try again." });
+    const otp = String(body.otp).replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9]{3,12}$/.test(otp)) return fail("Please type the code from your phone.");
+    const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true }).eq("what", "prompt-otp").eq("who", reference);
+    if ((count ?? 0) >= 5) return fail("Too many tries for this payment. Please start again, or choose another way to pay.", 429);
+    await db.from("auth_failures").insert({ what: "prompt-otp", who: reference });
+    const { http, out } = await paystack("/charge/submit_otp", { otp, reference });
+    console.log(`prompt ${reference} code: http ${http}, ${out?.data?.status ?? out?.message ?? "no answer"}`);
+    return json({ reference, ...(await promptAnswer(reference, http, out)) });
+  }
+  const tx = await verify(reference);
+  if (tx?.status === "success") {
+    const o = await settle(reference, tx);
+    if (o?.status === "paid") return json({ reference, status: "paid", text: "" });
+    if (o?.status === "failed") return json({ reference, status: "failed", text: "The amount paid didn't match the order. Please call the shop." });
+  }
+  if (order.status === "failed") return json({ reference, status: "failed", text: cleanText(order.paystack?.data?.gateway_response || order.paystack?.gateway_response, 160) || "The MoMo payment didn't go through. No money was taken." });
+  const age = Date.now() - (Date.parse(order.created_at) || Date.now());
+  if (tx?.status === "failed" || tx?.status === "reversed" || (age > PROMPT_WAIT_MS && (!tx || tx.status === "abandoned"))) {
+    await db.from("web_orders").update({ status: "failed", paystack: tx ?? order.paystack }).eq("reference", reference).eq("status", "pending");
+    const why = cleanText(tx?.gateway_response, 160);
+    return json({ reference, status: "failed", text: why && !/^(failed|declined|abandoned)$/i.test(why) ? why : "The MoMo payment didn't go through. No money was taken." });
+  }
+  return json({ reference, status: "waiting", text: "" });
 }
 
 async function status(body: any) {
@@ -835,10 +942,11 @@ Deno.serve(async (req) => {
     if (path === "chat-poll") return await chatPoll(body);
     if (path === "places") return await places(body, ip);
     if (path === "status") return await status(body);
+    if (path === "prompt") return await promptCheck(body, ip);
     if (path === "track") return await track(body, ip);
     if (path === "review") return await review(body, ip);
     if (path === "wa-intent") return await waIntent(body, ip);
-    if (path === "info") { console.log(keyShape()); return json({ pay_online: secret().startsWith("sk_"), human_check: !!turnstileSecret() }); }
+    if (path === "info") { console.log(keyShape()); return json({ pay_online: secret().startsWith("sk_"), momo_prompt: secret().startsWith("sk_live_"), test_mode: secret().startsWith("sk_test_"), human_check: !!turnstileSecret() }); }
     return fail("Not found", 404);
   } catch (e) {
     console.error(e);
