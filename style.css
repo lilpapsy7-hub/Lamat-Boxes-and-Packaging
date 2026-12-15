@@ -1266,6 +1266,8 @@ a.thumb { display: grid; color: inherit; text-decoration: none; }
 .hb-box small { color: var(--muted); }
 .hb-ph { height: 84px; border-radius: 10px; background: var(--pink-soft); color: var(--pink); display: grid; place-items: center; overflow: hidden; margin-bottom: 4px; }
 .hb-ph img { width: 100%; height: 100%; object-fit: cover; }
+.hb-ph.fit { background: #fff; }
+.hb-ph.fit img { object-fit: contain; padding: 4px; }
 .hb-ph svg { width: 44px; height: 44px; }
 .hb-pr { font-weight: 800; color: var(--pink); }
 .hb-items { display: grid; gap: 8px; }
