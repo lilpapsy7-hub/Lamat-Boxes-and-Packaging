@@ -249,10 +249,24 @@ async function start(body: any, ip = "") {
     if (w?.hamper) { // build-your-own hamper: the box, each filler and the packing fee, as separate lines
       const h = ex.hamper;
       if (!h?.on) return fail("Custom hampers are not available right now. Please remove the hamper from your cart.");
-      const bp = byUid.get(String(w.hamper.box?.uid));
-      if (!bp || !catHas(bp, wordsOf(h.box_words))) return fail("The hamper box is no longer sold. Please build your hamper again.");
-      const box = priceOf(bp, String(w.hamper.box?.size ?? ""));
-      if (typeof box === "string") return fail(box);
+      // The container: one of the owner's hamper baskets (extras.hamper.baskets, a size may have no price yet),
+      // or, when there are none, one of the shop's boxes (products in the box_words categories).
+      const baskets = (Array.isArray(h.baskets) ? h.baskets : []).filter((b: any) => b && b.name && Array.isArray(b.sizes));
+      const boxUid = String(w.hamper.box?.uid ?? ""), boxSize = String(w.hamper.box?.size ?? "");
+      let box: { uid: string; name: string; price: bigint; ask: boolean; word: string };
+      if (baskets.length) {
+        const b = baskets.find((x: any) => "basket#" + x.name === boxUid);
+        const z = b ? b.sizes.find((x: any) => x && x.name === boxSize) : null;
+        if (!z) return fail("The hamper baskets have changed. Please build your hamper again.");
+        const bpc = toCents(z.price);
+        box = { uid: "hamper-item", name: `${b.name} (${z.name})`, price: bpc ?? 0n, ask: bpc === null, word: "basket" };
+      } else {
+        const bp = byUid.get(boxUid);
+        if (!bp || !catHas(bp, wordsOf(h.box_words))) return fail("The hamper box is no longer sold. Please build your hamper again.");
+        const pr = priceOf(bp, boxSize);
+        if (typeof pr === "string") return fail(pr);
+        box = { uid: bp.uid, name: pr.name, price: pr.price, ask: false, word: "box" };
+      }
       // An item the owner left without a price is still offered: it goes on the order at 0 with "price by phone",
       // and the shop confirms its price when they call (paid on collection or delivery, like a rider delivery fee).
       const list = (Array.isArray(h.items) ? h.items : []).filter((i: any) => i && i.name);
@@ -264,7 +278,8 @@ async function start(body: any, ip = "") {
         const line = price * BigInt(q); sub += line;
         items.push({ product_uid: uid, name, price: fixed(price), quantity: q, line_total: fixed(line) });
       };
-      add(bp.uid, `${tag} box: ${box.name}`, box.price, qty);
+      if (box.ask) askNames.push(`${tag}: ${box.name}`);
+      add(box.uid, `${tag} ${box.word}: ${box.name}${box.ask ? " (price by phone)" : ""}`, box.price, qty);
       for (const it of want) {
         const f = list.find((x: any) => x.name === String(it?.name));
         const q = Number(it?.qty);
@@ -581,7 +596,10 @@ async function waIntent(body: any, ip: string) {
       const qty = Number(w?.qty);
       if (!Number.isInteger(qty) || qty < 1 || qty > 999) continue;
       if (w?.hamper) {
-        const box = byUid.get(String(w.hamper.box?.uid));
+        const bu = String(w.hamper.box?.uid ?? "");
+        const bk = bu.startsWith("basket#") ? (Array.isArray(cat.extras?.hamper?.baskets) ? cat.extras.hamper.baskets : []).find((x: any) => x && "basket#" + x.name === bu) : null;
+        const bz = bk && Array.isArray(bk.sizes) ? bk.sizes.find((x: any) => x && x.name === String(w.hamper.box?.size ?? "")) : null;
+        const box = bk ? { name: `${bk.name}${bz ? ` (${bz.name})` : ""}` } : byUid.get(bu);
         const n = Array.isArray(w.hamper.items) ? w.hamper.items.length : 0;
         L.push(`${qty} × Custom hamper${box ? ` (${box.name})` : ""}, ${n} item${n === 1 ? "" : "s"} inside`); lines++;
         continue;
