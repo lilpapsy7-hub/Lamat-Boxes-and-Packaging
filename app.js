@@ -38,6 +38,22 @@ const localMoMo = n => { const d = String(n || "").replace(/\D/g, ""); return d.
 // and types the transaction ID, then staff confirm it once it shows on the shop's MoMo.
 const momoSet = () => (catalog.momo && catalog.momo.number ? catalog.momo : null);
 const PAY_MOMO_NOW = () => !!momoSet() && payChoice === "momo";
+// The screenshot of the customer's MoMo payment (amount and transaction ID), shrunk on the phone before it is sent.
+let momoShot = null; // {data: "data:image/jpeg;base64,...", name}
+function shotFromFile(f) {
+  return new Promise((ok, no) => {
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => {
+      const max = 1600, k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); ok(c.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error("unreadable")); };
+    img.src = url;
+  });
+}
 const PAYING_LATER = () => !PAY_ONLINE_NOW() && !PAY_MOMO_NOW() && !PROMPT_NOW();
 function payOptions() {
   const o = [];
@@ -790,8 +806,11 @@ function renderCheckout() {
       ${PAY_MOMO_NOW() ? `<div class="momobox"><div>Send <b>${money(totals(true).total)}</b> by MoMo to</div>
         <div class="momonum">${esc(momoSet().number)}</div>
         <div>${esc(momoSet().name)}${momoSet().network ? ` · ${esc(momoSet().network)}` : ""}</div>
-        <small>Use your name as the reference, then type the transaction ID from your MoMo confirmation message below.${rider ? " The delivery fee is paid separately, on delivery." : ""}</small></div>
-        <label for="tx">MoMo transaction ID</label><input id="tx" autocomplete="off" placeholder="e.g. 51234567890">
+        <small>Use your name as the reference. Then take a screenshot of your MoMo confirmation message, showing the amount and the transaction ID, and add it below.${rider ? " The delivery fee is paid separately, on delivery." : ""}</small></div>
+        <span class="shot-l">Screenshot of your MoMo payment</span>
+        <label class="shot${momoShot ? " on" : ""}" for="shot">${momoShot ? `<img src="${momoShot.data}" alt="Your MoMo screenshot"><span><b>Screenshot added</b><small>Tap to change it</small></span>`
+          : `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10.5" r="1.8" fill="currentColor"/><path d="M5 17l5-4.5 3 2.5 2.5-2 3.5 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span><b>Add screenshot</b><small>It must show the amount and the transaction ID</small></span>`}</label>
+        <input id="shot" type="file" accept="image/*" class="shot-in">
         <label for="sn">MoMo number you sent from <small>(if different from your phone)</small></label><input id="sn" type="tel" inputmode="tel">` : ""}
       ${PAYING_LATER() ? `<div class="howpay"><span>How will you pay${delivering() ? " on delivery" : " when you collect"}?</span><div class="choice three">${PAY_METHODS.map(([v, t]) =>
         `<label><input type="radio" name="pm" value="${v}" ${payMethod === v ? "checked" : ""}><span><b>${t}</b></span></label>`).join("")}</div></div>` : ""}
@@ -818,13 +837,21 @@ function renderCheckout() {
   addressAssist($("#ad"));
   const rerender = change => {
     const keep = {}, pin = $("#ad") ? { pin: $("#ad").dataset.pin, pinFor: $("#ad").dataset.pinFor } : null;
-    for (const k of ["nm", "ph", "em", "nt", "ad", "lm", "tx", "sn", "mp"]) if ($("#" + k)) keep[k] = $("#" + k).value;
+    for (const k of ["nm", "ph", "em", "nt", "ad", "lm", "sn", "mp"]) if ($("#" + k)) keep[k] = $("#" + k).value;
     change(); renderCheckout();
     for (const [k, v] of Object.entries(keep)) if ($("#" + k)) $("#" + k).value = v;
     if (pin && pin.pin && $("#ad") && $("#ad").value === pin.pinFor) { Object.assign($("#ad").dataset, pin); $("#ad").dispatchEvent(new Event("pinrefresh")); }
   };
   $("#panel-body").querySelectorAll('input[name="pc"]').forEach(r => (r.onchange = () => rerender(() => (payChoice = r.value))));
   $("#panel-body").querySelectorAll('input[name="pm"]').forEach(r => (r.onchange = () => (payMethod = r.value)));
+  if ($("#shot")) $("#shot").onchange = async () => {
+    const f = $("#shot").files[0];
+    if (!f) return;
+    const err = $("#err");
+    if (!/^image\//.test(f.type || "image/")) { err.textContent = "Please choose a picture: the screenshot of your MoMo message."; return; }
+    try { const data = await shotFromFile(f); rerender(() => (momoShot = { data, name: f.name })); }
+    catch (e) { err.textContent = "We couldn't open that picture. Please take a screenshot of your MoMo message and add it again."; }
+  };
   $("#panel-body").querySelectorAll('input[name="mn"]').forEach(r => (r.onchange = () => (promptNet = r.value)));
   if ($("#mp")) { // pick the network from the number, unless the customer chose one themselves
     let chose = false;
@@ -848,9 +875,8 @@ function renderCheckout() {
       return (err.textContent = PAY_ONLINE_NOW() ? "Please type an email address for your receipt." : "That email address doesn't look right.");
     let momo = null;
     if (PAY_MOMO_NOW()) {
-      const txid = $("#tx").value.trim().replace(/\s+/g, "");
-      if (!/^[A-Za-z0-9.\-]{5,40}$/.test(txid)) return (err.textContent = "Please type the MoMo transaction ID from your confirmation message.");
-      momo = { txid, sender: $("#sn").value.trim() };
+      if (!momoShot) return (err.textContent = "Please add a screenshot of your MoMo payment, showing the amount and the transaction ID.");
+      momo = { proof: momoShot.data, sender: $("#sn").value.trim() };
     }
     let prompt = null;
     if (PROMPT_NOW()) {
@@ -977,7 +1003,7 @@ function thanksHtml({ name, reference, total, items, mode, delivery, momo, metho
   const c = contact(), where = delivery ? "delivery" : "pickup", rider = delivery && dset().mode === "rider";
   const steps = mode === "paid" ? [["Payment received", `Your payment of ${CURRENCY} ${esc(total)} has been received.`], ["We prepare your order", "Our team will carefully prepare your items."],
       ["We call you", "We will call you when your order is ready for collection, or to arrange delivery."]]
-    : mode === "momo" ? [["We check your MoMo", `We will confirm your payment, transaction ID <b>${esc(momo.txid)}</b>.`], ["We prepare your order", "Once your payment is confirmed, our team will prepare your items."],
+    : mode === "momo" ? [["We check your MoMo", "We check your screenshot against our MoMo and confirm your payment."], ["We prepare your order", "Once your payment is confirmed, our team will prepare your items."],
       [delivery ? "We deliver to you" : "Collect at the shop", delivery ? `We will call you, then deliver to <b>${esc(delivery.address)}</b>.${rider ? " The delivery fee is paid on delivery." : ""}` : "We will call you when it is ready. Please show your order number."]]
     : [["We prepare your order", "Our team will carefully prepare your items."], ["We call you", delivery ? "We will call you to confirm and arrange delivery." : "We will call you when it is ready for collection."],
       [delivery ? "Pay on delivery" : "Pay when you collect", `Pay <b>${CURRENCY} ${esc(total)}</b> by ${esc(method || "cash, MoMo or card")}${rider ? ", plus the delivery fee confirmed when we call" : ""}.${delivery ? ` Delivery address: <b>${esc(delivery.address)}</b>.` : " Please show your order number."}`]];
@@ -1009,14 +1035,14 @@ function placed(o, name, delivery, momo) {
   const waText = waReceipt({ title: "ORDER RECEIPT", sub: "Placed on the website", ref: o.reference,
     sections: [[...lines().map(l => [`${l.qty} x ${l.label}`, money(l.price * BigInt(l.qty))]), ...(wrap > 0n ? [["Gift wrap", money(wrap)]] : []),
       ...(delivery && fee > 0n ? [[`Delivery${delivery.area ? " (" + delivery.area + ")" : ""}`, money(fee)]] : [])],
-      [["Name", name], ["Get it by", delivery ? "Delivery" : "Pickup at the shop"], ["Payment", momo ? `MoMo sent, ID ${momo.txid}` : payMethod ? `${payMethod}, on ${delivery ? "delivery" : "collection"}` : ""]]],
+      [["Name", name], ["Get it by", delivery ? "Delivery" : "Pickup at the shop"], ["Payment", momo ? "MoMo sent, screenshot added" : payMethod ? `${payMethod}, on ${delivery ? "delivery" : "collection"}` : ""]]],
     total: `${CURRENCY} ${o.total}`, notes: [delivery ? `Deliver to ${delivery.address}` : "", card ? `Card message: "${card}"` : ""].filter(Boolean).join(". "),
     foot: "Sent from the website so your team sees it straight away." });
   const items = lines().map(l => `<div class="line"><div class="nm">${esc(l.label)}<small>${l.qty} × ${money(l.price)}</small></div><b>${money(l.price * BigInt(l.qty))}</b></div>`).join("")
     + (wrap > 0n ? `<div class="line"><div class="nm">Gift wrap</div><b>${money(wrap)}</b></div>` : "")
     + (card ? `<div class="line"><div class="nm">Card message<small>${esc(card)}</small></div><b></b></div>` : "")
     + (delivery && fee > 0n ? `<div class="line"><div class="nm">Delivery${delivery.area ? ` (${esc(delivery.area)})` : ""}</div><b>${money(fee)}</b></div>` : "");
-  basket = {}; hampers = {}; gift = { on: false, wrap: false, msg: "" }; saveBasket(); saveHampers(); renderProducts(); renderCount();
+  basket = {}; hampers = {}; gift = { on: false, wrap: false, msg: "" }; momoShot = null; saveBasket(); saveHampers(); renderProducts(); renderCount();
   view = "order"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#panel-title").textContent = "Order received";
   $("#panel-body").innerHTML = thanksHtml({ name, reference: o.reference, total: o.total, items, mode: momo ? "momo" : "later", delivery, momo,
     method: ({ Cash: "cash", MoMo: "Mobile Money", Card: "card" })[payMethod] });

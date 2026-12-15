@@ -1683,3 +1683,13 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
 .offseason .tk-item { padding: 3px 12px 3px 3px; gap: 8px; }
 .offseason .tk-item img { width: 36px; height: 36px; box-shadow: 0 0 0 2px #F6C343; }
 .offseason .tk-item b { font-size: 13px; } .offseason .tk-item em { font-size: 12px; margin-top: 0; }
+/* MoMo send: the customer's screenshot of the payment */
+.co .shot-l { display: block; font-weight: 700; font-size: .92rem; margin: 12px 0 6px; }
+.co .shot-in { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.co .shot { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1.5px dashed var(--pink); border-radius: 14px; background: #FFF7FA; cursor: pointer; color: var(--pink); }
+.co .shot svg { width: 30px; height: 30px; flex: none; }
+.co .shot span { display: flex; flex-direction: column; color: var(--ink, #2a1638); }
+.co .shot small { color: var(--muted); font-weight: 400; }
+.co .shot.on { border-style: solid; }
+.co .shot img { width: 56px; height: 72px; object-fit: cover; border-radius: 8px; flex: none; border: 1px solid #eee; }
+.co .shot-in:focus-visible + * , .co .shot:focus-within { outline: 2px solid var(--pink); outline-offset: 2px; }

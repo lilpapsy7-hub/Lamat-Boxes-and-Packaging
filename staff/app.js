@@ -732,6 +732,25 @@ function sizeSheet(p, sizes) {
     addToCart(p.uid, `${p.data.name} (${s.name})`, toCents(s.price));
   }));
 }
+// A customer's screenshot of their MoMo payment, kept privately online: the server gives a link that works for 10 minutes.
+async function showShot(reference, btn) {
+  if (!navigator.onLine) return toast("Connect to the internet to see the screenshot.");
+  const was = btn.textContent; btn.disabled = true; btn.textContent = "Opening…";
+  let out = {};
+  try {
+    const res = await fetch(`${ONLINE_URL}/functions/v1/shop-orders/proof`, {
+      method: "POST", headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ reference, device_key: S.key, session: syncToken() }),
+    });
+    out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || `Could not open it (${res.status}).`);
+  } catch (e) { btn.disabled = false; btn.textContent = was; return toast(e.message === "Failed to fetch" ? "No internet. Try again." : e.message); }
+  btn.disabled = false; btn.textContent = was;
+  const bg = sheet(`<h2>Payment screenshot</h2><p class="muted">Order ${esc(reference)}. Check the amount and transaction ID match a payment on the shop's MoMo.</p>
+    <img src="${esc(out.url)}" alt="Customer's MoMo payment screenshot" style="width:100%;border-radius:12px;border:1px solid #eee;margin:8px 0">
+    <button class="btn pink wide" id="shotok">Close</button>`);
+  bg.querySelector("#shotok").onclick = () => bg.remove();
+}
 function sheet(html) {
   const bg = document.createElement("div");
   bg.className = "sheet-bg";
@@ -752,7 +771,7 @@ function paySheet(method) {
     <p class="error" id="perr"></p>
     <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Confirm sale</button></div>`);
   const given = bg.querySelector("#given");
-  if (ringing && ringing.data.momo && method === "MoMo") bg.querySelector("#ref").value = ringing.data.momo.txid;
+  if (ringing && ringing.data.momo && method === "MoMo") bg.querySelector("#ref").value = ringing.data.momo.txid || ringing.data.reference || "";
   const showChange = () => {
     const c = given.value.trim() ? toCents(given.value) : t.total;
     bg.querySelector("#chg").textContent = c === null ? "" : c >= t.total ? "Change: " + moneyNice(c - t.total) : "Not enough cash";
@@ -896,7 +915,8 @@ function renderOrders() {
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
       <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">${d.momo ? "MoMo received" : "Paid online"}${d.payment && !d.momo ? " · " + esc(d.payment) : ""}</span>` : d.momo ? `<span class="chip momo">MoMo sent: check it</span>` : `<span class="chip due">${d.delivery ? "Pay on delivery" : "Pay at the shop"}${PAYMENTS.includes(d.pay_method) ? " · " + esc(d.pay_method) : ""}</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
-      ${d.momo ? `<div class="omomo">MoMo transaction ID <b>${esc(d.momo.txid)}</b>${d.momo.sender ? ` · from ${esc(d.momo.sender)}` : ""}${d.momo.to ? ` · to ${esc(d.momo.to)}` : ""}
+      ${d.momo ? `<div class="omomo">${d.momo.txid ? `MoMo transaction ID <b>${esc(d.momo.txid)}</b>` : "MoMo sent"}${d.momo.sender ? ` · from ${esc(d.momo.sender)}` : ""}${d.momo.to ? ` · to ${esc(d.momo.to)}` : ""}
+        ${d.momo.proof ? `<button class="btn ghost wide" data-shot="${esc(d.reference)}" style="margin:8px 0 4px">See payment screenshot</button>` : ""}
         ${d.paid ? "" : `<small class="muted">Check the shop's MoMo for this payment of ${moneyNice(toCents(d.total))} before confirming.</small>`}</div>` : ""}
       ${d.status === "new" ? (d.paid ? `<button class="btn pink wide" data-handed="${o.uid}" style="margin-top:10px">${d.delivery ? "Delivered to customer" : "Handed over to customer"}</button>`
         : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">${d.momo ? "MoMo received: confirm" : d.delivery ? "Delivered: take payment" : "Collected: take payment"}</button></div>`)
@@ -922,6 +942,7 @@ function renderOrders() {
     else if (said) { paySheet(said); toast(`${who} chose ${said}. Cancel to pick another way.`); }
     else toast(`Order for ${who} is in the cart. Tap how they paid.`);
   }));
+  document.querySelectorAll("[data-shot]").forEach(b => (b.onclick = () => showShot(b.dataset.shot, b)));
   document.querySelectorAll("[data-wa]").forEach(b => (b.onclick = () => {
     const o = find(b.dataset.wa), what = b.dataset.what;
     if ((o.data.updates || []).some(u => u.what === what) && !confirm("This update was already sent. Send it again?")) return;

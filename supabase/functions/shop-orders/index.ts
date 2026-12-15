@@ -8,9 +8,11 @@
 //        -> prices are looked up here (never trusted from the browser), order saved as pending,
 //           returns the Paystack checkout link.
 //        pay "momo": manual Mobile Money. The customer sends the total to the shop's MoMo number (the
-//        "momo" setting) and gives the transaction ID {momo:{txid, sender}}. The order goes to the Orders
-//        tab as "MoMo sent, check it"; staff confirm it once the money shows on the shop's MoMo, which
-//        records the sale as MoMo.
+//        "momo" setting) and attaches a screenshot of the MoMo payment {momo:{proof: "data:image/jpeg;base64,...",
+//        sender}} (older pages send a typed transaction ID {momo:{txid}} instead). The screenshot is kept in the
+//        private "momo-proofs" storage bucket. The order goes to the Orders tab as "MoMo sent, check it"; staff
+//        look at the screenshot (POST /proof), check the money shows on the shop's MoMo, then confirm it, which
+//        records the sale as MoMo. The same screenshot can't pay for two orders.
 //        pay "prompt": MoMo prompt, like paying in a delivery app. {prompt:{phone, network:"mtn"|"vod"|"atl"}}.
 //        Paystack sends a payment request to that MoMo number; the customer approves it with their MoMo PIN
 //        (Telecel may ask for a code first). The order is saved as pending and returns {reference, status:
@@ -27,6 +29,8 @@
 //   POST /shop-orders/status   {reference}  -> checks with Paystack, returns the order summary.
 //   POST /shop-orders/prompt   {reference} -> asks Paystack how a MoMo prompt payment stands: {status: waiting|otp|paid|failed, text}
 //                              {reference, otp} -> sends the code the customer was given (Telecel) to Paystack.
+//   POST /shop-orders/proof    {reference, device_key, session} -> {url}: a link to that order's MoMo screenshot,
+//                              good for 10 minutes. Staff or owner only (a current sign-in on one of the shop's devices).
 //   POST /shop-orders/track    {refs:[...]} -> "My orders" on the customer's device: each order's progress.
 //                              {reference, phone} -> the same for one order, when the phone matches (adds it to "My orders").
 //   POST /shop-orders/review   {reference, phone, answers:{quality,packaging,on_time,value,recommend} each 1-5, text, name}
@@ -179,11 +183,16 @@ async function start(body: any, ip = "") {
     prompt = { phone: local, network };
   }
   let momo: any = null;
+  let proofFile: { bytes: Uint8Array; type: string; ext: string; hash: string } | null = null;
   if (payMomo) {
     const txid = String(body?.momo?.txid ?? "").trim().replace(/\s+/g, "").slice(0, 40);
     const sender = String(body?.momo?.sender ?? "").replace(/[^\d+]/g, "").slice(0, 16);
-    if (!/^[A-Za-z0-9.\-]{5,40}$/.test(txid)) return fail("Please type the MoMo transaction ID from your confirmation message.");
-    momo = { txid, sender };
+    const shot = proofImage(body?.momo?.proof);
+    if (typeof shot === "string") return fail(shot);
+    if (!shot && !txid) return fail("Please add a screenshot of your MoMo payment showing the amount and the transaction ID.");
+    if (txid && !/^[A-Za-z0-9.\-]{5,40}$/.test(txid)) return fail("Please type the MoMo transaction ID from your confirmation message.");
+    momo = { ...(txid ? { txid } : {}), sender, ...(shot ? { proof_hash: shot.hash } : {}) };
+    if (shot) { shot.hash = await sha256Hex(shot.bytes); momo.proof_hash = shot.hash; proofFile = shot; }
   }
   // Paying later: the customer says how (Cash, MoMo or Card, the only values the Windows app accepts).
   const payMethod = payOnline || payPrompt ? "" : payMomo ? "MoMo" : PAY_LATER.find((m) => m.toLowerCase() === String(body?.pay_method ?? "").toLowerCase()) ?? "";
@@ -200,9 +209,13 @@ async function start(body: any, ip = "") {
   if (human) return fail(human, 403);
   const limit = await tooMany(ip, phone);
   if (limit) return fail(limit, 429);
-  if (payMomo) { // each MoMo payment can only pay for one order
+  if (payMomo && momo.txid) { // each MoMo payment can only pay for one order
     const { count } = await db.from("web_orders").select("reference", { count: "exact", head: true }).eq("customer->momo->>txid", momo.txid);
     if ((count ?? 0) > 0) return fail("That MoMo transaction ID has already been used for an order. Please check the ID in your MoMo message, or call the shop.");
+  }
+  if (payMomo && momo.proof_hash) {
+    const { count } = await db.from("web_orders").select("reference", { count: "exact", head: true }).eq("customer->momo->>proof_hash", momo.proof_hash);
+    if ((count ?? 0) > 0) return fail("That screenshot has already been used for an order. Please add the screenshot of this payment, or call the shop.");
   }
   if ((payOnline || email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Please type a correct email address.");
   const wanted = Array.isArray(body?.items) ? body.items : [];
@@ -345,6 +358,12 @@ async function start(body: any, ip = "") {
   if (total <= 0n) return fail("The total must be more than zero.");
 
   const reference = "WEB" + crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
+  if (proofFile && momo) { // the screenshot goes in first, so an order never points at a missing file
+    const file = `${reference}.${proofFile.ext}`;
+    const up = await db.storage.from(PROOFS).upload(file, proofFile.bytes, { contentType: proofFile.type, upsert: false });
+    if (up.error) { console.error("proof upload", up.error); return fail("Could not send your screenshot. Please try again.", 500); }
+    momo.proof = file;
+  }
   const ins = await db.from("web_orders").insert({
     reference, customer: { name, phone, email, note, delivery, ...(payMethod ? { pay_method: payMethod } : {}), ...(momo ? { momo } : {}), ...(prompt ? { prompt } : {}) }, items,
     subtotal: fixed(sub), tax_rate: rate, tax: fixed(tax), total: fixed(total), amount_pesewas: Number(total),
@@ -376,7 +395,7 @@ async function start(body: any, ip = "") {
     if (rec.error) return fail("Could not send your order to the shop. Try again.", 500);
     inBackground(notifyStaff(orderAlert({
       reference, name, phone, items, total: fixed(total), delivery, note,
-      pay: momo ? `Payment: MoMo sent, ID ${momo.txid}${momo.sender ? " from " + momo.sender : ""}. Check it arrived, then confirm in the app.`
+      pay: momo ? `Payment: MoMo sent${momo.txid ? ", ID " + momo.txid : ""}${momo.sender ? " from " + momo.sender : ""}${momo.proof ? ", screenshot in the app" : ""}. Check it arrived, then confirm in the app.`
         : `Payment: on ${delivery ? "delivery" : "collection"}${payMethod ? ", by " + payMethod : ""}`,
     })));
     return json({ reference, status: "placed", total: fixed(total) });
@@ -938,6 +957,45 @@ async function notifyStaff(text: string) {
     await db.from("notify_whatsapp").update(err ? { last_error: err } : { last_error: "", last_sent_at: new Date().toISOString() }).eq("id", p.id);
   }
 }
+// MoMo payment screenshots: a data URL from the website (which shrinks the picture first). Returns null when none
+// was sent, a message when it can't be used, or the file to keep.
+const PROOFS = "momo-proofs";
+const PROOF_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+function proofImage(v: unknown): { bytes: Uint8Array; type: string; ext: string; hash: string } | null | string {
+  if (v === undefined || v === null || v === "") return null;
+  const m = String(v).match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return "Please add your screenshot as a picture (JPG or PNG).";
+  if (m[2].length > 4_000_000) return "That screenshot is too big. Please try another picture.";
+  let bytes: Uint8Array;
+  try { bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)); } catch { return "That screenshot could not be read. Please try again."; }
+  const sig = (a: number[]) => a.every((b, i) => bytes[i] === b);
+  const real = sig([0xff, 0xd8, 0xff]) ? "image/jpeg" : sig([0x89, 0x50, 0x4e, 0x47]) ? "image/png"
+    : sig([0x52, 0x49, 0x46, 0x46]) && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP" ? "image/webp" : "";
+  if (!real || bytes.length < 2000) return "That screenshot could not be read. Please try another picture.";
+  return { bytes, type: real, ext: PROOF_TYPES[real], hash: "" };
+}
+const sha256Hex = async (b: Uint8Array | string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+  (typeof b === "string" ? new TextEncoder().encode(b) : b) as BufferSource)), (x) => x.toString(16).padStart(2, "0")).join("");
+// Staff or owner: the device must be one of the shop's and the session a current sign-in on it.
+async function staffOk(body: any) {
+  if (!body?.device_key || !body?.session) return false;
+  const { data: dev } = await db.from("devices").select("id, revoked_at").eq("key_hash", await sha256Hex(String(body.device_key))).maybeSingle();
+  if (!dev || dev.revoked_at) return false;
+  const { data: s } = await db.from("sessions").select("role, expires_at, device_id").eq("token_hash", await sha256Hex(String(body.session))).maybeSingle();
+  return !!s && s.device_id === dev.id && (s.role === "owner" || s.role === "staff") && new Date(s.expires_at) > new Date();
+}
+async function proofLink(body: any) {
+  if (!(await staffOk(body))) return fail("Sign in again with internet on to see the screenshot.", 403);
+  const reference = String(body?.reference ?? "").trim().toUpperCase();
+  if (!/^WEB[0-9A-F]{12}$/.test(reference)) return fail("Unknown order.", 404);
+  const { data: o } = await db.from("web_orders").select("customer").eq("reference", reference).maybeSingle();
+  const file = o?.customer?.momo?.proof;
+  if (!file) return fail("This order has no screenshot.", 404);
+  const { data, error } = await db.storage.from(PROOFS).createSignedUrl(file, 600);
+  if (error || !data?.signedUrl) return fail("Could not open the screenshot. Try again.", 500);
+  return json({ url: data.signedUrl });
+}
+
 function inBackground(task: Promise<unknown>) {
   const done = task.catch((e) => console.error("notify", e));
   // deno-lint-ignore no-explicit-any
@@ -962,6 +1020,7 @@ Deno.serve(async (req) => {
     if (path === "status") return await status(body);
     if (path === "prompt") return await promptCheck(body, ip);
     if (path === "track") return await track(body, ip);
+    if (path === "proof") return await proofLink(body);
     if (path === "review") return await review(body, ip);
     if (path === "wa-intent") return await waIntent(body, ip);
     if (path === "info") { console.log(keyShape()); return json({ pay_online: secret().startsWith("sk_"), momo_prompt: secret().startsWith("sk_live_"), test_mode: secret().startsWith("sk_test_"), human_check: !!turnstileSecret() }); }

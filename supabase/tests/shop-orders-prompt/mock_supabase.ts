@@ -1,6 +1,6 @@
 // Tiny in-memory stand-in for the parts of supabase-js that shop-orders reviews use ("data->>key" columns too).
 export const tables: Record<string, any[]> = {};
-const col = (r: any, c: string) => { const m = c.match(/^(\w+)->>(\w+)$/); return m ? (r[m[1]]?.[m[2]] ?? null) : r[c]; };
+const col = (r: any, c: string) => { const p = c.split(/->>?/); return p.length > 1 ? (p.reduce((o: any, k) => o?.[k], r) ?? null) : r[c]; };
 class Q {
   filters: ((r: any) => boolean)[] = [];
   op = "select"; payload: any = null; head = false; countMode = false; returning = false;
@@ -50,4 +50,9 @@ class Q {
   then(ok: any, no: any) { return Promise.resolve(this.run()).then(ok, no); }
 }
 export const rpcs: Record<string, any> = {};
-export function createClient() { return { from: (t: string) => new Q(t), rpc: (n: string) => Promise.resolve({ data: rpcs[n], error: null }) }; }
+export const files: Record<string, { bytes: Uint8Array; type: string }> = {};
+const storage = { from: (b: string) => ({
+  upload: (f: string, bytes: Uint8Array, o: any) => { const k = `${b}/${f}`; if (files[k]) return Promise.resolve({ error: { message: "exists" } }); files[k] = { bytes, type: o?.contentType }; return Promise.resolve({ data: { path: f }, error: null }); },
+  createSignedUrl: (f: string, s: number) => Promise.resolve(files[`${b}/${f}`] ? { data: { signedUrl: `http://x/signed/${b}/${f}?s=${s}` }, error: null } : { data: null, error: { message: "nf" } }),
+}) };
+export function createClient() { return { from: (t: string) => new Q(t), rpc: (n: string) => Promise.resolve({ data: rpcs[n], error: null }), storage }; }

@@ -1,7 +1,7 @@
 // Checks MoMo prompt payments in shop-orders against an in-memory fake database and a fake Paystack.
 // Nothing real is touched. Run from this folder:
 //   deno run --allow-env --allow-read --import-map=import_map.json test.ts
-import { rpcs, tables } from "./mock_supabase.ts";
+import { files, rpcs, tables } from "./mock_supabase.ts";
 Deno.env.set("SUPABASE_URL", "http://x"); Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "k");
 Deno.env.set("PAYSTACK_SECRET_KEY", "sk_test_" + "x".repeat(40));
 let handler: (r: Request) => Promise<Response>;
@@ -171,6 +171,43 @@ r = await call("start", { items: base.items, customer: base.customer, pay: "shop
 t("pay at the shop still works", r.body.status === "placed", r);
 r = await call("prompt", { reference: r.body.reference });
 t("prompt check refuses orders that aren't prompt orders", r.status === 404, r);
+
+
+// 10. MoMo send with a screenshot of the payment
+const jpg = (seed: number) => { const b = new Uint8Array(3000); b.set([0xff, 0xd8, 0xff, 0xe0]); b[100] = seed; return "data:image/jpeg;base64," + btoa(String.fromCharCode(...b)); };
+r = await call("start", { items: base.items, customer: base.customer, pay: "momo", momo: {} });
+t("MoMo send needs a screenshot", r.status === 400 && /screenshot/.test(r.body.error), r);
+r = await call("start", { items: base.items, customer: base.customer, pay: "momo", momo: { proof: "data:image/jpeg;base64,aGVsbG8=" } });
+t("a broken picture is refused", r.status === 400, r);
+r = await call("start", { items: base.items, customer: base.customer, pay: "momo", momo: { proof: "data:text/html;base64,aGVsbG8=" } });
+t("something that isn't a picture is refused", r.status === 400, r);
+r = await call("start", { items: base.items, customer: base.customer, pay: "momo", momo: { proof: jpg(1), sender: "0551112222" } });
+const SR = r.body.reference;
+t("screenshot order placed", r.body.status === "placed", r);
+t("screenshot kept privately under the order number", !!files[`momo-proofs/${SR}.jpg`] && rec("web_order", SR)?.data.momo.proof === `${SR}.jpg`, rec("web_order", SR)?.data.momo);
+t("order keeps the screenshot's fingerprint, no typed ID needed", /^[0-9a-f]{64}$/.test(order(SR).customer.momo.proof_hash) && !order(SR).customer.momo.txid, order(SR).customer.momo);
+r = await call("start", { items: base.items, customer: { name: "Kofi", phone: "0201112233" }, pay: "momo", momo: { proof: jpg(1) } });
+t("same screenshot can't pay for a second order", r.status === 400 && /already been used/.test(r.body.error), r);
+r = await call("start", { items: base.items, customer: { name: "Esi", phone: "0261112233" }, pay: "momo", momo: { proof: jpg(2) } });
+t("a different screenshot is fine", r.body.status === "placed", r);
+await new Promise((ok) => setTimeout(ok, 20));
+t("staff alert mentions the screenshot", alerts.some((a) => a.includes("screenshot in the app")), alerts.slice(-1));
+// staff open the screenshot
+const sha = async (x: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x))), (b) => b.toString(16).padStart(2, "0")).join("");
+tables.devices = [{ id: "d1", key_hash: await sha("devkey"), revoked_at: null }, { id: "d2", key_hash: await sha("gone"), revoked_at: "2026-01-01" }];
+const later = new Date(Date.now() + 3600e3).toISOString();
+tables.sessions = [{ token_hash: await sha("tok"), role: "staff", device_id: "d1", expires_at: later },
+  { token_hash: await sha("old"), role: "staff", device_id: "d1", expires_at: "2026-01-01T00:00:00Z" }];
+r = await call("proof", { reference: SR, device_key: "devkey", session: "tok" });
+t("staff get a short-lived link to the screenshot", r.status === 200 && r.body.url.includes(`momo-proofs/${SR}.jpg`) && r.body.url.includes("s=600"), r);
+r = await call("proof", { reference: SR });
+t("no sign-in, no screenshot", r.status === 403, r);
+r = await call("proof", { reference: SR, device_key: "devkey", session: "old" });
+t("expired sign-in, no screenshot", r.status === 403, r);
+r = await call("proof", { reference: SR, device_key: "gone", session: "tok" });
+t("removed device, no screenshot", r.status === 403, r);
+r = await call("proof", { reference: R8 ?? "WEB000000000000", device_key: "devkey", session: "tok" });
+t("order without a screenshot says so", r.status === 404, r);
 
 // live key: prompts on
 Deno.env.set("PAYSTACK_SECRET_KEY", "sk_live_" + "y".repeat(40));
