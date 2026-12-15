@@ -25,7 +25,7 @@ const PAY_ONLINE_NOW = () => onlineAvailable && payChoice === "now";
 // it shows only with ?momotest in the address, so it can be tried with Paystack's test number.
 let promptOn = false, promptNet = "", promptPhone = "";
 // While the shop's Paystack key is the TEST key, online payments don't reach the shop, so checkout starts on
-// "Pay when I collect" (customers can still pick another way). Once the live key is saved this switches off by itself.
+// "Send MoMo" to the shop's number (customers can still pick another way). Once the live key is saved, MoMo prompts lead.
 let testKey = false;
 const PROMPT_NOW = () => promptOn && payChoice === "prompt";
 const NETWORKS = [["mtn", "MTN"], ["vod", "Telecel"], ["atl", "AirtelTigo"]];
@@ -42,9 +42,12 @@ const PAYING_LATER = () => !PAY_ONLINE_NOW() && !PAY_MOMO_NOW() && !PROMPT_NOW()
 function payOptions() {
   const o = [];
   if (promptOn) o.push(["prompt", "MoMo", "Approve on your phone"]);
-  if (onlineAvailable) o.push(["now", promptOn ? "Card" : "Pay now", promptOn ? "Visa or Mastercard" : "MoMo or card"]);
+  // Until MoMo prompts are on (live Paystack key), sending MoMo to the shop's number leads the checkout.
   if (momoSet() && !promptOn) o.push(["momo", onlineAvailable ? "Send MoMo" : "Pay now by MoMo", "Send to our MoMo number"]);
+  const card = onlineAvailable ? ["now", promptOn ? "Card" : "Pay now", promptOn ? "Visa or Mastercard" : "MoMo or card"] : null;
+  if (card && promptOn) o.push(card);
   o.push(["shop", delivering() ? "Pay on delivery" : "Pay when I collect", "Cash, MoMo or card"]);
+  if (card && !promptOn) o.push(card);
   if (!o.some(x => x[0] === payChoice)) payChoice = o[0][0];
   return o;
 }
@@ -2383,7 +2386,7 @@ const checkOnline = () => (DEMO ? Promise.resolve(params.has("pay"))
 checkOnline().then(v => {
   onlineAvailable = v;
   if (promptOn && payChoice === "now") payChoice = "prompt"; // MoMo prompt first, like delivery apps
-  if (testKey && payChoice === "now") payChoice = "shop"; // test key: pay at collection by default
+  if (!promptOn && payChoice === "now") payChoice = "momo"; // no MoMo prompts yet: lead with sending MoMo (falls back to the first option if no MoMo number is set)
   if (v) {
     $("#hero-text").innerHTML = heroLine(true);
   }
