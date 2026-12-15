@@ -771,7 +771,7 @@ function paySheet(method) {
     <p class="error" id="perr"></p>
     <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Confirm sale</button></div>`);
   const given = bg.querySelector("#given");
-  if (ringing && ringing.data.momo && method === "MoMo") bg.querySelector("#ref").value = ringing.data.momo.txid || ringing.data.reference || "";
+  if (ringing && ringing.data.momo && method === "MoMo") bg.querySelector("#ref").value = ringing.data.momo.txid || (ringing.data.momo.proof ? "MoMo screenshot checked" : ringing.data.reference || "");
   const showChange = () => {
     const c = given.value.trim() ? toCents(given.value) : t.total;
     bg.querySelector("#chg").textContent = c === null ? "" : c >= t.total ? "Change: " + moneyNice(c - t.total) : "Not enough cash";
