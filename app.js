@@ -252,6 +252,7 @@ const fillers = () => { const h = hset(); return h ? (Array.isArray(h.items) ? h
 const fPrice = f => toCents(f.price) ?? 0n, askPrice = f => toCents(f.price) === null;
 const ASK_WORDS = "price confirmed when we call";
 const nameList = l => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l.join("");
+const hWord = () => wordsOf((hset() || {}).box_words)[0] || "box"; // "box" or "basket", from the owner's setting
 const hamperOn = () => hset() && hamperBoxes().length && fillers().length;
 // A product at a size, without any bulk price.
 function baseFor(uid, size) {
@@ -1374,7 +1375,7 @@ function renderHamperCta() {
   const boxFrom = hamperBoxes().reduce((m, p) => { const c = minPrice(p); return m === null || c < m ? c : m; }, null);
   el.innerHTML = `<div class="hc-art" aria-hidden="true">${iconFor("gift", "gift")}</div>
     <div><span class="qc-kick">New · Build your own</span><h2>Make your own hamper</h2>
-      <p>Pick a box, fill it with treats and gifts, and we'll pack it beautifully for you. You see the price as you go${boxFrom !== null && from !== null ? `, from ${money(boxFrom + from + (toCents(hset().fee) ?? 0n))}` : ""}.</p></div>
+      <p>Pick a ${esc(hWord())}, fill it with treats and gifts, and we'll pack it beautifully for you. You see the price as you go${boxFrom !== null && from !== null ? `, from ${money(boxFrom + from + (toCents(hset().fee) ?? 0n))}` : ""}.</p></div>
     <button class="cta" type="button" id="hc-go">Start building</button>`;
   $("#hc-go").onclick = openHamper;
 }
@@ -1395,13 +1396,13 @@ function renderHamper() {
   $("#panel-title").textContent = "Build your hamper";
   $("#panel-body").innerHTML = `<div class="hb">
     <div class="hb-main">
-      <section class="co-sec"><h3><i>1</i>Choose your box</h3><div class="hb-boxes">${boxes.map(b => `<button type="button" class="hb-box${b.key === hb.box ? " on" : ""}" data-box="${esc(b.key)}" aria-pressed="${b.key === hb.box}">
+      <section class="co-sec"><h3><i>1</i>Choose your ${esc(hWord())}</h3><div class="hb-boxes">${boxes.map(b => `<button type="button" class="hb-box${b.key === hb.box ? " on" : ""}" data-box="${esc(b.key)}" aria-pressed="${b.key === hb.box}">
         <span class="hb-ph">${photoUrl(b.p.image) ? `<img src="${esc(photoUrl(b.p.image))}" alt="" loading="lazy">` : iconFor(b.p.name, b.p.category)}</span><b>${esc(b.p.name)}</b>${b.label ? `<small>${esc(b.label)}</small>` : ""}<span class="hb-pr">${money(b.price)}</span></button>`).join("")}</div></section>
       <section class="co-sec"><h3><i>2</i>Fill it</h3><p class="co-hint">Add as many of each as you like.</p><div class="hb-items">${fillers().map(f => { const q = hb.items[f.name] || 0; return `<div class="hb-it${q ? " on" : ""}"><span><b>${esc(f.name)}</b><small>${askPrice(f) ? "Price on call" : money(fPrice(f))}</small></span>
         ${q ? `<div class="stepper"><button type="button" data-fm="${esc(f.name)}" aria-label="One less ${esc(f.name)}">−</button><span>${q}</span><button type="button" data-fp="${esc(f.name)}" aria-label="One more ${esc(f.name)}">+</button></div>` : `<button type="button" class="btn sm ghost" data-fp="${esc(f.name)}">Add</button>`}</div>`; }).join("")}</div></section>
     </div>
     <aside class="hb-side co-sec"><h3>Your hamper</h3>
-      <div class="hb-sum">${box ? `<div><span>${esc(box.p.name)}${box.label ? ` (${esc(box.label)})` : ""}</span><span>${money(box.price)}</span></div>` : `<div class="muted"><span>No box chosen yet</span></div>`}
+      <div class="hb-sum">${box ? `<div><span>${esc(box.p.name)}${box.label ? ` (${esc(box.label)})` : ""}</span><span>${money(box.price)}</span></div>` : `<div class="muted"><span>No ${esc(hWord())} chosen yet</span></div>`}
         ${fillers().filter(f => hb.items[f.name]).map(f => `<div><span>${hb.items[f.name]} × ${esc(f.name)}</span><span>${askPrice(f) ? "On call" : money(fPrice(f) * BigInt(hb.items[f.name]))}</span></div>`).join("")}
         ${fee > 0n ? `<div><span>Packing and ribbon</span><span>${money(fee)}</span></div>` : ""}</div>
       <div class="totals"><div class="grand"><span>Hamper price${asked.length ? " so far" : ""}</span><span>${money(total)}</span></div>${asked.length ? `<p class="ask-note">Plus ${esc(nameList(asked))}: ${ASK_WORDS}.</p>` : ""}</div>
@@ -1409,7 +1410,7 @@ function renderHamper() {
       <p class="err" id="hb-err"></p>
       <button class="btn" id="hb-add" type="button">${TROLLEY}Add to cart · ${money(total * BigInt(hb.qty))}</button>
       <button class="btn ghost" data-close type="button">Cancel</button></aside>
-    <div class="hb-bar" id="hb-bar"><span><small>${box ? `${esc(box.p.name)}${picked ? ` + ${picked} ${picked === 1 ? "item" : "items"}` : ""}` : "Choose a box to start"}</small><b>${money(total * BigInt(hb.qty))}${asked.length ? " +" : ""}</b><em id="hb-err2"></em></span>
+    <div class="hb-bar" id="hb-bar"><span><small>${box ? `${esc(box.p.name)}${picked ? ` + ${picked} ${picked === 1 ? "item" : "items"}` : ""}` : `Choose a ${esc(hWord())} to start`}</small><b>${money(total * BigInt(hb.qty))}${asked.length ? " +" : ""}</b><em id="hb-err2"></em></span>
       <button class="btn" id="hb-add2" type="button">${TROLLEY}Add to cart</button></div></div>`;
   wirePanel();
   const body = $("#panel-body");
@@ -1419,7 +1420,7 @@ function renderHamper() {
   $("#hq-m").onclick = () => { hb.qty = Math.max(1, hb.qty - 1); renderHamper(); };
   $("#hq-p").onclick = () => { hb.qty = Math.min(50, hb.qty + 1); renderHamper(); };
   const add = errEl => {
-    if (!box) return (errEl.textContent = "Please choose a box first.");
+    if (!box) return (errEl.textContent = `Please choose a ${hWord()} first.`);
     if (!parts) return (errEl.textContent = "Please add at least one item to fill your hamper.");
     const id = "hamper#" + Date.now().toString(36);
     hampers[id] = { box: hb.box, items: { ...hb.items } }; saveHampers();
