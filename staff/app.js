@@ -1398,7 +1398,8 @@ const SUGGESTED_AREAS = ["Accra Central 25", "Osu 30", "Labone 30", "Cantonments
 /* ------------------------------------------------------------ gifts, hampers and bulk prices (owner only)
    Stored as the "extras" setting. The website and the shop-orders server both price orders from it:
      gift: {on, wrap_fee}                                 gift wrap at checkout (the card message is always free)
-     hamper: {on, fee, box_words, items:[{name, price}]}  build-your-own hamper: a box from the shop + these fillers + packing fee
+     hamper: {on, fee, box_words, items:[{name, price}], baskets?:[{name, image, sizes:[{name, price}]}]}
+                                                         build-your-own hamper: a basket (or, with no baskets, a box from the shop) + fillers + packing fee
      bulk: {on, words, tiers:[{min, off}]}                 off% per piece when a customer buys min+ of one product
      inside: {product uid: ["item", ...]}                 what's inside each ready-made hamper, listed on the website
    Until the owner saves, the suggested values below apply (the same ones the website uses). */
@@ -1414,12 +1415,16 @@ function extrasSummary() {
   const x = extrasSetting(), out = [];
   out.push(x.gift?.on ? `Gift wrap ${CURRENCY} ${x.gift.wrap_fee}` : "Gift wrap off");
   const n = (x.hamper?.items || []).length;
+  const bk = hamperBaskets(x), bkOpen = bk.reduce((k, b) => k + b.sizes.filter(z => !z.price).length, 0);
+  if (x.hamper?.on && bk.length) out.push(`Hamper baskets: ${bk.map(b => b.name).join(", ")}${bkOpen ? `, ${bkOpen} sizes still without a price` : ""}`);
   out.push(!x.hamper?.on ? "Hamper builder off" : n ? `Hamper builder on, ${n} items to choose from${(k => k ? `, ${k} still without a price` : "")((x.hamper?.items || []).filter(i => !i.price).length)}` : "Hamper builder: add items to switch it on");
   const ready = Object.values(x.inside || {}).filter(l => Array.isArray(l) && l.length).length;
   if (ready) out.push(`${ready} ready-made hamper${ready > 1 ? "s" : ""} show what's inside`);
   out.push(x.bulk?.on && (x.bulk.tiers || []).length ? `Bulk prices: ${(x.bulk.tiers || []).map(t => `${t.min}+ ${t.off}% off`).join(", ")}` : "Bulk prices off");
   return out.join(". ") + (setting("extras", null) ? "." : ". (Suggested settings, not saved yet.)");
 }
+// The owner's hamper baskets (extras.hamper.baskets): when set, customers pick one of these, in a size, instead of a box.
+const hamperBaskets = x => (Array.isArray(x.hamper?.baskets) ? x.hamper.baskets : []).filter(b => b && b.name && Array.isArray(b.sizes));
 // Ready-made hampers and packages: products whose category or name says hamper or package.
 const readyHampers = () => products().filter(p => /hamper|package/i.test(`${p.data.name} ${p.data.category || ""}`));
 function extrasSheet() {
@@ -1432,7 +1437,9 @@ function extrasSheet() {
     <h3 style="margin:18px 0 4px">Build-your-own hamper</h3>
     <label class="check"><input type="checkbox" id="h-on" ${x.hamper?.on ? "checked" : ""}> Show "Make your own hamper" on the website</label>
     <label>Packing fee per hamper (${CURRENCY})</label><input id="h-fee" inputmode="decimal" value="${esc(x.hamper?.fee || "")}">
-    <label>Boxes customers can choose: categories containing</label><input id="h-box" value="${esc(x.hamper?.box_words || "")}" placeholder="box">
+    ${hamperBaskets(x).length ? `<div class="muted" style="font-size:13px;margin-top:6px">Customers choose one of these baskets. Type a price for each size, or leave it empty to confirm it by phone ("Price on call" on the website).</div>
+    ${hamperBaskets(x).map((bk, i) => bk.sizes.map((z, j) => `<label>${esc(bk.name)}, ${esc(z.name)} (${CURRENCY})</label><input data-bk="${i}:${j}" inputmode="decimal" placeholder="Price on call" value="${esc(z.price || "")}">`).join("")).join("")}`
+    : `<label>Boxes customers can choose: categories containing</label><input id="h-box" value="${esc(x.hamper?.box_words || "")}" placeholder="box">`}
     <label>Things to put inside, one per line with the price (leave the price off to confirm it by phone)</label><textarea id="h-items" rows="7" placeholder="Ferrero Rocher (16 pcs) 120\nRed wine 150">${esc((x.hamper?.items || []).map(i => `${i.name}${i.price ? " " + i.price : ""}`).join("\n"))}</textarea>
     <button type="button" class="btn ghost wide" id="h-sug" style="margin-top:8px">Fill in suggested items</button>
     <div class="muted" style="font-size:13px;margin-top:6px">Only list things you keep in stock. Suggested prices are guesses: change them to yours. The builder appears once there is at least one item.</div>
@@ -1465,6 +1472,13 @@ function extrasSheet() {
       items.push({ name, price: m && m[1].trim() ? fixed(toCents(m[2])) : "" });
     }
     if (items.length > 60) return err("Please keep the hamper list to 60 items or fewer.");
+    const baskets = hamperBaskets(x).map(bk => ({ ...bk, sizes: bk.sizes.map(z => ({ ...z })) }));
+    for (const t of bg.querySelectorAll("[data-bk]")) {
+      const [i, j] = t.dataset.bk.split(":").map(Number), v = t.value.trim();
+      const c = v ? toCents(v.replace(/^(GHS|GH₵|₵)\s*/i, "")) : null;
+      if (v && c === null) return err(`Type the price for ${baskets[i].name}, ${baskets[i].sizes[j].name} as a number, like 40, or leave it empty.`);
+      baskets[i].sizes[j].price = c === null ? "" : fixed(c);
+    }
     const tiers = [];
     for (const raw of $s("#b-tiers").value.split("\n")) {
       const line = raw.trim(); if (!line) continue;
@@ -1485,7 +1499,7 @@ function extrasSheet() {
     const value = { ...(kept && typeof kept === "object" ? kept : {}),
       inside: ins,
       gift: { on: $s("#g-on").checked, wrap_fee: wrap ?? "0.00" },
-      hamper: { on: $s("#h-on").checked, fee: hfee, box_words: $s("#h-box").value.trim().slice(0, 80), items },
+      hamper: { on: $s("#h-on").checked, fee: hfee, box_words: $s("#h-box") ? $s("#h-box").value.trim().slice(0, 80) : (x.hamper?.box_words || "box"), items, ...(baskets.length ? { baskets } : {}) },
       bulk: { on: $s("#b-on").checked, words: $s("#b-words").value.trim().slice(0, 80), tiers },
     };
     const rec = { kind: "setting", uid: "extras", updated_at: nowUtc(), device: S.device, data: { value } };
