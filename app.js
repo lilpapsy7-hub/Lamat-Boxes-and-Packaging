@@ -11,7 +11,7 @@ const ONLINE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSI
 const CURRENCY = "GHS";
 // The main web address and the shop's address, used for Google when the staff app has none saved. Change SITE when the shop gets its own .com.
 const SITE = "https://lamatboxesanddecor.com";
-const SHOP_ADDRESS = "Tema Newtown, opposite Bellas Cafe and Lounge";
+const SHOP_ADDRESS = "Tema Newtown, opposite Bella's Cafe and Lounge";
 const SHOP_INSTAGRAM = "lamatboxes"; // instagram.com/lamatboxes, used when the staff app has no Instagram saved
 // Online payment switches on by itself once the Paystack secret key is saved in Supabase.
 // Customers can then choose to pay now (MoMo/card through Paystack) or pay when they collect.
@@ -24,6 +24,9 @@ const PAY_ONLINE_NOW = () => onlineAvailable && payChoice === "now";
 // to that phone and they approve it with their MoMo PIN. Switched on by the shop's LIVE Paystack key. On the test key
 // it shows only with ?momotest in the address, so it can be tried with Paystack's test number.
 let promptOn = false, promptNet = "", promptPhone = "";
+// While the shop's Paystack key is the TEST key, online payments don't reach the shop, so checkout starts on
+// "Pay when I collect" (customers can still pick another way). Once the live key is saved this switches off by itself.
+let testKey = false;
 const PROMPT_NOW = () => promptOn && payChoice === "prompt";
 const NETWORKS = [["mtn", "MTN"], ["vod", "Telecel"], ["atl", "AirtelTigo"]];
 const netName = code => (NETWORKS.find(n => n[0] === code) || [, ""])[1];
@@ -616,7 +619,7 @@ function card(p) {
       ${sizes.length > 1 ? `<span class="badge">${sizes.length} ${optWord(p)}s</span>` : ""}${inBasket ? `<span class="badge in">${inBasket} in cart</span>` : ""}</a>
     <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>${rateLine(p.uid, true)}${insideOf(p).length ? `<a class="inside-hint" href="${productPath(p)}" data-open="${esc(p.uid)}">${insideOf(p).length} items inside · see list</a>` : ""}${tiers.length ? `<div class="bulk-hint">Buy ${tiers[0].min}+, save ${tiers[0].off}%</div>` : ""}
     ${sizes.length ? `<div class="price">${pricesDiffer(sizes) ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
-      ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="${optWord(p) === "option" ? "Option" : "Size"} for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${money(toCents(s.price))}</option>`).join("")}</select>`
+      ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="${optWord(p) === "option" ? "Option" : "Size"} for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${pricesDiffer(sizes) ? ` · ${money(toCents(s.price))}` : ""}</option>`).join("")}</select>`
         : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select><div class="one-size">${esc(sizes[0].name)}</div>`}
       <button class="add" data-add="${esc(p.uid)}">${plus}Add to cart</button>`
     : `<div class="price">${money(toCents(p.price))}</div>
@@ -709,7 +712,7 @@ function renderBasket() {
     $("#panel-body").innerHTML = `<div class="cart-top"><span>${n} item${n === 1 ? "" : "s"}</span><button type="button" class="cart-clear" id="cart-clear">${bin}Clear cart</button></div>`
       + ls.map(l => { const img = photoUrl(l.p.image), nx = l.hamper ? null : bulkTiers(l.p).find(t => t.min > pieces(l.p.uid)); return `<div class="cline${l.hamper ? " hamper" : ""}">
         <span class="cl-ph">${l.hamper ? iconFor("hamper", "gift") : img ? `<img src="${esc(img)}" alt="" loading="lazy">` : iconFor(l.p.name, l.p.category)}</span>
-        <div class="cl-tx"><b>${esc(l.hamper ? "Custom hamper" : l.p.name)}</b>${l.hamper ? `<small>${esc(l.hamper.box.label)}, with ${esc(hamperText(l.hamper))}${l.hamper.fee > 0n ? `, packed for ${money(l.hamper.fee)}` : ""}</small>${l.hamper.ask.length ? `<small class="ask-note">${esc(nameList(l.hamper.ask))}: ${ASK_WORDS}</small>` : ""}` : ""}${l.size ? `<small>${optWord(l.p) === "option" ? "Option" : "Size"}: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each${l.off ? ` <s>${money(l.base)}</s> <em class="bulk-on">Bulk ${l.off}% off</em>` : ""}</small>
+        <div class="cl-tx"><b>${esc(l.hamper ? "Custom hamper" : l.p.name)}</b>${l.hamper ? `<small>${esc(l.hamper.box.label)}, with ${esc(hamperText(l.hamper))}${l.hamper.fee > 0n ? `, packed for ${money(l.hamper.fee)}` : ""}</small>${l.hamper.ask.length ? `<small class="ask-note">${esc(nameList(l.hamper.ask))}: ${ASK_WORDS}</small>` : ""}` : ""}${l.size && l.p && sizesOf(l.p).length > 1 ? `<small>${optWord(l.p) === "option" ? "Option" : "Size"}: ${esc(l.size)}</small>` : ""}<small>${money(l.price)} each${l.off ? ` <s>${money(l.base)}</s> <em class="bulk-on">Bulk ${l.off}% off</em>` : ""}</small>
           ${nx && pieces(l.p.uid) >= nx.min / 5 ? `<small class="bulk-nudge">Add ${nx.min - pieces(l.p.uid)} more to save ${nx.off}% on every piece</small>` : ""}
           <div class="cl-row"><div class="stepper"><button data-m="${esc(l.key)}" aria-label="One less">−</button><span>${l.qty}</span><button data-p="${esc(l.key)}" aria-label="One more">+</button></div>
           <button type="button" class="cl-rm" data-rm="${esc(l.key)}">Remove</button></div></div>
@@ -1337,7 +1340,7 @@ function renderWish() {
     : `<p class="muted wl-note">Saved on this device. Add them to your cart when you're ready.</p>` + list.map(p => {
       const img = photoUrl(p.image), sz = sizesOf(p);
       return `<div class="cline wl"><a class="cl-ph" href="${productPath(p)}" data-open="${esc(p.uid)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : iconFor(p.name, p.category)}</a>
-        <div class="cl-tx"><a class="wl-name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a><small>${sz.length > 1 ? "from " : ""}${money(minPrice(p))}${p.category ? ` · ${esc(p.category)}` : ""}</small>
+        <div class="cl-tx"><a class="wl-name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a><small>${pricesDiffer(sz) ? "from " : ""}${money(minPrice(p))}${p.category ? ` · ${esc(p.category)}` : ""}</small>
           <div class="cl-row">${sz.length > 1 ? `<a class="btn sm" href="${productPath(p)}" data-open="${esc(p.uid)}">Choose size</a>` : `<button type="button" class="btn sm" data-wadd="${esc(p.uid)}">${TROLLEY}Add to cart</button>`}
           <button type="button" class="cl-rm" data-wrm="${esc(p.uid)}">Remove</button></div></div></div>`;
     }).join("") + `<button class="btn ghost" data-close>Keep shopping</button>`;
@@ -1862,7 +1865,7 @@ function renderHero() {
   for (const p of withPhoto) if (pick.length < 3 && !pick.includes(p)) pick.push(p);
   const price = p => { const sz = sizesOf(p); return money(sz.length ? sz.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sz[0].price)) : toCents(p.price)); };
   $("#hero-art").innerHTML = pick.length ? `<div class="ha-glow"></div><div class="ha-ring"></div>
-    ${pick.map((p, i) => `<figure class="ha ha${i + 1}"><img src="${esc(photoUrl(p.image))}" alt="" loading="${i ? "lazy" : "eager"}"><figcaption><b>${esc(p.name)}</b><span>${sizesOf(p).length > 1 ? "from " : ""}${price(p)}</span></figcaption></figure>`).join("")}
+    ${pick.map((p, i) => `<figure class="ha ha${i + 1}"><img src="${esc(photoUrl(p.image))}" alt="" loading="${i ? "lazy" : "eager"}"><figcaption><b>${esc(p.name)}</b><span>${pricesDiffer(sizesOf(p)) ? "from " : ""}${price(p)}</span></figcaption></figure>`).join("")}
 `
     : `<div class="disc"></div><img class="boxes" src="img/boxes.webp" alt=""><img class="bag" src="img/bag.webp" alt="">`;
   $("#hero-art").classList.toggle("photos", !!pick.length);
@@ -1871,7 +1874,7 @@ function renderHero() {
   // The moving strip: a photo of each product and setup with its name and price; tap one to open it.
   const star = `<i aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.6 5 2.4 8.4 10.5 10.5C14.4 14.1 12.6 17.5 12 22.5 11.4 17.5 9.6 14.1 1.5 12 9.6 9.9 11.4 6.5 12 1.5z"/></svg></i>`;
   const items = [
-    ...catalog.products.filter(p => photoUrl(p.image)).map(p => ({ html: (attrs) => `<a class="tk-item" href="${esc(productPath(p))}" data-open="${esc(p.uid)}"${attrs}><img src="${esc(photoUrl(p.image))}" alt="" loading="lazy"><span><b>${esc(p.name)}</b><em>${sizesOf(p).length > 1 ? "<small>from</small> " : ""}${price(p)}</em></span></a>` })),
+    ...catalog.products.filter(p => photoUrl(p.image)).map(p => ({ html: (attrs) => `<a class="tk-item" href="${esc(productPath(p))}" data-open="${esc(p.uid)}"${attrs}><img src="${esc(photoUrl(p.image))}" alt="" loading="lazy"><span><b>${esc(p.name)}</b><em>${pricesDiffer(sizesOf(p)) ? "<small>from</small> " : ""}${price(p)}</em></span></a>` })),
     ...bookTypes().map((t, i) => ({ t, i })).filter(x => setupImg(x.t)).map(({ t, i }) => ({ html: (attrs) => `<button type="button" class="tk-item" data-book="${i}"${attrs}><img src="${esc(setupImg(t))}" alt="" loading="lazy"><span><b>${esc(t.name)}</b><em>${setupPrice(t)}</em></span></button>` }))];
   const strip = $("#ticker");
   if (items.length) {
@@ -1936,7 +1939,7 @@ function renderSuggest() {
   sgIndex = -1;
   box.innerHTML = sgItems.length ? sgItems.map((x, n) => x.kind === "p"
       ? `<button type="button" class="sg" data-n="${n}"><span class="sg-ph">${photoUrl(x.p.image) ? `<img src="${esc(photoUrl(x.p.image))}" alt="">` : iconFor(x.p.name, x.p.category)}</span>
-          <span class="sg-tx"><b>${hl(x.p.name, q)}</b><small>${esc(x.p.category || "Product")}${sizesOf(x.p).length > 1 ? ` · ${sizesOf(x.p).length} sizes` : ""}</small></span><span class="sg-pr">${sizesOf(x.p).length > 1 ? "<small>from</small> " : ""}${money(minPrice(x.p))}</span></button>`
+          <span class="sg-tx"><b>${hl(x.p.name, q)}</b><small>${esc(x.p.category || "Product")}${sizesOf(x.p).length > 1 ? ` · ${sizesOf(x.p).length} sizes` : ""}</small></span><span class="sg-pr">${pricesDiffer(sizesOf(x.p)) ? "<small>from</small> " : ""}${money(minPrice(x.p))}</span></button>`
       : `<button type="button" class="sg" data-n="${n}"><span class="sg-ph sg-bk">✦</span><span class="sg-tx"><b>${hl(x.t.name, q)}</b><small>Book a ${esc((x.t.group || "decor").toLowerCase())} setup</small></span><span class="sg-pr">${x.t.from ? "<small>from</small> " : ""}${money(toCents(x.t.price))}</span></button>`).join("")
       + (total > prods.length ? `<button type="button" class="sg-all" data-all>See all ${total} results</button>` : "")
     : `<div class="sg-none">No products match “${esc(q)}”. Try <button type="button" data-try="bag">bag</button>, <button type="button" data-try="box">box</button> or <button type="button" data-try="hamper">hamper</button>.</div>`;
@@ -2172,7 +2175,7 @@ function botHead() {
 function botRender() {
   const box = $("#bot-msgs");
   box.innerHTML = botLog.map(m => m.me ? `<div class="bm me">${esc(m.text)}</div>` : m.sys ? `<div class="bm-sys">${m.text}</div>` : m.staff != null ? `<div class="bm staff"><small>${esc(m.staff || "Lamat team")}</small>${esc(m.text)}</div>` : `<div class="bm bot-said${m.typing ? " typing" : ""}">${m.text}
-    ${(m.items || []).map(p => `<button class="bm-item" data-uid="${esc(p.uid)}">${photoUrl(p.image) ? `<img src="${esc(photoUrl(p.image))}" alt="">` : `<span class="ic">${iconFor(p.name, p.category)}</span>`}<span><b>${esc(p.name)}</b><small>${sizesOf(p).length > 1 ? "from " : ""}${money(minPrice(p))}</small></span><i>View</i></button>`).join("")}
+    ${(m.items || []).map(p => `<button class="bm-item" data-uid="${esc(p.uid)}">${photoUrl(p.image) ? `<img src="${esc(photoUrl(p.image))}" alt="">` : `<span class="ic">${iconFor(p.name, p.category)}</span>`}<span><b>${esc(p.name)}</b><small>${pricesDiffer(sizesOf(p)) ? "from " : ""}${money(minPrice(p))}</small></span><i>View</i></button>`).join("")}
     ${(m.setups || []).map(i => { const t = bookTypes()[i]; return t ? `<button class="bm-item" data-book="${i}"><span class="ic bk">✦</span><span><b>${esc(t.name)}</b><small>${setupPrice(t).replace(/<[^>]+>/g, "")}</small></span><i>Book</i></button>` : ""; }).join("")}
     ${m.wa != null && m.wa !== "" && waNumber() && !m.handoff ? `<a class="bm-wa" href="${esc(botWa(m.wa))}" target="_blank" rel="noopener">${WA_ICON()}Chat with us on WhatsApp</a>` : ""}
     ${m.handoff ? `<div class="bm-hand">${live ? "" : `<button class="bm-live" data-live>${LIVE_IC}Chat live with our team here</button>`}${waNumber() ? `<a class="bm-wa" href="${esc(botWa(m.wa || botSummary()))}" target="_blank" rel="noopener">${WA_ICON()}Continue on WhatsApp</a>` : ""}</div>` : ""}</div>`).join("")
@@ -2345,11 +2348,13 @@ wirePanel();
 const checkOnline = () => (DEMO ? Promise.resolve(params.has("pay"))
   : call("functions/v1/shop-orders/info").then(r => {
     promptOn = !!r.momo_prompt || (!!r.pay_online && params.has("momotest"));
+    testKey = !!r.test_mode && !params.has("momotest") && !params.has("paytest");
     return !!r.pay_online;
   }).catch(() => false));
 checkOnline().then(v => {
   onlineAvailable = v;
   if (promptOn && payChoice === "now") payChoice = "prompt"; // MoMo prompt first, like delivery apps
+  if (testKey && payChoice === "now") payChoice = "shop"; // test key: pay at collection by default
   if (v) {
     $("#hero-text").innerHTML = "Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. Pay securely online with <b>MoMo</b> or <b>card</b>, or pay when you collect.";
   }

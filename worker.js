@@ -40,7 +40,8 @@ async function productPage(req, url, id, env) {
   if (!p) return Response.redirect(new URL("/", url).toString(), 302);
   const canon = pathOf(p);
   if (url.pathname !== canon) return Response.redirect(new URL(canon + url.search, url).toString(), 301);
-  const shop = cat.shop_name || "Lamat Boxes and Decor", link = url.origin + canon;
+  // The staff app keeps the name in capitals; product pages use the shop's normal spelling.
+  const raw = String(cat.shop_name || "").trim(), shop = !raw || raw === raw.toUpperCase() ? "Lamat Boxes and Decor" : raw, link = url.origin + canon;
   const sz = sizesOf(p), prices = (sz.length ? sz.map(s => cents(s.price)) : [cents(p.price)]).filter(c => c !== null);
   const low = prices.length ? Math.min(...prices) : 0, high = prices.length ? Math.max(...prices) : 0;
   const img = photo(p.image_full) || photo(p.image), desc = blurb(p, shop, insideOf(cat, p));
@@ -68,7 +69,7 @@ async function productPage(req, url, id, env) {
     .on("title", { element: e => e.setInnerContent(title) })
     .on('meta[name="description"]', meta(0, desc))
     .on('meta[property="og:type"]', meta(0, "product"))
-    .on('meta[property="og:title"]', meta(0, `${p.name} · GHS ${ghs(low)}${sz.length > 1 ? "+" : ""}`))
+    .on('meta[property="og:title"]', meta(0, `${p.name} · GHS ${ghs(low)}${high > low ? "+" : ""}`))
     .on('meta[property="og:description"]', meta(0, desc))
     .on('link[rel="canonical"]', { element: e => e.setAttribute("href", link) })
     .on('meta[property="og:url"]', meta(0, link))
