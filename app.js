@@ -43,7 +43,7 @@ function payOptions() {
   const o = [];
   if (promptOn) o.push(["prompt", "MoMo", "Approve on your phone"]);
   // Until MoMo prompts are on (live Paystack key), sending MoMo to the shop's number leads the checkout.
-  if (momoSet() && !promptOn) o.push(["momo", onlineAvailable ? "Send MoMo" : "Pay now by MoMo", "Send to our MoMo number"]);
+  if (momoSet() && !promptOn) o.push(["momo", "Send MoMo", "Send to our MoMo number"]);
   const card = onlineAvailable ? ["now", promptOn ? "Card" : "Pay now", promptOn ? "Visa or Mastercard" : "MoMo or card"] : null;
   if (card && promptOn) o.push(card);
   o.push(["shop", delivering() ? "Pay on delivery" : "Pay when I collect", "Cash, MoMo or card"]);
@@ -2381,7 +2381,7 @@ const checkOnline = () => (DEMO ? Promise.resolve(params.has("pay"))
   : call("functions/v1/shop-orders/info").then(r => {
     promptOn = !!r.momo_prompt || (!!r.pay_online && params.has("momotest"));
     testKey = !!r.test_mode && !params.has("momotest") && !params.has("paytest");
-    return !!r.pay_online;
+    return !!r.pay_online && !testKey; // test key: no Paystack "Pay now" for customers, since no real money can come in
   }).catch(() => false));
 checkOnline().then(v => {
   onlineAvailable = v;
