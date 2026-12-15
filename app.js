@@ -66,6 +66,12 @@ function deliveryFee() { // cents, or null when an area still has to be chosen
 const BASKET_KEY = "shopweb.basket.v1";
 const DETAILS_KEY = "shopweb.details.v1";
 const params = new URLSearchParams(location.search);
+// Christmas (1 to 25 December, or ?xmas to preview): hampers lead the banner and the greeting bar.
+const xmasOn = () => { const d = new Date(); return !params.has("offseason") && (params.has("xmas") || (d.getMonth() === 11 && d.getDate() <= 25)); };
+const hamperCat = () => (typeof catalog !== "undefined" && catalog.products ? categories() : []).find(c => /hamper/i.test(c)) || "";
+const heroLine = online => xmasOn()
+  ? `Ready-made hampers, build-your-own hampers, gift boxes and party decor for everyone on your list. ${online ? "Pay securely online with <b>MoMo</b> or <b>card</b>, or pay when you collect." : "Pay with <b>MoMo</b>, <b>card</b> or <b>cash</b>."}`
+  : `Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. ${online ? "Pay securely online with <b>MoMo</b> or <b>card</b>, or pay when you collect." : "Order online and pay with <b>MoMo</b>, <b>card</b> or <b>cash</b>."}`;
 const DEMO = params.has("demo");
 
 const LOGO = `<img class="mark" src="img/lamat-mark.webp" alt="" width="40" height="40">`;
@@ -1267,6 +1273,7 @@ function renderProduct() {
           <li>${BX_IC.check}<span><b>Pay your way</b>MoMo, card or cash</span></li>
           <li>${BX_IC.palette}<span><b>Make it yours</b>Ask us about printing your logo or message</span></li></ul>
         <div class="pp-acts"><button type="button" class="pp-share pp-wish${wished(p.uid) ? " on" : ""}" id="pp-wish" aria-pressed="${wished(p.uid)}">${HEART(wished(p.uid))}${wished(p.uid) ? "Saved" : "Save"}</button><button type="button" class="pp-share" id="pp-share">${SHARE_IC}Share</button>
+          <a class="pp-share" href="${esc(`https://wa.me/?text=${encodeURIComponent(`${p.name} from ${catalog.shop_name && catalog.shop_name !== catalog.shop_name.toUpperCase() ? catalog.shop_name : "Lamat Boxes and Decor"}: ${location.origin}${productPath(p).replace("?demo", "")}`)}`)}" target="_blank" rel="noopener">${WA_ICON()}Send on WhatsApp</a>
           ${waNumber() ? `<a class="pp-share" href="${esc(waLink(`Hello, I have a question about ${p.name}: ${location.origin}${productPath(p).replace("?demo", "")}`))}" target="_blank" rel="noopener">${WA_ICON()}Ask on WhatsApp</a>` : ""}</div>
         <section class="pp-about"><h2>About this product</h2><p>${esc(productBlurb(p))}</p></section>
       </div>
@@ -1860,7 +1867,9 @@ function addressAssist(el) {
 /* ------------------------------------------------------------ hero: real product photos and a ticker of what we sell */
 function renderHero() {
   const withPhoto = catalog.products.filter(p => photoUrl(p.image));
-  const pick = [], cats = new Set();
+  const pick = [], cats = new Set(), hc = xmasOn() ? hamperCat() : "";
+  if (hc) for (const p of withPhoto) if (p.category === hc && pick.length < 3) pick.push(p);
+  if (pick.length) cats.add(hc);
   for (const p of withPhoto) if (!cats.has(p.category || "") && pick.length < 3) { cats.add(p.category || ""); pick.push(p); }
   for (const p of withPhoto) if (pick.length < 3 && !pick.includes(p)) pick.push(p);
   const price = p => { const sz = sizesOf(p); return money(sz.length ? sz.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sz[0].price)) : toCents(p.price)); };
@@ -1869,6 +1878,14 @@ function renderHero() {
 `
     : `<div class="disc"></div><img class="boxes" src="img/boxes.webp" alt=""><img class="bag" src="img/bag.webp" alt="">`;
   $("#hero-art").classList.toggle("photos", !!pick.length);
+  if (hc) {
+    $(".hero-eyebrow").textContent = "Christmas hampers · Gifts · Decor";
+    $(".hero-copy h1").innerHTML = "Christmas hampers, <em>beautifully done.</em>";
+    $("#hero-text").innerHTML = heroLine(onlineAvailable);
+    const cta = $(".hero-actions .cta:not(.alt)");
+    cta.textContent = "Shop hampers";
+    cta.onclick = e => { e.preventDefault(); showCategory(hc); };
+  }
   const trust = ["Custom branding", deliveryOn() ? "Delivery available" : "Gift-ready packing", "MoMo, card or cash"];
   $("#hero-trust").innerHTML = trust.map(t => `<li>${esc(t)}</li>`).join("");
   // The moving strip: a photo of each product and setup with its name and price; tap one to open it.
@@ -2246,7 +2263,8 @@ function festive() {
   document.body.classList.add("festive");
   const xmas = m === 11 && day <= 25;
   const bar = document.createElement("div"); bar.className = "fest-bar";
-  bar.innerHTML = `<div class="wrap"><span class="fb-star" aria-hidden="true">✦</span><span>${xmas ? "Merry Christmas from Lamat!<span class=\"fb-more\"> Festive hampers, gift boxes and party decor are ready for the season.</span>" : "Happy New Year from Lamat!<span class=\"fb-more\"> Start the year with gifts and decor that impress.</span>"}</span><a href="#products">Shop the season →</a></div>`;
+  bar.innerHTML = `<div class="wrap"><span class="fb-star" aria-hidden="true">✦</span><span>${xmas ? "Christmas hampers are taking orders now.<span class=\"fb-more\"> Order early to get the delivery day you want.</span>" : "Happy New Year from Lamat!<span class=\"fb-more\"> Start the year with gifts and decor that impress.</span>"}</span><a href="#products">${xmas ? "Shop hampers" : "Shop the season"} →</a></div>`;
+  if (xmas) bar.querySelector("a").onclick = e => { const hc = hamperCat(); if (hc) { e.preventDefault(); showCategory(hc); } };
   document.body.prepend(bar);
   const lights = document.createElement("div"); lights.className = "fest-lights"; lights.setAttribute("aria-hidden", "true");
   lights.innerHTML = Array.from({ length: 40 }, (_, i) => `<i style="--d:${(i % 5) * .35}s"></i>`).join("");
@@ -2356,7 +2374,7 @@ checkOnline().then(v => {
   if (promptOn && payChoice === "now") payChoice = "prompt"; // MoMo prompt first, like delivery apps
   if (testKey && payChoice === "now") payChoice = "shop"; // test key: pay at collection by default
   if (v) {
-    $("#hero-text").innerHTML = "Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. Pay securely online with <b>MoMo</b> or <b>card</b>, or pay when you collect.";
+    $("#hero-text").innerHTML = heroLine(true);
   }
 });
 loadCatalog().then(() => {
