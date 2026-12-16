@@ -98,6 +98,33 @@ const heroLine = online => xmasOn()
   : `Custom paper bags, gift boxes, luxury hampers and decor setups for your brand and every celebration. ${online ? "Pay securely online with <b>MoMo</b> or <b>card</b>, or pay when you collect." : "Order online and pay with <b>MoMo</b>, <b>card</b> or <b>cash</b>."}`;
 const DEMO = params.has("demo");
 
+/* ------------------------------------------------------------ visit counting
+   Counts what visitors look at, without cookies or personal details: a random code that lives only while this tab
+   is open, the step (looked at a product, added to cart...), and on the first page where they came from. The
+   shop's own address passes it on, adding only the country. Each step is sent once per tab. Not sent in the demo,
+   by automated browsers, or from the shop staff's phones (the staff app switches it off there). Only an order,
+   booking or chat the visitor sends themselves is linked to their visit, so staff see what that customer looked at. */
+const visitTab = (() => {
+  try {
+    let t = sessionStorage.getItem("shopweb.tab");
+    if (!/^[0-9a-f]{16}$/.test(t || "")) { t = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, "0")).join(""); sessionStorage.setItem("shopweb.tab", t); }
+    return t;
+  } catch { return ""; }
+})();
+const visitSent = new Set();
+function visitSeen(ev, extra = {}) {
+  try {
+    if (DEMO || !visitTab || navigator.webdriver || localStorage.getItem("shopweb.noTrack") || location.hostname === "localhost") return;
+    const key = ev + ":" + (extra.item || extra.link || "");
+    if (visitSent.has(key)) return;
+    visitSent.add(key);
+    const body = JSON.stringify({ tab: visitTab, ev, path: location.pathname.slice(0, 120), ...extra });
+    if (!(navigator.sendBeacon && navigator.sendBeacon("/api/v", new Blob([body], { type: "application/json" }))))
+      fetch("/api/v", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+  } catch {}
+}
+visitSeen("view", { ref: document.referrer.slice(0, 200), utm: params.get("utm_source") || (params.has("fbclid") ? "facebook" : params.has("gclid") ? "google" : "") });
+
 const LOGO = `<img class="mark" src="img/lamat-mark.webp" alt="" width="40" height="40">`;
 
 
@@ -336,6 +363,7 @@ function totals(withDelivery = false) {
   return { sub, saved, wrap, tax, fee, total: sub + wrap + tax + fee };
 }
 function setQty(uid, qty) {
+  if (qty > (basket[uid] || 0)) visitSeen("cart");
   if (qty <= 0) { delete basket[uid]; if (hampers[uid]) { delete hampers[uid]; saveHampers(); } } else basket[uid] = Math.min(qty, 999);
   saveBasket(); renderProducts(); renderCount();
   if (!$("#drawer").hidden && view === "basket") renderBasket();
@@ -714,7 +742,7 @@ function bump() { const b = $("#open-basket"); b.classList.remove("bump"); void 
 
 /* ------------------------------------------------------------ basket & checkout */
 let view = "basket";
-function openPanel(v) { view = v; $(".panel").classList.toggle("wide", v === "checkout"); $("#drawer").classList.toggle("page", v === "checkout"); $("#drawer").hidden = false; document.body.style.overflow = "hidden"; ({ basket: renderBasket, checkout: renderCheckout }[v] || (() => {}))(); }
+function openPanel(v) { if (v === "checkout") visitSeen("checkout"); view = v; $(".panel").classList.toggle("wide", v === "checkout"); $("#drawer").classList.toggle("page", v === "checkout"); $("#drawer").hidden = false; document.body.style.overflow = "hidden"; ({ basket: renderBasket, checkout: renderCheckout }[v] || (() => {}))(); }
 function closePanel() {
   $("#drawer").hidden = true; document.body.style.overflow = "";
   if (location.pathname.startsWith("/p/")) {
@@ -924,7 +952,7 @@ function renderCheckout() {
         ...(PAY_ONLINE_NOW() && promptOn ? { card_only: true } : {}), return_url: location.href,
       });
       if (prompt && out.status === "failed") { err.textContent = out.text || "The MoMo payment didn't go through. No money was taken."; btn.disabled = false; btn.textContent = payLabel(); return; }
-      localStorage.setItem("shopweb.lastOrder", out.reference); rememberOrder(out.reference);
+      localStorage.setItem("shopweb.lastOrder", out.reference); rememberOrder(out.reference); visitSeen("order", { link: out.reference });
       if (prompt) promptWait({ ...out, phone: prompt.phone, network: out.network || netName(prompt.network), code: prompt.network });
       else if (out.pay_url) location.href = out.pay_url;
       else placed(out, customer.name, delivery, momo);
@@ -1101,6 +1129,7 @@ const orderItems = () => lines().map(l => l.hamper ? { hamper: { box: { uid: l.h
    sale isn't lost if the customer never presses send. The same request isn't sent twice within 10 minutes. */
 function tellStaff(body) {
   if (DEMO) return;
+  visitSeen("whatsapp");
   let d = {}; try { d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}"); } catch {}
   body = { customer: { name: d.name || "", phone: d.phone || "" }, ...body };
   const sig = JSON.stringify(body);
@@ -1274,7 +1303,7 @@ function wireOpen(root) {
 function openProduct(uid, push = true) {
   const p = catalog.products.find(x => x.uid === uid); if (!p) return;
   if (productUid !== uid) ppQty = 1;
-  productUid = uid; view = "product";
+  productUid = uid; view = "product"; visitSeen("product", { item: uid });
   $("#drawer").classList.add("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
   const path = productPath(p);
   if (push && location.pathname + location.search !== path) {
@@ -1420,6 +1449,7 @@ function renderHamperCta() {
   $("#hc-go").onclick = openHamper;
 }
 function openHamper() {
+  visitSeen("builder");
   view = "hamper"; $("#drawer").classList.add("page"); $(".panel").classList.add("wide"); $("#drawer").hidden = false; document.body.style.overflow = "hidden";
   renderHamper();
 }
@@ -1464,7 +1494,7 @@ function renderHamper() {
     if (!parts) return (errEl.textContent = "Please add at least one item to fill your hamper.");
     const id = "hamper#" + Date.now().toString(36);
     hampers[id] = { box: hb.box, items: { ...hb.items } }; saveHampers();
-    basket[id] = hb.qty; saveBasket();
+    basket[id] = hb.qty; saveBasket(); visitSeen("cart");
     hb = { box: "", items: {}, qty: 1 };
     renderCount(); bump(); toast("Your hamper is in the cart"); openPanel("basket");
   };
@@ -1567,7 +1597,7 @@ function renderOrders(err = "") {
       const sz = sizesOf(p), m = String(i.name).match(/\(([^)]+)\)\s*$/);
       const size = sz.length ? (sz.find(s => m && s.name === m[1]) || null) : null;
       if (sz.length && !size) continue;
-      const k = keyOf(p.uid, size ? size.name : ""); basket[k] = Math.min(999, (basket[k] || 0) + Number(i.quantity || 1)); n++;
+      const k = keyOf(p.uid, size ? size.name : ""); basket[k] = Math.min(999, (basket[k] || 0) + Number(i.quantity || 1)); n++; visitSeen("cart");
     }
     saveBasket(); renderProducts(); renderCount();
     if (n) { toast("Added to your cart"); openPanel("basket"); } else toast("These items are no longer in the shop.");
@@ -1773,6 +1803,7 @@ function renderBooking() {
       out = await call("functions/v1/shop-orders/book", { human, setup: t.name, date: v("bd"), time: v("btm"), location: v("bl"), landmark: v("blm"), map: pinOf($("#bl")),
         guests: v("bgs"), customer: { name: v("nm"), phone: v("ph"), note: v("bn") } });
     } catch (ex) { err.textContent = ex.message; btn.disabled = false; btn.textContent = "Send booking"; return; }
+    visitSeen("book", { link: out.reference });
     const link = waNumber() ? waLink([`Hello ${catalog.shop_name || ""}, I just booked ${t.name} on the website.`, `Booking number: ${out.reference}`,
       `Date: ${day}, ${v("btm")}`, `Location: ${v("bl")} (near ${v("blm")})`, "", "Please let me know how to pay the deposit. Thank you."].join("\n")) : "";
     $("#panel-title").textContent = "Booking received";
@@ -2147,7 +2178,7 @@ async function liveStart() {
     const human = await humanToken();
     const out = await call("functions/v1/shop-orders/chat-start", { human, name, phone, message, page: location.pathname,
       transcript: botLog.filter(m => !m.typing && !m.sys).slice(-12).map(m => ({ from: m.me ? "customer" : "assistant", text: String(m.text).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() })) });
-    live = { id: out.id, token: out.token, name };
+    live = { id: out.id, token: out.token, name }; visitSeen("chat", { link: out.id });
     localStorage.setItem(CHAT_KEY, JSON.stringify(live));
     const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}"); localStorage.setItem(DETAILS_KEY, JSON.stringify({ ...d, name, phone }));
     liveForm = false; liveSentAt = Date.now(); liveWaitNote = false;

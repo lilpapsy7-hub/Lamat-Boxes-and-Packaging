@@ -561,3 +561,5 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
   #xbaskets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   #xbaskets .xbasket { margin: 0; }
 }
+.lead { margin: 8px 0; }
+.lead .small { font-size: 13px; }

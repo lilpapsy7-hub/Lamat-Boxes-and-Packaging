@@ -15,6 +15,8 @@ const PAYMENTS = ["Cash", "MoMo", "Card"];
 const STORE_KEY = "shopsales.v1";
 const SYNC_EVERY_MS = 60000;
 const KEEP_SALES_DAYS = 35;
+// Staff phones and PCs open the shop website too; this keeps them out of the website visit counts.
+try { localStorage.setItem("shopweb.noTrack", "1"); } catch {}
 
 /* ------------------------------------------------------------ storage */
 let S = load();
@@ -1306,6 +1308,8 @@ function renderToday() {
       : `<div class="muted">No sales ${period === "Today" ? "yet today" : esc(label)}.</div>`}</div>
     ${owner ? `<div class="panel"><h3>Sales insights</h3><div class="muted" style="margin-bottom:10px">Best sellers, busiest days and hours, and website against shop sales.</div>
       <button class="btn pink wide" id="insbtn">Open sales insights</button></div>
+    <div class="panel"><h3>Website visitors</h3><div class="muted" id="visline" style="margin-bottom:10px">${navigator.onLine ? "Loading…" : "Connect to the internet to see website visits."}</div>
+      <button class="btn ghost wide" id="visbtn">See visits and who to follow up</button></div>
     <div class="panel"><h3>Customer reviews${pendingReviews().length ? ` <span class="chip due">${pendingReviews().length} to check</span>` : ""}</h3><div class="muted" style="margin-bottom:10px">${esc(reviewsSummary())}</div>
       <button class="btn ${pendingReviews().length ? "pink" : "ghost"} wide" id="revbtn">${pendingReviews().length ? "Check new reviews" : "See reviews"}</button></div>
     <div class="panel"><h3>Gifts, hampers and bulk prices</h3><div class="muted" style="margin-bottom:10px">${esc(extrasSummary())}</div>
@@ -1335,6 +1339,8 @@ function renderToday() {
     document.getElementById("revbtn").onclick = reviewsSheet;
     document.getElementById("extraset").onclick = extrasSheet;
     document.getElementById("insbtn").onclick = () => insightsSheet();
+    document.getElementById("visbtn").onclick = () => visitsSheet();
+    visitsLine();
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
     document.getElementById("wacodeset").onclick = waCodeSheet;
   }
@@ -1733,6 +1739,72 @@ function insightsSheet(days = "30") {
   bg.querySelectorAll("#insp [data-d]").forEach(b => (b.onclick = () => { bg.remove(); insightsSheet(b.dataset.d); }));
   bg.querySelectorAll(".ins-col").forEach(c => (c.onclick = () => toast(c.title)));
   bg.querySelector("#insclose").onclick = () => bg.remove();
+}
+
+/* ------------------------------------------------------------ website visitors (owner only)
+   Counted on the server without cookies or names (see shop-orders /visit). "Who to follow up" lists only people
+   who left their own name and phone on the website (an order, booking or chat) and haven't finished, ranked by
+   simple rules: Hot = worth a call today, Warm = this week, Cold = a gentle reminder. Needs internet. */
+let visitsCache = null; // {at, data}
+async function loadVisits(fresh = false) {
+  if (!fresh && visitsCache && Date.now() - visitsCache.at < 120000) return visitsCache.data;
+  const res = await fetch(`${ONLINE_URL}/functions/v1/shop-orders/visits`, {
+    method: "POST", headers: { apikey: ONLINE_KEY, Authorization: `Bearer ${ONLINE_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ device_key: S.key, session: syncToken() }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || `Could not load the website numbers (${res.status}).`);
+  visitsCache = { at: Date.now(), data: out };
+  return out;
+}
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+async function visitsLine() {
+  const el = document.getElementById("visline");
+  if (!el || !navigator.onLine) return;
+  try {
+    const v = await loadVisits();
+    const hot = v.leads.filter(l => l.level === "hot").length;
+    const line = `${plural(v.today.visits, "visit")} today, ${v.week.visits} this week. ${v.leads.length ? `${plural(v.leads.length, "person", "people")} to follow up${hot ? `, ${hot} hot` : ""}.` : "Nobody to follow up right now."}`;
+    const now = document.getElementById("visline"); if (now) now.textContent = line;
+  } catch (e) { const now = document.getElementById("visline"); if (now) now.textContent = e.message === "Failed to fetch" ? "No internet. Try again later." : e.message; }
+}
+const LEVELS = { hot: ["Hot", "due"], warm: ["Warm", "del"], cold: ["Cold", "gone"] };
+const COUNTRY = { GH: "Ghana", US: "USA", GB: "UK", NG: "Nigeria", CA: "Canada", DE: "Germany", FR: "France", ZA: "South Africa", KE: "Kenya", CI: "Côte d'Ivoire", TG: "Togo" };
+function leadHtml(l) {
+  const [word, cls] = LEVELS[l.level] || LEVELS.cold;
+  const v = l.visit;
+  const trail = v ? [v.looked_at.length ? `Looked at ${v.looked_at.join(", ")}` : "", v.used_builder ? "used the hamper builder" : "",
+    v.from && v.from !== "Direct" ? `came from ${v.from}` : "", v.device ? `on a ${v.device}` : ""].filter(Boolean).join(" · ") : "";
+  return `<div class="panel lead"><div class="rev-top"><b>${esc(l.name || "No name given")}</b><span class="chip ${cls}">${word}</span></div>
+    ${l.reasons.map(r => `<div class="muted">${esc(r)}</div>`).join("")}
+    ${trail ? `<div class="muted small" style="margin-top:4px">${esc(trail[0].toUpperCase() + trail.slice(1))}</div>` : ""}
+    ${l.phone ? `<div class="bkcontact" style="margin-top:8px"><a href="tel:${esc(l.phone)}">Call ${esc(l.phone)}</a><a href="${esc(waTo(l.phone))}" target="_blank" rel="noopener">WhatsApp</a></div>` : ""}</div>`;
+}
+async function visitsSheet() {
+  if (!navigator.onLine) return toast("Connect to the internet to see website visits.");
+  let v;
+  try { v = await loadVisits(true); } catch (e) { return toast(e.message === "Failed to fetch" ? "No internet. Try again." : e.message); }
+  const w = v.week, max = Math.max(1, ...v.days.map(d => d.visits));
+  const every = Math.ceil(v.days.length / 7);
+  const row = (name, n) => `<div class="sale"><span>${esc(name)}</span><b>${n}</b></div>`;
+  const list = (l, name = x => x.name) => l.length ? l.map(x => row(name(x), x.n)).join("") : `<div class="muted">Nothing yet.</div>`;
+  const steps = [["Looked at a product", w.steps.product], ["Used the hamper builder", w.steps.builder], ["Added to cart", w.steps.cart], ["Opened checkout", w.steps.checkout], ["Ordered", w.steps.order]];
+  const bg = sheet(`<h2>Website visitors</h2>
+    <div class="ins-kpis"><div><small>Visits today</small><b>${v.today.visits}</b></div><div><small>Last 7 days</small><b>${w.visits}</b></div><div><small>Ordered, booked or messaged</small><b>${w.contacted}</b></div></div>
+    <h3>Visits per day</h3><div class="ins-cols" style="--n:${v.days.length}">${v.days.map((d, i) => `<div class="ins-col" tabindex="0" title="${esc(d.day)}: ${plural(d.visits, "visit")}"><i style="height:${d.visits ? Math.max(3, d.visits * 100 / max) : 0}%"></i><span>${(v.days.length - 1 - i) % every ? "" : d.day.slice(8, 10) + "/" + d.day.slice(5, 7)}</span></div>`).join("")}</div>
+    <h3>Who to follow up</h3>
+    ${v.leads.length ? v.leads.map(leadHtml).join("") : `<div class="muted">Nobody right now. This lists people who left their name and phone on the website (an order, booking or chat) and haven't finished.</div>`}
+    <h3>The last 7 days, step by step</h3>${steps.map(([t, n]) => row(t, n)).join("")}
+    ${w.left_with_cart ? `<div class="muted ins-note">${plural(w.left_with_cart, "visitor")} added to the cart and left without ordering or messaging. They didn't leave a name, so they can't be contacted.</div>` : ""}
+    <h3>Most viewed products</h3>${list(v.top_products)}
+    <h3>Where visitors came from</h3>${list(v.sources)}
+    <h3>Phone or computer</h3>${list(v.devices, x => x.name === "phone" ? "Phone" : x.name === "computer" ? "Computer" : x.name)}
+    <h3>Countries</h3>${list(v.countries, x => COUNTRY[x.name] || x.name)}
+    <div class="muted ins-note">Counted without cookies or names, and your staff phones aren't counted. A visit is one open browser tab, so one person can count twice. Kept for 90 days.</div>
+    <button class="btn ghost wide" id="visclose" style="margin-top:14px">Close</button>`);
+  bg.classList.add("ins");
+  bg.querySelectorAll(".ins-col").forEach(c => (c.onclick = () => toast(c.title)));
+  bg.querySelector("#visclose").onclick = () => bg.remove();
 }
 
 /* ------------------------------------------------------------ website MoMo payments (owner only) */

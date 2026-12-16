@@ -42,6 +42,12 @@
 //                              (one item) still works for pages opened before this change.
 //   POST /shop-orders/wa-intent {kind:"cart", items, customer?} | {kind:"quote", quote:{item,qty,size,needed,notes}, customer}
 //                              -> a WhatsApp alert to the staff when a customer taps "Order on WhatsApp" or sends a quote.
+//   POST /shop-orders/visit    {tab, ev, path, item, ref, utm, link} -> 204. A website visit event, sent through the
+//                              Worker's /api/v (which adds x-visit-country). No IP, cookie or name is stored; see site_visits.
+//   POST /shop-orders/visits   {device_key, session} -> website numbers for the staff app: visits per day (14 days),
+//                              today and this week (product, builder, cart, checkout, order), top products, where visitors
+//                              came from, and "leads": people who left their own name and phone (an order, booking or
+//                              chat) and haven't finished, ranked hot/warm/cold by simple rules. Staff or owner only.
 //   POST /shop-orders/webhook  (Paystack calls this; signature checked)
 //   POST /shop-orders/info     -> {pay_online}: true once the Paystack key is set; {momo_prompt}: true once it is the LIVE key
 // A payment Paystack made in TEST mode (domain "test") is never counted as money: its sale is saved already voided
@@ -996,6 +1002,212 @@ async function proofLink(body: any) {
   return json({ url: data.signedUrl });
 }
 
+/* ------------------------------------------------------------ Website visits, counted without personal details
+   The website sends small "seen" events through the shop's own address (/api/v on the Worker, which adds the
+   visitor's country and passes the event on here). Each event has a random tab code that the browser keeps only
+   while that tab is open, so nobody can be followed from one day to the next. No IP address, cookie or name is
+   kept. Only when a visitor sends an order, booking or chat themselves is that tab linked to it ("link"), so the
+   staff can see what that customer looked at. Events older than 90 days are deleted. */
+const VISIT_EVENTS = new Set(["view", "product", "builder", "cart", "checkout", "order", "book", "chat", "whatsapp"]);
+const CONTACT_LINKED = new Set(["order", "book", "chat"]); // only counted with a real order, booking or chat
+const BOT_UA = /bot|crawl|spider|slurp|headless|lighthouse|pagespeed|preview|curl|wget|python|monitor|phantom|selenium/i;
+const visitText = (v: unknown, max: number) => String(v ?? "").replace(/[^\w\-./:@ ]/g, "").trim().slice(0, max);
+function visitSource(ref: unknown, utm: unknown) {
+  const u = visitText(utm, 30).toLowerCase();
+  const r = String(ref ?? "").toLowerCase();
+  const host = (() => { try { return new URL(r).hostname.replace(/^www\.|^m\.|^l\.|^lm\./, ""); } catch { return ""; } })();
+  const named: [RegExp, string][] = [[/whatsapp|wa\.me/, "WhatsApp"], [/instagram/, "Instagram"], [/facebook|fb\.com|fb\.me/, "Facebook"],
+    [/tiktok/, "TikTok"], [/google/, "Google"], [/bing|duckduckgo|yahoo/, "Other search"], [/snapchat/, "Snapchat"], [/twitter|t\.co$|x\.com/, "X"]];
+  for (const [re, name] of named) if (re.test(u) || re.test(host)) return name;
+  if (u) return u.slice(0, 30);
+  if (!host || host.endsWith("lamatboxesanddecor.com")) return "Direct";
+  return host.slice(0, 40);
+}
+async function visit(body: any, req: Request) {
+  const ua = req.headers.get("x-visit-ua") ?? req.headers.get("user-agent") ?? "";
+  const tab = String(body?.tab ?? "");
+  const ev = String(body?.ev ?? "");
+  if (!/^[0-9a-f]{16}$/.test(tab) || !VISIT_EVENTS.has(ev) || !ua || BOT_UA.test(ua)) return new Response(null, { status: 204, headers: CORS });
+  const { count } = await db.from("site_visits").select("id", { count: "exact", head: true }).eq("tab", tab).gt("at", since(60));
+  if ((count ?? 0) >= 120) return new Response(null, { status: 204, headers: CORS });
+  const { count: all } = await db.from("site_visits").select("id", { count: "exact", head: true }).gt("at", since(60));
+  if ((all ?? 0) >= 5000) return new Response(null, { status: 204, headers: CORS });
+  // A link only to an order, booking or chat made in the last hour, so a tab can't be tied to someone else's.
+  let link = "";
+  const ref = String(body?.link ?? "").trim();
+  if (ev === "order" && /^WEB[0-9A-F]{12}$/.test(ref)) {
+    const { data } = await db.from("web_orders").select("reference").eq("reference", ref).gt("created_at", since(60)).maybeSingle();
+    if (data) link = ref;
+  } else if ((ev === "book" && /^BK[0-9A-F]{10}$/.test(ref)) || (ev === "chat" && /^ch[0-9a-f]{12}$/.test(ref))) {
+    const { data } = await db.from("records").select("uid").eq("kind", ev === "book" ? "booking" : "chat").eq("uid", ref.toLowerCase()).gt("updated_at", since(60)).maybeSingle();
+    if (data) link = ref.toUpperCase().startsWith("BK") ? ref.toUpperCase() : ref;
+  }
+  if (CONTACT_LINKED.has(ev) && !link) return new Response(null, { status: 204, headers: CORS });
+  const ctry = (req.headers.get("x-visit-country") ?? "").toUpperCase();
+  await db.from("site_visits").insert({
+    tab, ev, link,
+    path: visitText(body?.path, 120),
+    item: visitText(body?.item, 60),
+    src: ev === "view" ? visitSource(body?.ref, body?.utm) : "",
+    ctry: /^[A-Z]{2}$/.test(ctry) && ctry !== "XX" && ctry !== "T1" ? ctry : "",
+    dev: /mobi|android|iphone|ipad/i.test(ua) ? "phone" : "computer",
+  });
+  if (Math.random() < 0.01) await db.from("site_visits").delete().lt("at", since(90 * 24 * 60));
+  return new Response(null, { status: 204, headers: CORS });
+}
+
+const STEPS = ["product", "builder", "cart", "checkout", "order"];
+const CONTACT = new Set(["order", "book", "chat", "whatsapp"]);
+const dayOf = (t: string) => String(t).slice(0, 10); // Ghana is on GMT all year
+async function visitRows(fromIso: string) {
+  const rows: any[] = [];
+  for (let page = 0; page < 30; page++) {
+    const { data, error } = await db.from("site_visits").select("at, tab, ev, item, src, ctry, dev, link")
+      .gte("at", fromIso).order("id").range(page * 1000, page * 1000 + 999);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < 1000) break;
+  }
+  return rows;
+}
+function tabSummary(rows: any[]) {
+  const tabs = new Map<string, any>();
+  for (const r of rows) {
+    let t = tabs.get(r.tab);
+    if (!t) tabs.set(r.tab, t = { first: r.at, day: dayOf(r.at), evs: new Set<string>(), items: [] as string[], src: "", ctry: "", dev: "" });
+    t.evs.add(r.ev);
+    if (r.ev === "product" && r.item && !t.items.includes(r.item)) t.items.push(r.item);
+    if (r.src && !t.src) t.src = r.src;
+    if (r.ctry && !t.ctry) t.ctry = r.ctry;
+    if (r.dev && !t.dev) t.dev = r.dev;
+  }
+  return tabs;
+}
+const countBy = (vals: string[], top = 6) => {
+  const m = new Map<string, number>();
+  for (const v of vals) if (v) m.set(v, (m.get(v) ?? 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1]).slice(0, top).map(([name, n]) => ({ name, n }));
+};
+
+/* Who to follow up: people who left their own name and phone (an order, booking or chat) and haven't finished,
+   ranked by simple rules. Hot = worth a call today, Warm = this week, Cold = a gentle reminder. */
+async function followUps(productName: (uid: string) => string) {
+  const month = since(30 * 24 * 60);
+  const leads: any[] = [];
+  const now = Date.now();
+  const ageDays = (t: unknown) => (now - (Date.parse(String(t ?? "").replace(" ", "T").slice(0, 19) + "Z") || now)) / 86400000;
+  const niceDay = (t: unknown) => { const d = new Date(String(t ?? "").slice(0, 10) + "T12:00:00Z"); return isNaN(+d) ? String(t ?? "") : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }); };
+  const itemsText = (items: any) => (Array.isArray(items) ? items : []).slice(0, 3).map((i: any) => String(i?.name ?? "")).filter(Boolean).join(", ");
+
+  const { data: orders } = await db.from("web_orders").select("reference, status, created_at, customer, items, total").gte("created_at", month).order("created_at");
+  const allOrders = orders ?? [];
+  const { data: recs } = await db.from("records").select("kind, uid, data").in("kind", ["web_order", "booking", "chat"]).gte("updated_at", month);
+  // The shop's own numbers (contact, MoMo, About) and numbers the staff cancelled 2 or more orders for (tests)
+  // are never leads.
+  const own = new Set<string>();
+  const { data: sets } = await db.from("records").select("data").eq("kind", "setting").in("uid", ["contact", "momo", "about"]);
+  for (const st of sets ?? []) for (const m of JSON.stringify(st.data ?? "").match(/\+?\d[\d\s-]{7,}\d/g) ?? []) if (lastDigits(m).length === 9) own.add(lastDigits(m));
+  const cancelled = new Map<string, number>();
+  for (const r of recs ?? []) if (r.kind === "web_order" && r.data?.status === "cancelled") {
+    const ph = lastDigits(r.data?.customer?.phone);
+    if (ph) cancelled.set(ph, (cancelled.get(ph) ?? 0) + 1);
+  }
+  for (const [ph, n] of cancelled) if (n >= 2) own.add(ph);
+  const orderedAfter = (phone: string, at: string) => allOrders.some((o) => lastDigits(o.customer?.phone) === phone && o.created_at > at && ["placed", "paid"].includes(o.status));
+  for (const o of allOrders) {
+    if (!["pending", "failed"].includes(o.status) || ageDays(o.created_at) < 1 / 48) continue;
+    const phone = lastDigits(o.customer?.phone);
+    if (!phone || orderedAfter(phone, o.created_at)) continue;
+    const age = ageDays(o.created_at);
+    leads.push({ name: o.customer?.name ?? "", phone: o.customer?.phone ?? "", at: o.created_at, link: o.reference,
+      level: age <= 2 ? "hot" : age <= 7 ? "warm" : "cold",
+      reason: `${o.status === "failed" ? "Online payment failed" : "Started paying online but didn't finish"}: ${itemsText(o.items)} (GH₵ ${o.total})` });
+  }
+
+  for (const r of recs ?? []) {
+    const d = r.data ?? {};
+    if (d.test || d.status === "cancelled") continue;
+    if (r.kind === "web_order" && d.status === "new" && !d.paid && ageDays(d.created_at) > 3) {
+      leads.push({ name: d.customer?.name ?? "", phone: d.customer?.phone ?? "", at: d.created_at, link: d.reference,
+        level: "warm", reason: `Ordered for pickup ${Math.floor(ageDays(d.created_at))} days ago and hasn't collected: ${itemsText(d.items)}` });
+    } else if (r.kind === "booking" && d.status === "new" && String(d.date ?? "") >= new Date().toISOString().slice(0, 10)) {
+      const until = (Date.parse(d.date + "T00:00:00Z") - now) / 86400000;
+      leads.push({ name: d.customer?.name ?? "", phone: d.customer?.phone ?? "", at: d.created_at, link: d.reference,
+        level: until <= 7 ? "hot" : "warm", reason: `Asked to book ${d.setup || "a setup"} for ${niceDay(d.date)}, not confirmed yet` });
+    } else if (r.kind === "chat" && d.phone) {
+      const phone = lastDigits(d.phone);
+      const at = String(d.created_at ?? "");
+      if (!phone || allOrders.some((o) => lastDigits(o.customer?.phone) === phone && o.created_at > at)) continue;
+      const age = ageDays(at);
+      leads.push({ name: d.name ?? "", phone: d.phone, at, link: r.uid,
+        level: age <= 2 ? "hot" : age <= 7 ? "warm" : "cold",
+        reason: `Chatted with the shop on ${niceDay(at)} and hasn't ordered since` });
+    }
+  }
+
+  // One line per phone: keep the warmest, and add the others' reasons.
+  const rank: Record<string, number> = { hot: 0, warm: 1, cold: 2 };
+  const byPhone = new Map<string, any>();
+  for (const l of leads.filter((x) => !own.has(lastDigits(x.phone))).sort((a, b) => rank[a.level] - rank[b.level] || String(b.at).localeCompare(String(a.at)))) {
+    const key = lastDigits(l.phone) || l.link;
+    const had = byPhone.get(key);
+    if (had) { if (!had.reasons.includes(l.reason)) had.reasons.push(l.reason); had.links.push(l.link); continue; }
+    byPhone.set(key, { name: l.name, phone: l.phone, level: l.level, at: l.at, reasons: [l.reason], links: [l.link] });
+  }
+  const list = [...byPhone.values()].slice(0, 40);
+
+  // What each of them looked at on the website, when their visit was linked to their order, booking or chat.
+  const links = list.flatMap((l) => l.links);
+  if (links.length) {
+    const { data: linked } = await db.from("site_visits").select("tab, link").in("link", links);
+    const tabs = [...new Set((linked ?? []).map((v) => v.tab))];
+    const { data: trail } = tabs.length ? await db.from("site_visits").select("at, tab, ev, item, src, ctry, dev").in("tab", tabs).order("id") : { data: [] };
+    const sums = tabSummary(trail ?? []);
+    for (const l of list) {
+      const mine = (linked ?? []).filter((v) => l.links.includes(v.link)).map((v) => sums.get(v.tab)).filter(Boolean);
+      if (!mine.length) continue;
+      const items = [...new Set(mine.flatMap((t: any) => t.items))].map(productName).filter(Boolean).slice(0, 5);
+      const t = mine[0];
+      l.visit = { looked_at: items, from: t.src, device: t.dev, country: t.ctry, used_builder: mine.some((m: any) => m.evs.has("builder")) };
+    }
+  }
+  return list.map(({ links: _l, ...rest }) => rest);
+}
+
+async function visitStats(body: any) {
+  if (!(await staffOk(body))) return fail("Sign in again with internet on to see the website numbers.", 403);
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = await visitRows(new Date(Date.parse(today + "T00:00:00Z") - 13 * 86400000).toISOString());
+  const tabs = [...tabSummary(rows).values()];
+  const { data: prods } = await db.from("records").select("uid, data").eq("kind", "product");
+  const names = new Map<string, string>((prods ?? []).map((p: any) => [String(p.uid), String(p.data?.name ?? "")]));
+  const productName = (uid: string): string => names.get(uid) ?? "";
+  const weekStart = new Date(Date.parse(today + "T00:00:00Z") - 6 * 86400000).toISOString().slice(0, 10);
+  const period = (from: string) => {
+    const t = tabs.filter((x) => x.day >= from);
+    return {
+      visits: t.length,
+      steps: Object.fromEntries(STEPS.map((s) => [s, t.filter((x) => x.evs.has(s)).length])),
+      contacted: t.filter((x) => [...x.evs].some((e) => CONTACT.has(e))).length,
+      left_with_cart: t.filter((x) => (x.evs.has("cart") || x.evs.has("checkout")) && ![...x.evs].some((e) => CONTACT.has(e))).length,
+    };
+  };
+  const week = tabs.filter((x) => x.day >= weekStart);
+  const days: { day: string; visits: number }[] = [];
+  for (let i = 13; i >= 0; i--) {
+    const day = new Date(Date.parse(today + "T00:00:00Z") - i * 86400000).toISOString().slice(0, 10);
+    days.push({ day, visits: tabs.filter((x) => x.day === day).length });
+  }
+  return json({
+    today: period(today), week: period(weekStart), days,
+    top_products: countBy(week.flatMap((x) => x.items).map(productName)),
+    sources: countBy(week.map((x) => x.src || "Direct")),
+    countries: countBy(week.map((x) => x.ctry || "Unknown")),
+    devices: countBy(week.map((x) => x.dev || "Unknown")),
+    leads: await followUps(productName),
+  });
+}
+
 function inBackground(task: Promise<unknown>) {
   const done = task.catch((e) => console.error("notify", e));
   // deno-lint-ignore no-explicit-any
@@ -1023,6 +1235,8 @@ Deno.serve(async (req) => {
     if (path === "proof") return await proofLink(body);
     if (path === "review") return await review(body, ip);
     if (path === "wa-intent") return await waIntent(body, ip);
+    if (path === "visit") return await visit(body, req);
+    if (path === "visits") return await visitStats(body);
     if (path === "info") { console.log(keyShape()); return json({ pay_online: secret().startsWith("sk_"), momo_prompt: secret().startsWith("sk_live_"), test_mode: secret().startsWith("sk_test_"), human_check: !!turnstileSecret() }); }
     return fail("Not found", 404);
   } catch (e) {

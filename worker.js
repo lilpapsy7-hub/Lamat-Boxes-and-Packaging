@@ -96,9 +96,26 @@ async function sitemap(url, env) {
 const HOME_HOST = "lamatboxesanddecor.com";
 const OLD_HOSTS = ["lamat-boxes-and-packaging.lamatboxes.workers.dev", "www.lamatboxesanddecor.com"];
 
+/* Website visit counting: the shop page posts small events here (same address, so no ad blocker or other site
+   is involved). This adds only the visitor's country and passes the event to the shop's server, which keeps no IP,
+   cookie or name. The answer comes straight away; the passing on finishes in the background. */
+async function visit(req, ctx) {
+  const text = await req.text();
+  if (text.length > 2048) return new Response(null, { status: 204 });
+  const send = fetch(`${SUPA}/functions/v1/shop-orders/visit`, {
+    method: "POST",
+    headers: { apikey: ANON, Authorization: `Bearer ${ANON}`, "Content-Type": "application/json",
+      "x-visit-country": req.cf?.country || "", "x-visit-ua": (req.headers.get("user-agent") || "").slice(0, 300) },
+    body: text,
+  }).catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(send); else await send;
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    if (url.pathname === "/api/v") return req.method === "POST" ? visit(req, ctx) : new Response(null, { status: 405 });
     if (OLD_HOSTS.includes(url.hostname) && !url.pathname.startsWith("/staff")) {
       url.hostname = HOME_HOST;
       return Response.redirect(url.toString(), 301);
