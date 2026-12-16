@@ -1693,3 +1693,58 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
 .co .shot.on { border-style: solid; }
 .co .shot img { width: 56px; height: 72px; object-fit: cover; border-radius: 8px; flex: none; border: 1px solid #eee; }
 .co .shot-in:focus-visible + * , .co .shot:focus-within { outline: 2px solid var(--pink); outline-offset: 2px; }
+
+/* ---------- Checkout A: polished, in the shop's own purple, pink and gold ---------- */
+#drawer.page .panel { background: #FDF5F1; }
+#drawer.page .panel-head { background: linear-gradient(120deg, #4A0A6E, #7A1580 60%, #A0106E); border: 0; box-shadow: 0 6px 20px -12px rgba(74,10,110,.6); }
+#drawer.page .panel-head h2 { color: #fff; font: 800 22px var(--display); }
+#drawer.page #panel-title .lock { color: #FFD27A; }
+#drawer.page .x { background: rgba(255,255,255,.16); color: #fff; }
+#drawer.page .co-steps { gap: 0; margin: 4px 0 20px; position: relative; }
+#drawer.page .co-steps li { font: 700 12px var(--display); letter-spacing: .02em; color: #A792B0; position: relative; }
+#drawer.page .co-steps li::before { content: counter(s); font: 800 13px/30px var(--display); width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 2px solid #EBD9E6; color: #A792B0; margin: 0 auto 6px; position: relative; z-index: 1; }
+#drawer.page .co-steps li::after { content: ""; position: absolute; top: 15px; left: calc(50% + 18px); right: calc(-50% + 18px); height: 2px; background: #EBD9E6; }
+#drawer.page .co-steps li:last-child::after { display: none; }
+#drawer.page .co-steps li.ok::before { content: "✓"; background: #D6085E; border-color: #D6085E; color: #fff; }
+#drawer.page .co-steps li.ok::after { background: #D6085E; }
+#drawer.page .co-steps li.on::before { background: linear-gradient(135deg, #5A0884, #D6085E); border-color: transparent; color: #fff; box-shadow: 0 0 0 4px #F7DDEB; }
+#drawer.page .co-steps li.on, #drawer.page .co-steps li.ok { color: #4A0A6E; }
+#drawer.page .co-sec { border: 0; border-radius: 20px; background: #fff; box-shadow: 0 1px 2px rgba(74,10,110,.06), 0 14px 30px -22px rgba(74,10,110,.35); }
+#drawer.page .co-sec h3 { font: 800 19px var(--display); color: #4A0A6E; }
+#drawer.page .co-sec h3 i { width: 30px; height: 30px; background: linear-gradient(135deg, #5A0884, #D6085E); font: 800 14px var(--display); box-shadow: 0 4px 10px -4px rgba(214,8,94,.6); }
+#drawer.page input:not([type=radio]):not([type=checkbox]), #drawer.page textarea, #drawer.page select { border: 1.5px solid #EBDCE6; border-radius: 12px; background: #FFFBFD; }
+#drawer.page input:focus, #drawer.page textarea:focus, #drawer.page select:focus { border-color: #D6085E; box-shadow: 0 0 0 4px #FCE4EE; background: #fff; }
+#drawer.page label { color: #4A0A6E; }
+#drawer.page .co-choice label { margin: 0; border: 1.5px solid #EBDCE6; border-radius: 16px; padding: 14px; background: #fff; }
+#drawer.page .co-choice label:has(input:checked), #drawer.page .co .choice.three label:has(input:checked) { border-color: transparent; background: linear-gradient(#FFF4F9, #FFF4F9) padding-box, linear-gradient(135deg, #5A0884, #D6085E) border-box; border: 2px solid transparent; box-shadow: 0 8px 18px -12px rgba(214,8,94,.6); }
+#drawer.page .co-choice input, #drawer.page .choice input { accent-color: #D6085E; }
+#drawer.page .gift-tg { border: 1.5px dashed #F6A814; background: #FFF9EC; border-radius: 16px; }
+#drawer.page .gift-tg .gift-ic { color: #E0920A; }
+#drawer.page .co .momobox { border: 0; background: linear-gradient(135deg, #4A0A6E, #8A137A); color: #fff; border-radius: 18px; padding: 18px; }
+#drawer.page .co .momobox .momonum { color: #FFD27A; font: 800 30px var(--display); }
+#drawer.page .co .momobox small { color: #EBD6F2; }
+#drawer.page .co .shot { border: 1.5px dashed #D6085E; border-radius: 16px; background: #FFF4F9; }
+#drawer.page .co-sum { background: #fff; border: 0; border-radius: 20px; box-shadow: 0 14px 30px -22px rgba(74,10,110,.35); }
+#drawer.page .co-sum summary { color: #4A0A6E; }
+#drawer.page .co-sum summary b { color: #D6085E; }
+#drawer.page .co-ic { border-radius: 12px; }
+#drawer.page .co-ic i { background: #D6085E; }
+#drawer.page .co-totals { background: #fff; }
+#drawer.page .totals .grand { font: 800 24px var(--display); color: #4A0A6E; border-top: 2px dashed #EBDCE6; }
+#drawer.page .totals .grand span:last-child { color: #D6085E; }
+#drawer.page .co-bar { background: linear-gradient(180deg, rgba(253,245,241,0), #FDF5F1 16px); }
+#drawer.page .co-bar #pay { background: linear-gradient(100deg, #D6085E, #A0106E 55%, #5A0884); border-radius: 999px; font: 800 18px var(--display); padding: 17px; box-shadow: 0 14px 28px -12px rgba(160,16,110,.75); }
+#drawer.page .co-bar #pay:hover { filter: brightness(1.07); }
+#drawer.page .btn.ghost { border-radius: 999px; }
+#drawer.page .pay-note svg { color: #1F9D55; }
+@media (min-width: 901px) {
+  #drawer.page .shade { background: #FDF5F1; }
+  #drawer.page .co-side { border: 0; border-radius: 24px; overflow: hidden; padding-top: 0; box-shadow: 0 24px 50px -30px rgba(74,10,110,.5); }
+  #drawer.page .co-side .co-sum { box-shadow: none; border-radius: 0; margin: 0 -22px; }
+  #drawer.page .co-side .co-sum summary { background: linear-gradient(120deg, #4A0A6E, #A0106E); color: #fff; padding: 18px 22px; margin-bottom: 12px; }
+  #drawer.page .co-side .co-sum summary small { color: #F3D9EC; }
+  #drawer.page .co-side .co-sum summary b { color: #FFD27A; }
+  #drawer.page .co-side .co-items { padding: 0 22px; }
+  #drawer.page .co-side .co-totals { box-shadow: none; border-radius: 0; }
+  #drawer.page .co-side .co-bar { background: none; }
+}
