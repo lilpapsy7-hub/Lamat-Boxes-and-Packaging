@@ -537,6 +537,16 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
 .xfoot .error { margin: 0; min-height: 0; }
 .xfoot .error:not(:empty) { margin-bottom: 6px; }
 .xfoot .row2 { margin-top: 6px; }
+/* decor and picnic setups editor (shares the xsheet look) */
+.xsgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.xsgrid label { margin: 10px 0 4px !important; font-size: 13px !important; }
+.xsgrid input, .xsgrid select { padding: 9px 8px; }
+.xsetup textarea { padding: 9px 10px; }
+.xsetup .check { font-weight: 500 !important; font-size: 14px; }
+.xsetup.off { background: #F7F3F6; }
+.xsetup.off .xbtop .xphoto img { opacity: .5; }
+.xphoto.stock span { background: rgba(42,16,56,.45); }
+@media (min-width: 700px) { .xsgrid { grid-template-columns: 160px 160px 1fr; } }
 @media (min-width: 700px) {
   .xgrid2 { grid-template-columns: 1fr 1fr; }
   .xtools { grid-template-columns: 1fr auto; align-items: center; gap: 12px; }

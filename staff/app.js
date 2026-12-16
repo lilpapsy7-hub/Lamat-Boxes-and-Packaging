@@ -1896,67 +1896,131 @@ function bookingsSummary() {
   return ts.length ? `${ts.length} setup${ts.length === 1 ? "" : "s"} on the website: ${ts.slice(0, 3).map(t => `${t.name} ${t.from ? "from " : ""}${moneyNice(toCents(t.price) ?? 0n)}`).join(", ")}${ts.length > 3 ? "…" : ""}. Bookings arrive on the shop WhatsApp.`
     : "Off. Add your decor and picnic setups with their prices, and customers can book a date on the website.";
 }
+// Until the owner adds their own photo, the website shows a matching stock photo for each setup (same rule as the website).
+function stockSetup(t) {
+  const n = `${t.name || ""} ${t.group || ""}`.toLowerCase(), has = (...w) => w.some(x => n.includes(x));
+  if (has("picnic")) return `/img/setups/picnic-${has("propos") ? "proposal" : has("birthday") ? "birthday" : has("friend", "hangout", "group", "party") ? "friends" : "romantic"}.webp`;
+  if (has("propos", "marry", "engage")) return "/img/setups/decor-proposal.webp";
+  if (has("baby", "gender", "shower", "reveal")) return "/img/setups/decor-baby.webp";
+  if (has("arch", "backdrop", "event", "balloon")) return "/img/setups/decor-arch.webp";
+  if (has("birthday")) return "/img/setups/decor-birthday.webp";
+  return "/img/setups/decor-surprise.webp";
+}
+const setupOwnPhoto = u => typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) ? u : "";
+const GROUP_TITLES = { Picnic: "Picnics", Decor: "Decor setups", Other: "Other setups" };
+const GROUP_ADD = { Picnic: "+ Add a picnic", Decor: "+ Add a decor setup", Other: "+ Add another setup" };
 function bookingsSheet() {
   const b = bookingsSetting(), dropped = [];
-  const rowHtml = (t, i) => `<div class="bkrow" data-i="${i}">
-    ${t.photo_url ? `<img class="bkprev" src="${esc(t.photo_url)}" alt="">` : ""}
-    <label>Setup name</label><input class="f-name" maxlength="60" value="${esc(t.name || "")}" placeholder="e.g. Romantic picnic for two">
-    <div class="row2 tight"><div><label>Type</label><select class="f-group">${SETUP_GROUPS.map(g => `<option ${(t.group || "Decor") === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
-      <div><label>Price (GHS)</label><input class="f-price" inputmode="decimal" value="${esc(t.price || "")}" placeholder="500.00"></div></div>
-    <label>Booking fee / deposit (GHS, optional)</label><input class="f-dep" inputmode="decimal" value="${esc(t.deposit || "")}" placeholder="e.g. 300 to secure the date">
-    <label class="chk"><input type="checkbox" class="f-from" ${t.from ? "checked" : ""}> Show as a “from” price (final price depends on the details)</label>
-    <label>What's included</label><textarea class="f-desc" rows="2" maxlength="240" placeholder="e.g. Rug, cushions, picnic basket, flowers and balloons">${esc(t.desc || "")}</textarea>
-    <label>${t.photo_url ? "Change photo" : "Photo"} (optional)</label><input class="f-photo" type="file" accept="image/jpeg,image/png,image/webp">
-    <div class="row2 tight"><label class="chk"><input type="checkbox" class="f-hidden" ${t.hidden ? "checked" : ""}> Hide for now</label><button class="btn ghost f-del" type="button">Remove</button></div></div>`;
-  const bg = sheet(`<h2>Decor and picnic bookings</h2>
-    <p class="muted">Each setup shows on the website with its price. Customers choose one, pick a date and time, and send the booking to the shop WhatsApp${contactSetting().whatsapp ? ` (${esc(contactSetting().whatsapp)})` : ""}. You confirm on WhatsApp.</p>
-    <label>Short line above the setups (optional)</label><textarea id="bintro" rows="2" maxlength="200" placeholder="Birthdays, proposals, picnics and every celebration in between.">${esc(b.intro || "")}</textarea>
-    <div id="bkrows">${b.types.map(rowHtml).join("")}</div>
-    <button class="btn ghost wide" id="badd" type="button">Add a setup</button>
-    <p class="error" id="berr"></p>
-    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div>`);
-  const $b = q => bg.querySelector(q), err = t => ($b("#berr").textContent = t);
-  const wireDel = row => (row.querySelector(".f-del").onclick = () => { const t = b.types[row.dataset.i]; if (t && t.photo_path) dropped.push(t.photo_path); row.remove(); });
-  bg.querySelectorAll(".bkrow").forEach(wireDel);
-  $b("#badd").onclick = () => {
-    if (bg.querySelectorAll(".bkrow").length >= 30) return err("You can list up to 30 setups.");
-    $b("#bkrows").insertAdjacentHTML("beforeend", rowHtml({}, "new"));
-    const row = $b("#bkrows").lastElementChild; wireDel(row); row.querySelector(".f-name").focus();
+  const groupOf = t => (SETUP_GROUPS.includes(t.group) ? t.group : "Decor");
+  const card = (t, i) => {
+    const own = setupOwnPhoto(t.photo_url), img = own || (t.name ? stockSetup(t) : "");
+    return `<div class="xbasket xsetup${t.hidden ? " off" : ""}" data-i="${i}">
+      <div class="xbtop"><label class="xphoto${img ? " has" : ""}${own ? "" : " stock"}" title="${own ? "Change photo" : "Add your own photo"}">
+          ${img ? `<img src="${esc(img)}" alt="">` : CAMERA_ICON}<span>${own ? "Change" : img ? "Sample" : "Photo"}</span>
+          <input type="file" class="f-photo" accept="image/jpeg,image/png,image/webp" aria-label="${esc(`Photo for ${t.name || "new setup"}`)}"></label>
+        <div class="xfields"><label>Setup name</label><input class="f-name" maxlength="60" value="${esc(t.name || "")}" placeholder="e.g. Romantic picnic for two"></div>
+        <button type="button" class="xdel" aria-label="${esc(`Remove ${t.name || "this setup"}`)}">×</button></div>
+      <div class="xsgrid">
+        <div><label>Price</label><div class="xprice"><span>${CURRENCY}</span><input class="f-price" inputmode="decimal" value="${esc(t.price || "")}" placeholder="500" aria-label="Price"></div></div>
+        <div><label>Deposit</label><div class="xprice"><span>${CURRENCY}</span><input class="f-dep" inputmode="decimal" value="${esc(t.deposit || "")}" placeholder="Optional" aria-label="Deposit"></div></div>
+        <div><label>Type</label><select class="f-group" aria-label="Type">${SETUP_GROUPS.map(g => `<option ${groupOf(t) === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
+      </div>
+      <label class="check"><input type="checkbox" class="f-from" ${t.from ? "checked" : ""}> Show as a "from" price</label>
+      <label>What's included</label><textarea class="f-desc" rows="3" maxlength="240" placeholder="e.g. Rug, cushions, picnic basket, flowers and balloons">${esc(t.desc || "")}</textarea>
+      <label class="check"><input type="checkbox" class="f-hidden" ${t.hidden ? "checked" : ""}> Hide on the website for now</label></div>`;
   };
-  if (!b.types.length) $b("#badd").onclick();
+  // Sections follow the order the setups already have on the website, so saving doesn't reorder them.
+  const order = [...new Set([...b.types.map(groupOf), "Picnic", "Decor", "Other"])];
+  const sections = order.map(g => {
+    const list = b.types.map((t, i) => [t, i]).filter(([t]) => groupOf(t) === g);
+    if (g === "Other" && !list.length) return "";
+    return `<section class="xsec" id="bs-${g}"><h3>${GROUP_TITLES[g]} <small data-count="${g}"></small></h3>
+      <div class="xsetups" data-g="${g}">${list.map(([t, i]) => card(t, i)).join("")}</div>
+      <button type="button" class="btn ghost wide" data-add="${g}">${GROUP_ADD[g]}</button></section>`;
+  }).join("");
+  const bg = sheet(`<h2>Decor and picnic setups</h2>
+    <p class="muted" style="margin:0 0 8px">Each setup shows on the website with its photo, name and price. Customers pick one, choose a date and time, and send the booking to the shop WhatsApp${contactSetting().whatsapp ? ` (${esc(contactSetting().whatsapp)})` : ""}. A setup marked Sample shows a stock photo until you tap it and add your own.</p>
+    <nav class="xjump">${order.filter(g => g !== "Other" || b.types.some(t => groupOf(t) === "Other")).map(g => `<a href="#bs-${g}">${GROUP_TITLES[g]}</a>`).join("")}<a href="#bs-intro">Intro line</a></nav>
+    ${sections}
+    <section class="xsec" id="bs-intro"><h3>Line above the setups</h3>
+      <textarea id="bintro" rows="2" maxlength="200" placeholder="Birthdays, proposals, picnics and every celebration in between.">${esc(b.intro || "")}</textarea>
+      <div class="muted xnote">Optional. Shows on the website above the setups.</div></section>
+    <div class="xfoot"><p class="error" id="berr"></p>
+      <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Save</button></div></div>`);
+  bg.firstElementChild.classList.add("xsheet");
+  const $b = q => bg.querySelector(q), err = t => ($b("#berr").textContent = t);
+  bg.querySelectorAll(".xjump a").forEach(a => (a.onclick = e => { e.preventDefault(); $b(a.getAttribute("href")).scrollIntoView({ behavior: "smooth", block: "start" }); }));
+  const refresh = () => {
+    for (const box of bg.querySelectorAll(".xsetups")) {
+      const n = box.querySelectorAll(".xsetup").length, off = box.querySelectorAll(".xsetup.off").length;
+      const c = bg.querySelector(`[data-count="${box.dataset.g}"]`);
+      if (c) c.textContent = n ? `${n} setup${n === 1 ? "" : "s"}${off ? ` · ${off} hidden` : ""}` : "";
+    }
+  };
+  const wire = row => {
+    const inp = row.querySelector(".f-photo"), box = inp.closest(".xphoto");
+    inp.onchange = () => {
+      const f = inp.files[0]; if (!f) return;
+      if (f.size > 10 * 1024 * 1024) { inp.value = ""; return err("That photo is over 10 MB. Please choose a smaller one."); }
+      err(""); row._file = f;
+      box.classList.add("has"); box.classList.remove("stock"); box.querySelector("img, svg")?.remove();
+      box.insertAdjacentHTML("afterbegin", `<img src="${URL.createObjectURL(f)}" alt="">`); box.querySelector("span").textContent = "Change";
+    };
+    row.querySelector(".f-hidden").onchange = e => { row.classList.toggle("off", e.target.checked); refresh(); };
+    row.querySelector(".f-group").onchange = e => {
+      let dest = bg.querySelector(`.xsetups[data-g="${e.target.value}"]`);
+      if (!dest) return; // "Other" section only exists once something is in it
+      dest.appendChild(row); refresh(); row.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    row.querySelector(".xdel").onclick = () => {
+      const name = row.querySelector(".f-name").value.trim();
+      if (name && !confirm(`Remove "${name}"? Customers won't be able to book it.`)) return;
+      const t = b.types[row.dataset.i]; if (t && t.photo_path) dropped.push(t.photo_path);
+      row.remove(); refresh();
+    };
+  };
+  bg.querySelectorAll(".xsetup").forEach(wire);
+  bg.querySelectorAll("[data-add]").forEach(btn => (btn.onclick = () => {
+    if (bg.querySelectorAll(".xsetup").length >= 30) return err("You can list up to 30 setups.");
+    const g = btn.dataset.add, box = bg.querySelector(`.xsetups[data-g="${g}"]`);
+    box.insertAdjacentHTML("beforeend", card({ group: g }, "new"));
+    const row = box.lastElementChild; wire(row); refresh();
+    row.scrollIntoView({ behavior: "smooth", block: "center" }); row.querySelector(".f-name").focus({ preventScroll: true });
+  }));
+  refresh();
   $b("#cancel").onclick = () => bg.remove();
   $b("#ok").onclick = async () => {
     err("");
-    const rows = [...bg.querySelectorAll(".bkrow")], types = [];
-    for (const row of rows) {
+    const types = [];
+    for (const row of bg.querySelectorAll(".xsetup")) {
       const q = c => row.querySelector(c), old = b.types[row.dataset.i] || {};
-      const name = q(".f-name").value.trim().slice(0, 60), price = q(".f-price").value.trim().replace(/^GHS\s*/i, "").replace(/,/g, "");
-      if (!name && !price && !q(".f-desc").value.trim() && !q(".f-photo").files[0]) continue; // empty row
+      const name = q(".f-name").value.trim().slice(0, 60), price = q(".f-price").value.trim().replace(/^(GHS|GH₵|₵)\s*/i, "").replace(/,/g, "");
+      if (!name && !price && !q(".f-desc").value.trim() && !row._file) continue; // empty new card
       if (!name) return err("Every setup needs a name.");
-      if (toCents(price) === null || toCents(price) <= 0n) return err(`Type a price for “${name}”, like 500 or 650.00.`);
-      const deposit = q(".f-dep").value.trim().replace(/^GHS\s*/i, "").replace(/,/g, "");
-      if (deposit && (toCents(deposit) === null || toCents(deposit) <= 0n)) return err(`The deposit for “${name}” should be a number, like 300.`);
-      if (deposit && toCents(deposit) > toCents(price)) return err(`The deposit for “${name}” is more than its price.`);
-      const f = q(".f-photo").files[0];
-      if (f && f.size > 10 * 1024 * 1024) return err(`The photo for “${name}” is over 10 MB. Please choose a smaller one.`);
-      types.push({ row, f, old, t: { name, group: q(".f-group").value, price, deposit, from: q(".f-from").checked, desc: q(".f-desc").value.trim().slice(0, 240),
+      if (types.some(x => x.t.name.toLowerCase() === name.toLowerCase())) return err(`"${name}" is listed twice.`);
+      if (toCents(price) === null || toCents(price) <= 0n) return err(`Type a price for "${name}", like 500 or 650.00.`);
+      const deposit = q(".f-dep").value.trim().replace(/^(GHS|GH₵|₵)\s*/i, "").replace(/,/g, "");
+      if (deposit && (toCents(deposit) === null || toCents(deposit) <= 0n)) return err(`The deposit for "${name}" should be a number, like 300.`);
+      if (deposit && toCents(deposit) > toCents(price)) return err(`The deposit for "${name}" is more than its price.`);
+      types.push({ f: row._file, t: { ...old, name, group: q(".f-group").value, price, deposit, from: q(".f-from").checked, desc: q(".f-desc").value.trim().slice(0, 240),
         hidden: q(".f-hidden").checked, photo_url: old.photo_url || "", photo_path: old.photo_path || "" } });
     }
     const btn = $b("#ok"); btn.disabled = true;
     try {
-      for (const x of types) if (x.f) {
-        btn.textContent = "Uploading…";
-        x.f = await prepImage(x.f, 1600);
-        const sg = await media("sign", { type: x.f.type });
+      const ups = types.filter(x => x.f); let n = 0;
+      for (const x of ups) {
+        btn.textContent = `Uploading photo ${++n} of ${ups.length}…`;
+        const f = await prepImage(x.f, 1600);
+        const sg = await media("sign", { type: f.type });
         let put;
-        try { put = await fetch(sg.upload_url, { method: "PUT", headers: { "Content-Type": x.f.type, apikey: ONLINE_KEY }, body: x.f }); }
+        try { put = await fetch(sg.upload_url, { method: "PUT", headers: { "Content-Type": f.type, apikey: ONLINE_KEY }, body: f }); }
         catch (e) { throw new Error("The upload stopped. Check your internet and try again."); }
-        if (!put.ok) throw new Error(`The upload failed (${put.status}). Try a smaller photo.`);
+        if (!put.ok) throw new Error(`The photo for ${x.t.name} didn't upload (${put.status}). Try a smaller photo.`);
         if (x.t.photo_path) dropped.push(x.t.photo_path);
         x.t.photo_url = sg.public_url; x.t.photo_path = sg.path; x.f = null;
       }
     } catch (e) { btn.disabled = false; btn.textContent = "Save"; return err(e.message); }
-    const rec = { kind: "setting", uid: "bookings", updated_at: nowUtc(), device: S.device, data: { value: { intro: $b("#bintro").value.trim().slice(0, 200), types: types.map(x => x.t) } } };
+    const rec = { kind: "setting", uid: "bookings", updated_at: nowUtc(), device: S.device, data: { value: { ...b, intro: $b("#bintro").value.trim().slice(0, 200), types: types.map(x => x.t) } } };
     S.records["setting:bookings"] = rec;
     S.outbox.push(rec);
     save();
