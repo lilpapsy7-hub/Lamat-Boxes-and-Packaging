@@ -547,6 +547,7 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
 .xsetup.off { background: #F7F3F6; }
 .xsetup.off .xbtop .xphoto img { opacity: .5; }
 .xphoto.stock span { background: rgba(42,16,56,.45); }
+@media (min-width: 700px) { .xsgrid { grid-template-columns: 160px 160px 1fr; } }
 @media (min-width: 700px) {
   .xgrid2 { grid-template-columns: 1fr 1fr; }
   .xtools { grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
@@ -560,8 +561,6 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
   #xitems .xfields { grid-template-columns: 1fr; }
   #xbaskets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   #xbaskets .xbasket { margin: 0; }
-  .xsetups { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
-  .xsetups .xbasket { margin: 0; }
 }
 </style></head><body><div style="padding:24px;color:#6E5A78">Staff app preview (test copy, not connected to the shop)</div><script>
 const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co", ONLINE_KEY = "x", CURRENCY = "GHS";
@@ -621,7 +620,7 @@ function bookingsSheet() {
         <div><label>Type</label><select class="f-group" aria-label="Type">${SETUP_GROUPS.map(g => `<option ${groupOf(t) === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
       </div>
       <label class="check"><input type="checkbox" class="f-from" ${t.from ? "checked" : ""}> Show as a "from" price</label>
-      <label>What's included</label><textarea class="f-desc" rows="2" maxlength="240" placeholder="e.g. Rug, cushions, picnic basket, flowers and balloons">${esc(t.desc || "")}</textarea>
+      <label>What's included</label><textarea class="f-desc" rows="3" maxlength="240" placeholder="e.g. Rug, cushions, picnic basket, flowers and balloons">${esc(t.desc || "")}</textarea>
       <label class="check"><input type="checkbox" class="f-hidden" ${t.hidden ? "checked" : ""}> Hide on the website for now</label></div>`;
   };
   // Sections follow the order the setups already have on the website, so saving doesn't reorder them.
