@@ -171,6 +171,19 @@ async function refreshWaStatus(timeoutMs = 8000) {
   } catch (e) { /* keep what we knew */ }
 }
 
+// A phone with no internet locks someone out by itself after 5 wrong PINs. It tells the owner (WhatsApp, through
+// shop-auth) the next time it is online. Reports older than a day are dropped.
+async function sendLockReports() {
+  if (!S.key || !(S.lockReports || []).length) return;
+  S.lockReports = S.lockReports.filter(r => r.at > new Date(Date.now() - 24 * 3600000).toISOString());
+  for (const r of S.lockReports.slice()) {
+    try { await authCall("lock-report", { staff_uid: r.uid, at: r.at }, "offline", 15000); }
+    catch (e) { if (e.offline || e.status >= 500 || e.status === 429) break; } // try again at the next sync
+    S.lockReports = S.lockReports.filter(x => !(x.uid === r.uid && x.at === r.at));
+  }
+  save();
+}
+
 let syncing = null;
 function syncNow() {
   if (!S.key && !S.code) return Promise.resolve();
@@ -189,6 +202,7 @@ function syncNow() {
       }
       S.cursor = cursor;
       await refreshWaStatus();
+      await sendLockReports();
       const sending = S.outbox.slice(), held = new Set();
       const keyOf = r => r.kind + ":" + r.uid + ":" + r.updated_at;
       for (let i = 0; i < sending.length; i += 200) {
@@ -406,11 +420,16 @@ async function checkPin(rec, pin) {
   }
   const fails = (S.pinFails = S.pinFails || {})[rec.uid] = (S.pinFails[rec.uid] || []).filter(t => t > Date.now() - 15 * 60000);
   if (fails.length >= 5) { save(); return "Too many wrong PINs. Wait 15 minutes, then try again."; }
-  if (!(await pinMatches(pin, rec.data.pin_salt, rec.data.pin_hash))) { fails.push(Date.now()); save(); return "Name or PIN is wrong."; }
+  if (!(await pinMatches(pin, rec.data.pin_salt, rec.data.pin_hash))) {
+    fails.push(Date.now());
+    if (fails.length === 5) { (S.lockReports = S.lockReports || []).push({ uid: rec.uid, at: new Date().toISOString() }); setTimeout(() => sendLockReports().catch(() => {}), 0); }
+    save(); return "Name or PIN is wrong.";
+  }
   delete S.pinFails[rec.uid]; save();
   return null;
 }
 function keepSession(rec, out) {
+  if (S.pinFails && S.pinFails[rec.uid]) delete S.pinFails[rec.uid]; // the server said yes: this phone's own count starts again
   if (rec.data.role !== "owner") { S.staffSession = { token: out.token, expires_at: out.expires_at, uid: rec.uid }; save(); return; }
   ownerSession(rec, out);
 }
@@ -1328,6 +1347,7 @@ function renderToday() {
       <button class="btn ghost wide" id="waadd">Add a staff member</button></div>
     <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
       <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>
+    <div class="panel"><h3>Locked out staff</h3><div id="locklist" class="muted">Loading…</div></div>
     <div class="panel"><h3>WhatsApp sign-in code</h3><div class="muted" id="wacodeline" style="margin-bottom:10px">${S.waOn ? "On: every sign-in needs a code from the shop WhatsApp." : "Off: sign-in is the device and PIN."}</div>
       <button class="btn ghost wide" id="wacodeset">${S.waOn ? "Change or turn off" : "Set up"}</button></div>
     <div class="panel"><h3>Devices and security</h3><div class="muted" style="margin-bottom:10px">Add a phone or PC with a one-time join code, remove a lost phone, and see every change made to the shop.</div>
@@ -1343,6 +1363,7 @@ function renderToday() {
     visitsLine();
     document.getElementById("devbtn").onclick = devicesSheet; document.getElementById("histbtn").onclick = historySheet;
     document.getElementById("wacodeset").onclick = waCodeSheet;
+    lockPanel();
   }
   document.querySelector(".cartbar")?.remove();
   document.querySelectorAll("#periods button").forEach(b => (b.onclick = () => { view.period = b.dataset.p; renderToday(); }));
@@ -2180,6 +2201,7 @@ async function waCodeSheet() {
       <p>${st.on ? `<b>On.</b> Every sign-in, on every phone, sends a code to the shop WhatsApp number ending ${esc(st.sent_to.replace("…", ""))}. Staff get their code from whoever has that phone.`
         : st.linked ? `<b>Off.</b> The shop WhatsApp number ending ${esc(st.sent_to.replace("…", ""))} is checked and ready.`
         : `<b>Off.</b> First link the WhatsApp number that should get every sign-in code.`}</p>
+      <p class="muted">${st.linked ? "This number also gets a message when someone is locked out after wrong PINs, whether codes are on or off." : "The same number gets a message when someone is locked out after wrong PINs. Linking it doesn't turn codes on."}</p>
       ${st.on ? `<p class="muted">With no internet, nobody can sign in until it comes back. If the WhatsApp bot stops working, you can turn this off here while you are still signed in.</p>` : ""}
       <div class="row2">${st.linked ? `<button class="btn ghost" id="wcrelink">Change number</button>` : `<span></span>`}
         ${st.on ? `<button class="btn ghost" id="wcoff">Turn off</button>` : st.linked ? `<button class="btn pink" id="wcon">Turn on</button>` : `<button class="btn pink" id="wclink">Link the number</button>`}</div>
@@ -2231,6 +2253,47 @@ async function waCodeSheet() {
     };
   };
   draw();
+}
+
+/* ------------------------------------------------------------ locked out staff (owner only) */
+// 5 wrong PINs in 15 minutes, or 15 in a day, lock a person out (shop-auth). The shop WhatsApp number gets a message
+// when a lock starts; here the owner sees who is locked and can let them in again straight away.
+const shortTime = iso => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const dayTime = iso => { const d = new Date(iso), today = new Date().toDateString() === d.toDateString();
+  return today ? shortTime(iso) : d.toLocaleDateString([], { weekday: "short" }) + " " + shortTime(iso); };
+function lockLine(p) {
+  if (p.reason === "day") return `15 wrong PINs today. Locked until ${dayTime(p.until)}.`;
+  if (p.reason === "code") return `Too many wrong WhatsApp codes. Locked until ${dayTime(p.until)}.`;
+  return `5 wrong PINs. Locked until ${dayTime(p.until)}.`;
+}
+function lockEventLine(e) {
+  const where = e.device ? ` on ${esc(e.device)}` : "";
+  if (e.kind === "unlocked") return `${esc(e.name)} unlocked by you${where}`;
+  const what = e.kind === "locked_day" ? "locked out for the day" : e.kind === "locked_offline" ? "locked out with no internet" : "locked out";
+  return `${esc(e.name)} ${what}${where} · ${e.alert_sent ? "WhatsApp sent" : `<span class="werr">WhatsApp not sent: ${esc(e.alert_error)}</span>`}`;
+}
+async function lockPanel(out) {
+  const box = document.getElementById("locklist");
+  if (!box) return;
+  try { if (!out) out = await waAuth("locks"); }
+  catch (e) { box.textContent = e.message; return; }
+  const locked = (out.people || []).filter(p => p.locked);
+  box.innerHTML = `${locked.length ? locked.map(p => `<div class="waitem"><div><b>${esc(p.name)}</b><small>${esc(lockLine(p))}</small></div>
+      <button class="btn pink" data-unlock="${esc(p.uid)}">Unlock</button></div>`).join("")
+    : `<div style="margin-bottom:10px">Nobody is locked out.</div>`}
+    <div style="margin:8px 0 10px">${out.alerts_to ? `When someone is locked out, a WhatsApp message goes to the shop number ending ${esc(out.alerts_to.replace("…", ""))}.`
+      : `To get a WhatsApp message when someone is locked out, link the shop WhatsApp number under WhatsApp sign-in code. Linking it doesn't turn sign-in codes on.`}</div>
+    ${(out.recent || []).length ? `<div class="locklog">${out.recent.slice(0, 5).map(e => `<small>${esc(dayTime(e.at))} · ${lockEventLine(e)}</small>`).join("")}</div>` : ""}`;
+  box.querySelectorAll("[data-unlock]").forEach(b => (b.onclick = async () => {
+    const p = locked.find(x => x.uid === b.dataset.unlock);
+    if (!p || !confirm(`Unlock ${p.name}? They can sign in again straight away.\n\nIf you don't know who typed the wrong PINs, check with ${p.name} first.`)) return;
+    b.disabled = true;
+    try {
+      const res = await waAuth("unlock", { staff_uid: p.uid });
+      if (S.pinFails && S.pinFails[p.uid]) { delete S.pinFails[p.uid]; save(); } // this phone's own count too
+      lockPanel(res); toast(`${p.name} can sign in again.`);
+    } catch (e) { b.disabled = false; toast(e.message); }
+  }));
 }
 
 /* ------------------------------------------------------------ website promotions (owner only) */

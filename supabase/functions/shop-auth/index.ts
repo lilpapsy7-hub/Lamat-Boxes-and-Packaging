@@ -15,10 +15,18 @@
 //   POST /shop-auth/wa-link         {phone, apikey}  -> sends a code to that number: {challenge, sent_to}
 //   POST /shop-auth/wa-link-verify  {challenge, code} -> saves the number once its code comes back
 //   POST /shop-auth/wa-on / wa-off                   -> turns the code step on or off
+//   POST /shop-auth/locks                            -> who is locked out now, recent lock-outs, where alerts go
+//   POST /shop-auth/unlock          {staff_uid}      -> lets that person sign in again straight away
+// Any shop device:
+//   POST /shop-auth/lock-report     {device_key, staff_uid, at} -> a phone with no internet locked someone out
+//                                                       earlier (its own 15-minute lock); tells the owner
 //
 // The device must be one of the shop's devices (see the devices table). The PIN is checked against
 // the staff record's PBKDF2 hash (same as the apps: SHA-256, 120000 rounds, hex salt).
 // Wrong PINs are counted: 5 in 15 minutes or 15 in a day lock that person out for a while.
+// When a lock starts, the shop WhatsApp number (the one linked for sign-in codes) gets one message naming the
+// person and the device, never the PIN. The owner can unlock someone early; that only stops older wrong PINs
+// from counting (they stay in auth_failures as history). See the lock_events table.
 // Codes: 6 digits, work once, for 5 minutes. 5 wrong tries end a code; 10 wrong codes in 15 minutes lock that
 // person out for a while. At most 3 codes per person per 15 minutes (12 a day), and 5 per device per 15 minutes.
 // Clients that don't send wa_code: true (older app versions) are told to update while the code step is on.
@@ -56,10 +64,32 @@ function same(a: string, b: string) { // constant time
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
 }
+// When the owner last unlocked this person (within a day), or "" if not. Wrong tries before it don't count.
+async function lastUnlock(who: string) {
+  const { data } = await db.from("lock_events").select("at").eq("kind", "unlocked").eq("staff_uid", who).gt("at", minutesAgo(24 * 60));
+  return (data ?? []).reduce((m: string, r: any) => (!m || new Date(r.at) > new Date(m) ? new Date(r.at).toISOString() : m), "");
+}
+const later = (a: string, b: string) => (b && new Date(b) > new Date(a) ? b : a);
 async function failures(who: string, minutes: number, what = "pin") {
   const { count } = await db.from("auth_failures").select("id", { count: "exact", head: true })
-    .eq("what", what).eq("who", who).gt("at", minutesAgo(minutes));
+    .eq("what", what).eq("who", who).gt("at", later(minutesAgo(minutes), await lastUnlock(who)));
   return count ?? 0;
+}
+// Whether a person is locked out now, why, and until when.
+async function lockState(who: string) {
+  const unlocked = await lastUnlock(who);
+  const times = async (what: string, minutes: number) => {
+    const { data } = await db.from("auth_failures").select("at").eq("what", what).eq("who", who).gt("at", later(minutesAgo(minutes), unlocked));
+    return (data ?? []).map((r: any) => new Date(r.at).getTime()).sort((a: number, b: number) => b - a); // newest first
+  };
+  const pins = await times("pin", 24 * 60), codes = await times("wa_code", 15);
+  const now = Date.now(), pins15 = pins.filter((t: number) => t > now - 15 * 60000);
+  const at = (t: number) => new Date(t).toISOString();
+  let reason = "", until = "";
+  if (pins.length >= 15) { reason = "day"; until = at(pins[14] + 24 * 3600000); }
+  else if (pins15.length >= 5) { reason = "pin"; until = at(pins15[4] + 15 * 60000); }
+  else if (codes.length >= 10) { reason = "code"; until = at(codes[9] + 15 * 60000); }
+  return { locked: !!reason, reason, until, wrong_today: pins.length, wrong_15: pins15.length };
 }
 async function device(deviceKey: string) {
   if (!/^[0-9a-f]{64}$/.test(deviceKey)) return { error: fail("Unknown device. Join the shop again.", 403) };
@@ -123,6 +153,50 @@ async function shopNumber() {
   const { data } = await db.from("signin_whatsapp").select("phone, apikey, verified_at").eq("id", 1).maybeSingle();
   return data;
 }
+
+/* ------------------------------------------------------------ lock-out alerts to the shop WhatsApp number */
+const ALERTS_PER_HOUR = 10;
+function clock(iso: string) { // shop time (Accra)
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Accra", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+  } catch (_e) { return new Date(iso).toISOString().slice(11, 16); }
+}
+function alertText(kind: string, name: string, devName: string, when: string, until: string) {
+  const sooner = `To let ${name} in sooner: staff app, Today, Locked out staff, Unlock.`;
+  const check = `If that wasn't ${name}, check who has ${devName}.`;
+  if (kind === "locked_day") {
+    return `Shop Sales: ${name} is locked out of the staff app after 15 wrong PINs today. The last try was on ${devName} at ${clock(when)}. ` +
+      `It lifts at ${clock(until)} tomorrow. ${check} ${sooner}`;
+  }
+  if (kind === "locked_offline") {
+    return `Shop Sales: ${name} was locked out of the staff app on ${devName} at ${clock(when)} after 5 wrong PINs, while that phone had no internet. ` +
+      `The phone lets them try again 15 minutes later. ${check}`;
+  }
+  return `Shop Sales: ${name} is locked out of the staff app after 5 wrong PINs on ${devName} at ${clock(when)}. ` +
+    `It lifts by itself at ${clock(until)}. ${check} ${sooner}`;
+}
+// Records the lock and sends one WhatsApp message about it (if a shop number is linked and the hourly cap allows).
+async function lockAlert(kind: "locked" | "locked_day" | "locked_offline", staffUid: string, name: string,
+                         dev: { id: string; name?: string }, when: string, until = "") {
+  const devName = String(dev.name || "a shop device").slice(0, 40);
+  const num = await shopNumber();
+  const { count } = await db.from("lock_events").select("id", { count: "exact", head: true }).neq("kind", "unlocked").gt("at", minutesAgo(60));
+  let alertError = "";
+  if (!num) alertError = "No shop WhatsApp number is linked.";
+  else if ((count ?? 0) >= ALERTS_PER_HOUR) alertError = `More than ${ALERTS_PER_HOUR} lock-out alerts this hour; not sent.`;
+  else alertError = await send(num.phone, num.apikey, alertText(kind, name.slice(0, 40), devName, when, until));
+  await db.from("lock_events").insert({
+    kind, staff_uid: staffUid, device_id: dev.id, happened_at: when, alert_error: alertError.slice(0, 200),
+  });
+  if (alertError) console.error("lock-out alert not sent:", alertError);
+}
+// Sends in the background where the runtime allows it, so the person's sign-in screen doesn't wait for WhatsApp.
+function inBackground(p: Promise<unknown>) {
+  const rt = (globalThis as any).EdgeRuntime;
+  if (rt?.waitUntil) { rt.waitUntil(p.catch((e) => console.error(e))); return Promise.resolve(); }
+  return p.catch((e) => console.error(e));
+}
+
 async function sentSince(column: "staff_uid" | "device_id", value: string, minutes: number, purpose?: string) {
   let q = db.from("signin_codes").select("token_hash", { count: "exact", head: true }).eq(column, value).gt("created_at", minutesAgo(minutes));
   if (purpose) q = q.eq("purpose", purpose);
@@ -185,6 +259,11 @@ async function signin(body: any) {
   const ok = /^\d{4,8}$/.test(pin) && d.pin_hash && d.pin_salt && Number(d.active ?? 1) && same(await pinHash(pin, d.pin_salt), d.pin_hash);
   if (!ok) {
     await db.from("auth_failures").insert({ what: "pin", who: staffUid });
+    if (d.name) { // a lock that starts with this try: tell the owner once (not for made-up names)
+      const st = await lockState(staffUid); // counts only reach 5 (or 15) once: later tries are refused before counting
+      const kind = st.wrong_today === 15 ? "locked_day" : st.wrong_15 === 5 ? "locked" : "";
+      if (kind) await inBackground(lockAlert(kind, staffUid, String(d.name), dev, new Date().toISOString(), st.until));
+    }
     return fail("Name or PIN is wrong.", 401);
   }
   if (!(await codeOn())) return await newSession(dev, staffUid, d, pin.length);
@@ -231,6 +310,37 @@ async function owner(body: any) {
   }
   return { dev, tokenHash, staffUid: s.staff_uid as string };
 }
+async function locksList() {
+  const { data: staff } = await db.from("records").select("uid, data").eq("kind", "staff");
+  const people = [];
+  for (const r of staff ?? []) {
+    const d = r.data ?? {};
+    if (!Number(d.active ?? 1) || !d.name) continue;
+    people.push({ uid: r.uid, name: String(d.name), ...(await lockState(r.uid)) });
+  }
+  people.sort((a: any, b: any) => Number(b.locked) - Number(a.locked) || a.name.localeCompare(b.name));
+  const names = Object.fromEntries((staff ?? []).map((r: any) => [r.uid, String(r.data?.name ?? "")]));
+  const { data: devs } = await db.from("devices").select("id, name");
+  const devNames = Object.fromEntries((devs ?? []).map((x: any) => [x.id, String(x.name ?? "")]));
+  const { data: ev } = await db.from("lock_events").select("at, kind, staff_uid, device_id, alert_error").gt("at", minutesAgo(7 * 24 * 60));
+  const recent = (ev ?? []).sort((a: any, b: any) => new Date(b.at).getTime() - new Date(a.at).getTime()).slice(0, 8)
+    .map((e: any) => ({ at: e.at, kind: e.kind, name: names[e.staff_uid] || "Someone", device: devNames[e.device_id] || "", alert_sent: e.kind === "unlocked" ? null : !e.alert_error, alert_error: e.alert_error || "" }));
+  const num = await shopNumber();
+  return json({ people, recent, alerts_to: num ? masked(num.phone) : "" });
+}
+async function lockReport(body: any) {
+  const { dev, error } = await device(String(body?.device_key ?? ""));
+  if (error) return error;
+  const staffUid = String(body?.staff_uid ?? "").slice(0, 64);
+  const when = new Date(String(body?.at ?? ""));
+  const d = staffUid ? await staffRecord(staffUid) : {};
+  // Old, future or unknown reports are dropped quietly so the phone stops resending them.
+  if (!d.name || isNaN(when.getTime()) || when.getTime() < Date.now() - 24 * 3600000 || when.getTime() > Date.now() + 5 * 60000) return json({ ok: true, sent: false });
+  const { data: mine } = await db.from("lock_events").select("staff_uid, at").eq("kind", "locked_offline").eq("device_id", dev.id).gt("at", minutesAgo(24 * 60));
+  if ((mine ?? []).length >= 3 || (mine ?? []).some((e: any) => e.staff_uid === staffUid && new Date(e.at).getTime() > Date.now() - 20 * 60000)) return json({ ok: true, sent: false });
+  await inBackground(lockAlert("locked_offline", staffUid, String(d.name), dev, when.toISOString()));
+  return json({ ok: true, sent: true });
+}
 async function waStatus() {
   const num = await shopNumber();
   return json({ on: await codeOn(), linked: !!num, sent_to: num ? masked(num.phone) : "", verified_at: num?.verified_at ?? null });
@@ -249,10 +359,20 @@ Deno.serve(async (req): Promise<Response> => {
       if (error) return error;
       return json({ wa_code_on: await codeOn() });
     }
-    if (!path?.startsWith("wa-")) return fail("Not found", 404);
+    if (path === "lock-report") return await lockReport(body);
+    if (!path?.startsWith("wa-") && path !== "locks" && path !== "unlock") return fail("Not found", 404);
 
     const me = await owner(body);
     if (me.error) return me.error;
+    if (path === "locks") return await locksList();
+    if (path === "unlock") {
+      const staffUid = String(body?.staff_uid ?? "").slice(0, 64);
+      const d = staffUid ? await staffRecord(staffUid) : {};
+      if (!d.name) return fail("That staff member wasn't found. Sync and try again.", 404);
+      const { error } = await db.from("lock_events").insert({ kind: "unlocked", staff_uid: staffUid, device_id: me.dev.id, by_uid: me.staffUid });
+      if (error) return fail("Could not unlock. Try again.", 500);
+      return await locksList();
+    }
     if (path === "wa-status") return await waStatus();
     if (path === "wa-link") {
       const phone = intl(String(body?.phone ?? ""));
