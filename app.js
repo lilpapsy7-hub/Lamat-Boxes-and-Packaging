@@ -6,6 +6,11 @@ if (navigator.standalone === true) document.documentElement.classList.add("ios-a
  * Add ?demo to the address to try it with sample products. */
 "use strict";
 
+// A refresh opens the shop at the top, not where the customer had scrolled to (browsers restore that by default).
+// A link to a section (#hash) still goes to that section.
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+if (!location.hash) scrollTo(0, 0);
+
 const ONLINE_URL = "https://dkcbbdrlytsevnvlabdp.supabase.co";
 const ONLINE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrY2JiZHJseXRzZXZudmxhYmRwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzgxNzksImV4cCI6MjExMjE1NDE3OX0.MrthrpPgChfgWeFBwDk_p26p1kIY_U9j1W4QnI249AA";
 const CURRENCY = "GHS";
