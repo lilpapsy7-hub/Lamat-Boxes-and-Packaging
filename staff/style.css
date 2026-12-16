@@ -547,7 +547,7 @@ nav.tabs button svg { width: 19px; height: 19px; flex: none; }
   .sheet.xsheet { max-width: 820px; max-height: 90vh; }
   #xitems { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #xitems .xitem { margin: 0; }
-  #xitems .xfields { grid-template-columns: 1fr 120px; }
+  #xitems .xfields { grid-template-columns: 1fr; }
   #xbaskets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   #xbaskets .xbasket { margin: 0; }
 }
