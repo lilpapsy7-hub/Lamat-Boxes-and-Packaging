@@ -601,11 +601,9 @@ function renderAbout() {
         <span>${a.ceo_name ? `<b>${esc(a.ceo_name)}</b>` : ""}${a.ceo_title ? `<small>${esc(a.ceo_title)}, ${esc(catalog.shop_name || "")}</small>` : ""}</span></div>
       ${a.ceo_line ? `<p class="ff-line">${esc(a.ceo_line)}</p>` : ""}${bio}`;
   });
-  // The founder card no longer sits on the home page: "Meet the founder" in the footer tells the story.
-  // The home page keeps only the "Follow us" social links here.
-  if (!social) { el.hidden = true; el.innerHTML = ""; return; }
-  el.hidden = false;
-  el.innerHTML = `<div class="wrap"><div class="follow"><span>Follow us</span><div class="socials">${social}</div></div></div>`;
+  // The founder card and the "Follow us" links no longer sit on the home page: the footer has both
+  // ("Meet the founder" and the social icons), so this section stays hidden.
+  el.hidden = true; el.innerHTML = "";
 }
 function renderPromos() {
   const list = (catalog.promos || []).map(p => ({ p, media: promoMedia(p) })).filter(x => x.media);
