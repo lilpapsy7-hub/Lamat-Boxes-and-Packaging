@@ -545,6 +545,11 @@ header.top.rt { box-shadow: 0 6px 24px -12px rgba(30,0,45,.55); }
 .catnav button:hover, .catnav a:hover { background: rgba(255,255,255,.1); color: #fff; }
 .catnav button.on { background: #fff; color: var(--navy); }
 .catnav .nav-book { color: #FFD27A; }
+/* "Decor & picnics" stands out with a premium gold edge and a soft gold glow. */
+.catnav a.nav-book { border: 1.5px solid transparent; padding: 6px 15px; font-weight: 700;
+  background: linear-gradient(#3A0757, #3A0757) padding-box, linear-gradient(120deg, #FBE3A1, #D9A93B 35%, #FFF1C4 55%, #B8862A) border-box;
+  box-shadow: 0 0 14px -4px rgba(255, 210, 122, .55); }
+.catnav a.nav-book:hover { color: #3A0757; background: linear-gradient(120deg, #FBE3A1, #E9BE5A 50%, #D9A93B) padding-box, linear-gradient(120deg, #FBE3A1, #D9A93B 35%, #FFF1C4 55%, #B8862A) border-box; }
 
 /* deals: main banner + side tiles */
 .deals { display: grid; grid-template-columns: 2.1fr 1fr; gap: 18px; padding-top: 22px; }
