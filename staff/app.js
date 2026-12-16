@@ -2201,7 +2201,7 @@ async function waCodeSheet() {
       <p>${st.on ? `<b>On.</b> Every sign-in, on every phone, sends a code to the shop WhatsApp number ending ${esc(st.sent_to.replace("…", ""))}. Staff get their code from whoever has that phone.`
         : st.linked ? `<b>Off.</b> The shop WhatsApp number ending ${esc(st.sent_to.replace("…", ""))} is checked and ready.`
         : `<b>Off.</b> First link the WhatsApp number that should get every sign-in code.`}</p>
-      <p class="muted">${st.linked ? "This number also gets a message when someone is locked out after wrong PINs, whether codes are on or off." : "The same number gets a message when someone is locked out after wrong PINs. Linking it doesn't turn codes on."}</p>
+      <p class="muted">${st.linked ? "This number also gets a message when someone is locked out after wrong PINs, or a new phone types wrong join codes, whether codes are on or off." : "The same number gets a message when someone is locked out after wrong PINs, or a new phone types wrong join codes. Linking it doesn't turn codes on."}</p>
       ${st.on ? `<p class="muted">With no internet, nobody can sign in until it comes back. If the WhatsApp bot stops working, you can turn this off here while you are still signed in.</p>` : ""}
       <div class="row2">${st.linked ? `<button class="btn ghost" id="wcrelink">Change number</button>` : `<span></span>`}
         ${st.on ? `<button class="btn ghost" id="wcoff">Turn off</button>` : st.linked ? `<button class="btn pink" id="wcon">Turn on</button>` : `<button class="btn pink" id="wclink">Link the number</button>`}</div>
@@ -2269,8 +2269,11 @@ function lockLine(p) {
 function lockEventLine(e) {
   const where = e.device ? ` on ${esc(e.device)}` : "";
   if (e.kind === "unlocked") return `${esc(e.name)} unlocked by you${where}`;
+  const from = e.from ? ` · from ${esc(e.from)}` : "";
+  const sent = e.alert_sent ? "WhatsApp sent" : `<span class="werr">WhatsApp not sent: ${esc(e.alert_error)}</span>`;
+  if (e.kind === "join_wrong") return `<span class="werr">${Number(e.tries) || 5} wrong join codes</span> from a phone that isn't in the shop${from} · ${sent}`;
   const what = e.kind === "locked_day" ? "locked out for the day" : e.kind === "locked_offline" ? "locked out with no internet" : "locked out";
-  return `${esc(e.name)} ${what}${where} · ${e.alert_sent ? "WhatsApp sent" : `<span class="werr">WhatsApp not sent: ${esc(e.alert_error)}</span>`}`;
+  return `${esc(e.name)} ${what}${where}${from} · ${sent}`;
 }
 async function lockPanel(out) {
   const box = document.getElementById("locklist");
@@ -2281,8 +2284,8 @@ async function lockPanel(out) {
   box.innerHTML = `${locked.length ? locked.map(p => `<div class="waitem"><div><b>${esc(p.name)}</b><small>${esc(lockLine(p))}</small></div>
       <button class="btn pink" data-unlock="${esc(p.uid)}">Unlock</button></div>`).join("")
     : `<div style="margin-bottom:10px">Nobody is locked out.</div>`}
-    <div style="margin:8px 0 10px">${out.alerts_to ? `When someone is locked out, a WhatsApp message goes to the shop number ending ${esc(out.alerts_to.replace("…", ""))}.`
-      : `To get a WhatsApp message when someone is locked out, link the shop WhatsApp number under WhatsApp sign-in code. Linking it doesn't turn sign-in codes on.`}</div>
+    <div style="margin:8px 0 10px">${out.alerts_to ? `When someone is locked out, or a phone that isn't in the shop types 5 wrong join codes, a WhatsApp message goes to the shop number ending ${esc(out.alerts_to.replace("…", ""))}. It says which device, its IP address and country.`
+      : `To get a WhatsApp message when someone is locked out or types wrong join codes, link the shop WhatsApp number under WhatsApp sign-in code. Linking it doesn't turn sign-in codes on.`}</div>
     ${(out.recent || []).length ? `<div class="locklog">${out.recent.slice(0, 5).map(e => `<small>${esc(dayTime(e.at))} · ${lockEventLine(e)}</small>`).join("")}</div>` : ""}`;
   box.querySelectorAll("[data-unlock]").forEach(b => (b.onclick = async () => {
     const p = locked.find(x => x.uid === b.dataset.unlock);

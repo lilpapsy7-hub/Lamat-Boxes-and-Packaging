@@ -15,7 +15,7 @@
 //   POST /shop-auth/wa-link         {phone, apikey}  -> sends a code to that number: {challenge, sent_to}
 //   POST /shop-auth/wa-link-verify  {challenge, code} -> saves the number once its code comes back
 //   POST /shop-auth/wa-on / wa-off                   -> turns the code step on or off
-//   POST /shop-auth/locks                            -> who is locked out now, recent lock-outs, where alerts go
+//   POST /shop-auth/locks                            -> who is locked out now, recent lock-outs and wrong join codes, where alerts go
 //   POST /shop-auth/unlock          {staff_uid}      -> lets that person sign in again straight away
 // Any shop device:
 //   POST /shop-auth/lock-report     {device_key, staff_uid, at} -> a phone with no internet locked someone out
@@ -25,7 +25,8 @@
 // the staff record's PBKDF2 hash (same as the apps: SHA-256, 120000 rounds, hex salt).
 // Wrong PINs are counted: 5 in 15 minutes or 15 in a day lock that person out for a while.
 // When a lock starts, the shop WhatsApp number (the one linked for sign-in codes) gets one message naming the
-// person and the device, never the PIN. The owner can unlock someone early; that only stops older wrong PINs
+// person, the device, the kind of device and browser, its IP address and country, never the PIN.
+// IP addresses and browser details are kept 30 days for security, then cleared. The owner can unlock someone early; that only stops older wrong PINs
 // from counting (they stay in auth_failures as history). See the lock_events table.
 // Codes: 6 digits, work once, for 5 minutes. 5 wrong tries end a code; 10 wrong codes in 15 minutes lock that
 // person out for a while. At most 3 codes per person per 15 minutes (12 a day), and 5 per device per 15 minutes.
@@ -50,6 +51,41 @@ const sha = async (t: string) => hex(await crypto.subtle.digest("SHA-256", new T
 const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60000).toISOString();
 const SESSION_HOURS = 12;
+const KEEP_IP_DAYS = 30;
+
+/* ------------------------------------------------------------ who is asking: IP, country, device type */
+type Info = { ip: string; country: string; ua: string };
+const NO_INFO: Info = { ip: "", country: "", ua: "" };
+function requestInfo(req: Request): Info {
+  const h = (k: string) => req.headers.get(k) ?? "";
+  const ip = (h("cf-connecting-ip") || h("x-real-ip") || h("x-forwarded-for").split(",")[0]).trim();
+  const country = h("cf-ipcountry").trim().toUpperCase();
+  return {
+    ip: /^[0-9a-fA-F:.]{3,45}$/.test(ip) ? ip : "",
+    country: /^[A-Z]{2}$/.test(country) && !["XX", "T1"].includes(country) ? country : "",
+    ua: h("user-agent").slice(0, 300),
+  };
+}
+// "Safari on an iPhone", "Chrome on an Android phone". Fixed words only: the user agent is the sender's own text.
+function deviceType(ua: string) {
+  if (!ua) return "";
+  if (/headless|bot|crawl|spider|curl|wget|python|okhttp|go-http|postman|insomnia/i.test(ua)) return "a script or automated browser";
+  const os = /iPhone/.test(ua) ? "an iPhone" : /iPad/.test(ua) ? "an iPad" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "an Android phone" : "an Android tablet")
+    : /CrOS/.test(ua) ? "a Chromebook" : /Windows/.test(ua) ? "a Windows computer" : /Macintosh|Mac OS X/.test(ua) ? "a Mac (or an iPad)"
+    : /Linux/.test(ua) ? "a Linux computer" : "";
+  const br = /Edg\//.test(ua) ? "Edge" : /OPR\/|Opera/.test(ua) ? "Opera" : /SamsungBrowser/.test(ua) ? "Samsung Internet"
+    : /Firefox\/|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
+  if (br && os) return `${br} on ${os}`;
+  return os || (br ? `${br} browser` : "an unknown browser");
+}
+function countryName(code: string) {
+  if (!code) return "";
+  try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code) || code; } catch (_e) { return code; }
+}
+// "Safari on an iPhone, IP 41.66.1.2, Ghana"
+function whereFrom(i: Info) {
+  return [deviceType(i.ua), i.ip ? `IP ${i.ip}` : "", countryName(i.country)].filter(Boolean).join(", ");
+}
 const CODE_MINUTES = 5;
 const CODE_TRIES = 5;
 
@@ -161,34 +197,44 @@ function clock(iso: string) { // shop time (Accra)
     return new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Accra", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
   } catch (_e) { return new Date(iso).toISOString().slice(11, 16); }
 }
-function alertText(kind: string, name: string, devName: string, when: string, until: string) {
+function alertText(kind: string, name: string, devName: string, when: string, until: string, info: Info = NO_INFO) {
+  const from = whereFrom(info);
+  const on = from ? `${devName} (${kind === "locked_offline" ? "it reported this later from " : ""}${from})` : devName;
   const sooner = `To let ${name} in sooner: staff app, Today, Locked out staff, Unlock.`;
   const check = `If that wasn't ${name}, check who has ${devName}.`;
   if (kind === "locked_day") {
-    return `Shop Sales: ${name} is locked out of the staff app after 15 wrong PINs today. The last try was on ${devName} at ${clock(when)}. ` +
+    return `Shop Sales: ${name} is locked out of the staff app after 15 wrong PINs today. The last try was on ${on} at ${clock(when)}. ` +
       `It lifts at ${clock(until)} tomorrow. ${check} ${sooner}`;
   }
   if (kind === "locked_offline") {
-    return `Shop Sales: ${name} was locked out of the staff app on ${devName} at ${clock(when)} after 5 wrong PINs, while that phone had no internet. ` +
+    return `Shop Sales: ${name} was locked out of the staff app on ${on} at ${clock(when)} after 5 wrong PINs, while that phone had no internet. ` +
       `The phone lets them try again 15 minutes later. ${check}`;
   }
-  return `Shop Sales: ${name} is locked out of the staff app after 5 wrong PINs on ${devName} at ${clock(when)}. ` +
+  return `Shop Sales: ${name} is locked out of the staff app after 5 wrong PINs on ${on} at ${clock(when)}. ` +
     `It lifts by itself at ${clock(until)}. ${check} ${sooner}`;
 }
 // Records the lock and sends one WhatsApp message about it (if a shop number is linked and the hourly cap allows).
 async function lockAlert(kind: "locked" | "locked_day" | "locked_offline", staffUid: string, name: string,
-                         dev: { id: string; name?: string }, when: string, until = "") {
+                         dev: { id: string; name?: string }, when: string, until = "", info: Info = NO_INFO) {
   const devName = String(dev.name || "a shop device").slice(0, 40);
   const num = await shopNumber();
   const { count } = await db.from("lock_events").select("id", { count: "exact", head: true }).neq("kind", "unlocked").gt("at", minutesAgo(60));
   let alertError = "";
   if (!num) alertError = "No shop WhatsApp number is linked.";
   else if ((count ?? 0) >= ALERTS_PER_HOUR) alertError = `More than ${ALERTS_PER_HOUR} lock-out alerts this hour; not sent.`;
-  else alertError = await send(num.phone, num.apikey, alertText(kind, name.slice(0, 40), devName, when, until));
+  else alertError = await send(num.phone, num.apikey, alertText(kind, name.slice(0, 40), devName, when, until, info));
   await db.from("lock_events").insert({
     kind, staff_uid: staffUid, device_id: dev.id, happened_at: when, alert_error: alertError.slice(0, 200),
+    ip: info.ip || null, country: info.country || null, user_agent: info.ua || null,
   });
+  await forgetOldIps();
   if (alertError) console.error("lock-out alert not sent:", alertError);
+}
+// IP addresses and browser details are only kept for KEEP_IP_DAYS.
+async function forgetOldIps() {
+  const old = minutesAgo(KEEP_IP_DAYS * 24 * 60);
+  await db.from("lock_events").update({ ip: null, country: null, user_agent: null }).lt("at", old).not("ip", "is", null);
+  await db.from("auth_failures").update({ ip: null, country: null, user_agent: null }).lt("at", old).not("ip", "is", null);
 }
 // Sends in the background where the runtime allows it, so the person's sign-in screen doesn't wait for WhatsApp.
 function inBackground(p: Promise<unknown>) {
@@ -248,7 +294,7 @@ async function useCode(purpose: "signin" | "link", deviceId: string, challenge: 
 }
 
 /* ------------------------------------------------------------ sign-in */
-async function signin(body: any) {
+async function signin(body: any, info: Info = NO_INFO) {
   const staffUid = String(body?.staff_uid ?? ""), pin = String(body?.pin ?? "");
   const { dev, error } = await device(String(body?.device_key ?? ""));
   if (error) return error;
@@ -258,11 +304,11 @@ async function signin(body: any) {
   const d = await staffRecord(staffUid);
   const ok = /^\d{4,8}$/.test(pin) && d.pin_hash && d.pin_salt && Number(d.active ?? 1) && same(await pinHash(pin, d.pin_salt), d.pin_hash);
   if (!ok) {
-    await db.from("auth_failures").insert({ what: "pin", who: staffUid });
+    await db.from("auth_failures").insert({ what: "pin", who: staffUid, ip: info.ip || null, country: info.country || null, user_agent: info.ua || null });
     if (d.name) { // a lock that starts with this try: tell the owner once (not for made-up names)
       const st = await lockState(staffUid); // counts only reach 5 (or 15) once: later tries are refused before counting
       const kind = st.wrong_today === 15 ? "locked_day" : st.wrong_15 === 5 ? "locked" : "";
-      if (kind) await inBackground(lockAlert(kind, staffUid, String(d.name), dev, new Date().toISOString(), st.until));
+      if (kind) await inBackground(lockAlert(kind, staffUid, String(d.name), dev, new Date().toISOString(), st.until, info));
     }
     return fail("Name or PIN is wrong.", 401);
   }
@@ -322,13 +368,15 @@ async function locksList() {
   const names = Object.fromEntries((staff ?? []).map((r: any) => [r.uid, String(r.data?.name ?? "")]));
   const { data: devs } = await db.from("devices").select("id, name");
   const devNames = Object.fromEntries((devs ?? []).map((x: any) => [x.id, String(x.name ?? "")]));
-  const { data: ev } = await db.from("lock_events").select("at, kind, staff_uid, device_id, alert_error").gt("at", minutesAgo(7 * 24 * 60));
+  const { data: ev } = await db.from("lock_events").select("at, kind, staff_uid, device_id, alert_error, ip, country, user_agent, tries").gt("at", minutesAgo(7 * 24 * 60));
   const recent = (ev ?? []).sort((a: any, b: any) => new Date(b.at).getTime() - new Date(a.at).getTime()).slice(0, 8)
-    .map((e: any) => ({ at: e.at, kind: e.kind, name: names[e.staff_uid] || "Someone", device: devNames[e.device_id] || "", alert_sent: e.kind === "unlocked" ? null : !e.alert_error, alert_error: e.alert_error || "" }));
+    .map((e: any) => ({ at: e.at, kind: e.kind, name: e.kind === "join_wrong" ? "" : names[e.staff_uid] || "Someone", device: devNames[e.device_id] || "",
+      alert_sent: e.kind === "unlocked" ? null : !e.alert_error, alert_error: e.alert_error || "", tries: e.tries ?? null,
+      from: e.kind === "unlocked" ? "" : whereFrom({ ip: e.ip ?? "", country: e.country ?? "", ua: e.user_agent ?? "" }) }));
   const num = await shopNumber();
   return json({ people, recent, alerts_to: num ? masked(num.phone) : "" });
 }
-async function lockReport(body: any) {
+async function lockReport(body: any, info: Info = NO_INFO) {
   const { dev, error } = await device(String(body?.device_key ?? ""));
   if (error) return error;
   const staffUid = String(body?.staff_uid ?? "").slice(0, 64);
@@ -338,7 +386,7 @@ async function lockReport(body: any) {
   if (!d.name || isNaN(when.getTime()) || when.getTime() < Date.now() - 24 * 3600000 || when.getTime() > Date.now() + 5 * 60000) return json({ ok: true, sent: false });
   const { data: mine } = await db.from("lock_events").select("staff_uid, at").eq("kind", "locked_offline").eq("device_id", dev.id).gt("at", minutesAgo(24 * 60));
   if ((mine ?? []).length >= 3 || (mine ?? []).some((e: any) => e.staff_uid === staffUid && new Date(e.at).getTime() > Date.now() - 20 * 60000)) return json({ ok: true, sent: false });
-  await inBackground(lockAlert("locked_offline", staffUid, String(d.name), dev, when.toISOString()));
+  await inBackground(lockAlert("locked_offline", staffUid, String(d.name), dev, when.toISOString(), "", info));
   return json({ ok: true, sent: true });
 }
 async function waStatus() {
@@ -352,14 +400,15 @@ Deno.serve(async (req): Promise<Response> => {
   const path = new URL(req.url).pathname.split("/").pop();
   try {
     const body = await req.json().catch(() => ({}));
-    if (path === "signin") return await signin(body);
+    const info = requestInfo(req);
+    if (path === "signin") return await signin(body, info);
     if (path === "verify") return await verify(body);
     if (path === "status") {
       const { error } = await device(String(body?.device_key ?? ""));
       if (error) return error;
       return json({ wa_code_on: await codeOn() });
     }
-    if (path === "lock-report") return await lockReport(body);
+    if (path === "lock-report") return await lockReport(body, info);
     if (!path?.startsWith("wa-") && path !== "locks" && path !== "unlock") return fail("Not found", 404);
 
     const me = await owner(body);

@@ -14,6 +14,7 @@ class Q {
   gt(c: string, v: any) { this.filters.push(r => r[c] > v); return this; }
   lt(c: string, v: any) { this.filters.push(r => r[c] < v); return this; }
   is(c: string, v: any) { this.filters.push(r => (r[c] ?? null) === v); return this; }
+  not(c: string, op: string, v: any) { if (op !== "is") throw new Error("mock: not() only supports is"); this.filters.push(r => (r[c] ?? null) !== v); return this; }
   match(r: any) { return this.filters.every(f => f(r)); }
   run(single = false) {
     const rows = tables[this.t];

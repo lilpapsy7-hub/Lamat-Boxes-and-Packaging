@@ -139,5 +139,45 @@ r = await call("lock-report", { device_key: KEY2, staff_uid: "esi", at: new Date
 r = await call("lock-report", { device_key: KEY2, staff_uid: "own", at: new Date().toISOString() }); t("4th from same device in a day dropped", r.body.sent === false, r);
 t("offline reports don't lock anyone on the server", (await call("signin", { device_key: KEY, staff_uid: "own", pin: "123456" })).status === 200);
 
+// 11. Where the wrong PINs came from: device type, IP and country, in the alert and the owner's list
+const IPH = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Mobile/15E148 Safari/604.1";
+const callH = async (path: string, body: any, headers: Record<string, string>) => { const r = await handler(new Request("http://x/shop-auth/" + path, { method: "POST", body: JSON.stringify(body), headers })); return { status: r.status, body: await r.json() }; };
+tables.lock_events = []; tables.auth_failures = [];
+const s4 = sent.length;
+const H = { "cf-connecting-ip": "41.66.12.34", "cf-ipcountry": "GH", "user-agent": IPH };
+for (let i = 0; i < 5; i++) r = await callH("signin", { device_key: KEY2, staff_uid: "kofi", pin: "0000" }, H);
+const msg = sent.at(-1)!;
+t("alert sent with details", sent.length === s4 + 1, sent.slice(s4));
+t("alert has device type, IP, country", /on Till \(Safari on an iPhone, IP 41\.66\.12\.34, Ghana\) at \d\d:\d\d/.test(msg), msg);
+t("check line names the device only once", /check who has Till\./.test(msg), msg);
+t("still no PIN in alert", !/0000|1357/.test(msg), msg);
+t("failures keep IP", tables.auth_failures.every((f: any) => f.ip === "41.66.12.34" && f.country === "GH"), tables.auth_failures);
+t("event keeps IP", tables.lock_events[0].ip === "41.66.12.34" && tables.lock_events[0].user_agent === IPH, tables.lock_events[0]);
+r = await call("locks", { device_key: KEY, session: ownerTok });
+t("owner list shows where from", r.body.recent[0].from === "Safari on an iPhone, IP 41.66.12.34, Ghana", r.body.recent[0]);
+await call("unlock", { device_key: KEY, session: ownerTok, staff_uid: "kofi" });
+r = await call("locks", { device_key: KEY, session: ownerTok });
+t("unlock line has no IP", r.body.recent[0].kind === "unlocked" && r.body.recent[0].from === "", r.body.recent[0]);
+// x-forwarded-for fallback, made-up header values ignored, scripts named as such
+tables.lock_events = []; tables.auth_failures = [];
+for (let i = 0; i < 5; i++) await callH("signin", { device_key: KEY2, staff_uid: "kofi", pin: "0000" }, { "x-forwarded-for": "102.176.1.2, 10.0.0.1", "cf-ipcountry": "<b>", "user-agent": "python-requests/2.31 http://evil.example" });
+t("forwarded IP used, bad country dropped, script named", /\(a script or automated browser, IP 102\.176\.1\.2\)/.test(sent.at(-1)!) && !/evil/.test(sent.at(-1)!), sent.at(-1));
+await call("unlock", { device_key: KEY, session: ownerTok, staff_uid: "kofi" });
+tables.lock_events = []; tables.auth_failures = [];
+for (let i = 0; i < 5; i++) await callH("signin", { device_key: KEY2, staff_uid: "kofi", pin: "0000" }, { "cf-connecting-ip": "1.2.3.4; drop", "user-agent": "Mozilla/5.0 (Linux; Android 9; Infinix X652C) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/101.0.0.0 Mobile Safari/537.36", "cf-ipcountry": "NG" });
+t("bad IP dropped, Android named, no model", /\(Chrome on an Android phone, Nigeria\)/.test(sent.at(-1)!) && !/Infinix|drop/.test(sent.at(-1)!), sent.at(-1));
+await call("unlock", { device_key: KEY, session: ownerTok, staff_uid: "kofi" });
+// offline report from a phone: says the details are from when it reported
+tables.lock_events = [];
+r = await callH("lock-report", { device_key: KEY2, staff_uid: "esi", at: new Date().toISOString() }, H);
+t("offline report: reported later from", /on Till \(it reported this later from Safari on an iPhone, IP 41\.66\.12\.34, Ghana\)/.test(sent.at(-1)!), sent.at(-1));
+// IP and browser details older than 30 days are cleared on the next alert
+tables.auth_failures.push({ what: "pin", who: "zz", at: new Date(Date.now() - 31 * 86400000).toISOString(), ip: "9.9.9.9", country: "US", user_agent: "x" });
+tables.lock_events.push({ kind: "locked", staff_uid: "zz", at: new Date(Date.now() - 31 * 86400000).toISOString(), alert_error: "", ip: "9.9.9.9", country: "US", user_agent: "x" });
+tables.auth_failures.push({ what: "pin", who: "zz", at: new Date(Date.now() - 29 * 86400000).toISOString(), ip: "8.8.8.8", country: "US", user_agent: "y" });
+for (let i = 0; i < 5; i++) await callH("signin", { device_key: KEY2, staff_uid: "ama", pin: "0000" }, H);
+t("old IPs cleared", !tables.auth_failures.some((f: any) => f.ip === "9.9.9.9") && !tables.lock_events.some((f: any) => f.ip === "9.9.9.9"), tables.auth_failures.filter((f: any) => f.who === "zz"));
+t("recent IPs kept", tables.auth_failures.some((f: any) => f.ip === "8.8.8.8"));
+
 console.log(`${pass} passed, ${failN} failed`);
 if (failN) Deno.exit(1);
