@@ -642,6 +642,8 @@ const SITE_PHOTO = /^https:\/\/lamatboxesanddecor\.com\/img\/products\/[\w-]+\.(
 function photoUrl(u) {
   return typeof u === "string" && (u.startsWith(`${ONLINE_URL}/storage/v1/object/public/product-images/`) || SITE_PHOTO.test(u)) ? u : "";
 }
+// Hamper baskets and items may also use a photo the owner uploaded in the staff app (the shop's promos storage).
+const hPhoto = u => photoUrl(u) || (typeof u === "string" && u.startsWith(`${ONLINE_URL}/storage/v1/object/public/promos/`) ? u : "");
 function card(p) {
   const qty = basket[p.uid] || 0;
   const sizes = sizesOf(p);
@@ -1435,8 +1437,8 @@ function renderHamper() {
   $("#panel-body").innerHTML = `<div class="hb">
     <div class="hb-main">
       <section class="co-sec"><h3><i>1</i>Choose your ${esc(hWord())}</h3><div class="hb-boxes">${boxes.map(b => `<button type="button" class="hb-box${b.key === hb.box ? " on" : ""}" data-box="${esc(b.key)}" aria-pressed="${b.key === hb.box}">
-        <span class="hb-ph${b.p.category === "Baskets" ? " fit" : ""}">${photoUrl(b.p.image) ? `<img src="${esc(photoUrl(b.p.image))}" alt="" loading="lazy">` : iconFor(b.p.name, b.p.category)}</span><b>${esc(b.p.name)}</b>${b.label ? `<small>${esc(b.label)}</small>` : ""}<span class="hb-pr">${b.price === null ? "Price on call" : money(b.price)}</span></button>`).join("")}</div></section>
-      <section class="co-sec"><h3><i>2</i>Fill it</h3><p class="co-hint">Add as many of each as you like.</p><div class="hb-items">${fillers().map(f => { const q = hb.items[f.name] || 0; return `<div class="hb-it${q ? " on" : ""}"><span><b>${esc(f.name)}</b><small>${askPrice(f) ? "Price on call" : money(fPrice(f))}</small></span>
+        <span class="hb-ph${b.p.category === "Baskets" ? " fit" : ""}">${hPhoto(b.p.image) ? `<img src="${esc(hPhoto(b.p.image))}" alt="" loading="lazy">` : iconFor(b.p.name, b.p.category)}</span><b>${esc(b.p.name)}</b>${b.label ? `<small>${esc(b.label)}</small>` : ""}<span class="hb-pr">${b.price === null ? "Price on call" : money(b.price)}</span></button>`).join("")}</div></section>
+      <section class="co-sec"><h3><i>2</i>Fill it</h3><p class="co-hint">Add as many of each as you like.</p><div class="hb-items">${fillers().map(f => { const q = hb.items[f.name] || 0; return `<div class="hb-it${q ? " on" : ""}${hPhoto(f.image) ? " ph" : ""}">${hPhoto(f.image) ? `<img class="hb-ith" src="${esc(hPhoto(f.image))}" alt="" loading="lazy">` : ""}<span><b>${esc(f.name)}</b><small>${askPrice(f) ? "Price on call" : money(fPrice(f))}</small></span>
         ${q ? `<div class="stepper"><button type="button" data-fm="${esc(f.name)}" aria-label="One less ${esc(f.name)}">−</button><span>${q}</span><button type="button" data-fp="${esc(f.name)}" aria-label="One more ${esc(f.name)}">+</button></div>` : `<button type="button" class="btn sm ghost" data-fp="${esc(f.name)}">Add</button>`}</div>`; }).join("")}</div></section>
     </div>
     <aside class="hb-side co-sec"><h3>Your hamper</h3>
