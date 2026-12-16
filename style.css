@@ -1753,3 +1753,21 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
   #drawer.page .co-side .co-totals { box-shadow: none; border-radius: 0; }
   #drawer.page .co-side .co-bar { background: none; }
 }
+
+/* ---------- Less purple at the bottom of the page: the "Book a setup" section turns light champagne,
+   and the footer becomes a deep, almost-black plum with a gold rule, so the two no longer blend into one purple block. ---------- */
+body .bookings { color: var(--ink);
+  background: radial-gradient(620px 380px at 10% 0%, rgba(214, 8, 94, .10), transparent 70%),
+    radial-gradient(560px 380px at 92% 100%, rgba(212, 160, 60, .18), transparent 70%), #FBF5EC;
+  border-top: 1px solid #EBDDC4; border-bottom: 1px solid #EBDDC4; }
+body .bookings::before { background-image: radial-gradient(circle, rgba(184, 134, 42, .30) 1.2px, transparent 1.6px); opacity: .55; }
+body .bk-head h2 { color: var(--navy); }
+body .bk-head .eyebrow { color: #B07A1E; }
+body .bk-head p { color: var(--muted); }
+body .bk-group { color: #9A7A4A; }
+body .bk-card { box-shadow: 0 1px 2px rgba(74, 10, 110, .06), 0 18px 36px -24px rgba(74, 10, 110, .45); border: 1px solid #F0E4D2; }
+body .bookings .bk-note { color: var(--muted); }
+body .foot { background: radial-gradient(700px 300px at 85% 0%, rgba(212, 160, 60, .12), transparent 70%), #1C0B26; position: relative; }
+body .foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, #B8862A, #F2D48A 50%, #B8862A); }
+body .foot-band { border-color: rgba(242, 212, 138, .22) !important; background: rgba(255, 255, 255, .03); }
+body .fb-tag { color: #fff; }
