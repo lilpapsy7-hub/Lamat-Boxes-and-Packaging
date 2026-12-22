@@ -1788,6 +1788,10 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
 .wrap.trust .sup-links a svg { color: #fff !important; }
 #toast { width: max-content; max-width: min(92vw, 460px); }
 .sup-wa, .foot .sup-links a.sup-wa { background: #1B7F43; }
+/* the whole product shows, whatever shape the photo is (tall photos used to be cut to the wall behind the bag) */
+.pp-ph:not(.none) { position: relative; aspect-ratio: 1; }
+.pp-ph:not(.none) img { position: absolute; inset: 0; object-fit: contain; }
+@media (min-width: 761px) { .pp-ph:not(.none) { position: sticky; } }
 .pp-add span { white-space: nowrap; }
 .pp-add .pp-amt::before { content: "· "; }
 .panel:focus { outline: none; }
