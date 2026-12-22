@@ -38,11 +38,13 @@
 </head>
 <body class="look-b look-luxe look-apple">
 <header class="top rt">
+  <!-- The season's greeting bar goes in before the page is first drawn, so nothing jumps down afterwards. app.js (festive) adds the rest. -->
+  <script>(function(){var q=new URLSearchParams(location.search),d=new Date(),m=d.getMonth(),n=d.getDate();if(q.has("offseason")||!(q.has("festive")||m===11||(m===0&&n<=6)))return;var x=m===11&&n<=25,b=document.createElement("div");b.className="fest-bar";b.id="fest-bar";b.innerHTML='<div class="wrap"><span class="fb-star" aria-hidden="true">✦</span><span>'+(x?'Christmas hampers are taking orders now.<span class="fb-more"> Order early to get the delivery day you want.</span>':'Happy New Year from Lamat!<span class="fb-more"> Start the year with gifts and decor that impress.</span>')+'</span><a href="#products">'+(x?"Shop hampers":"Shop the season")+' →</a></div>';document.body.prepend(b)})()</script>
   <div class="wrap bar">
     <a class="brand" href="./"><span id="logo"></span><span class="bname"><span id="shop-name">Lamat Boxes and Decor</span><small>Boxes · Bags · Gifts · Decor</small></span></a>
     <div class="search hsearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input id="search" type="search" placeholder="Search bags, boxes, hampers, decor…" aria-label="Search products"></div>
     <a class="hbook" href="#bookings" data-booklink hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 3.5v4M16 3.5v4M4 10h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Book a setup</span></a>
-    <button class="hbook hacct" id="open-orders" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>My orders</span></button>
+    <button class="hbook hacct" id="open-orders" type="button" aria-label="My orders"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>My orders</span></button>
     <button class="hbook hacct hwish" id="open-wish" type="button" aria-label="Saved items"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.6-4.6-9.2-9.4C1.7 7.5 3.8 4.4 7.1 4.4c2 0 3.6 1.1 4.9 2.9 1.3-1.8 2.9-2.9 4.9-2.9 3.3 0 5.4 3.1 4.3 6.5-1.6 4.8-9.2 9.4-9.2 9.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Saved</span><b id="wish-n" hidden>0</b></button>
     <button class="basket-btn cart-btn" id="open-basket" aria-label="Open cart">
       <span class="cart-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 4h2.3l2.4 11.1c.15.7.77 1.2 1.48 1.2h8.9c.7 0 1.3-.47 1.47-1.15L21 8H6.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.3" cy="19.6" r="1.5" fill="currentColor"/><circle cx="17" cy="19.6" r="1.5" fill="currentColor"/></svg><b id="count">0</b></span>
@@ -78,7 +80,8 @@
 <main class="wrap">
   <section id="promos" class="promos" hidden aria-label="Promotions"></section>
   <section id="cats" class="cats" hidden aria-label="Shop by category"></section>
-  <div id="products" class="products"><p class="muted center">Loading products…</p></div>
+  <div id="products" class="products"><p class="sr-only" role="status">Loading products…</p><div class="prow sk-row" aria-hidden="true"><i class="sk sk-h"></i><div class="sk-cards"><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span></div></div><div class="prow sk-row" aria-hidden="true"><i class="sk sk-h"></i><div class="sk-cards"><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span><span class="sk-card"><i class="sk sk-ph"></i><i class="sk"></i><i class="sk sk-s"></i><i class="sk sk-b"></i></span></div></div></div>
+  <noscript><p class="empty">Please switch on JavaScript to see our products, or call or WhatsApp us on 024 912 4033 to order.</p></noscript>
   <section id="hamper-cta" class="quote-cta hamper-cta" hidden aria-label="Build your own hamper"></section>
   <section class="quote-cta" aria-label="Custom branded packaging">
     <div><span class="qc-kick">For businesses &amp; events</span><h2>Bags and boxes with your logo</h2>
@@ -142,7 +145,7 @@
 
 <div id="drawer" class="drawer" hidden>
   <div class="shade" data-close></div>
-  <aside class="panel" role="dialog" aria-label="Your cart">
+  <aside class="panel" role="dialog" aria-modal="true" aria-labelledby="panel-title" tabindex="-1">
     <div class="panel-head"><h2 id="panel-title">Your cart</h2><button class="x" data-close aria-label="Close">×</button></div>
     <div id="panel-body"></div>
   </aside>
