@@ -1785,7 +1785,7 @@ p.mo-rated { margin: 10px 0 0; font-weight: 700; }
 .bk-foot { flex-wrap: wrap; }
 .bk-foot .add { white-space: nowrap; }
 .card .inside-hint { margin: 0 0 4px; }
-.trust .sup-links a svg { color: #fff !important; }
+.wrap.trust .sup-links a svg { color: #fff !important; }
 #toast { width: max-content; max-width: min(92vw, 460px); }
 .sup-wa, .foot .sup-links a.sup-wa { background: #1B7F43; }
 .pp-add span { white-space: nowrap; }
