@@ -319,7 +319,7 @@ function baseFor(uid, size) {
   const p = product(uid);
   if (!p) return null;
   const sizes = sizesOf(p);
-  if (sizes.length) { const s = sizes.find(x => x.name === size); return s ? { p, size, label: `${p.name} (${s.name})`, price: toCents(s.price) } : null; }
+  if (sizes.length) { const s = sizes.find(x => x.name === size); return s ? { p, size, label: sizeText(s.name) ? `${p.name} (${sizeText(s.name)})` : p.name, price: toCents(s.price) } : null; }
   return size ? null : { p, size: "", label: p.name, price: toCents(p.price) };
 }
 const splitKey = key => { const i = key.indexOf("::"); return i < 0 ? [key, ""] : [key.slice(0, i), key.slice(i + 2)]; };
@@ -377,6 +377,9 @@ const CATALOG_KEY = "shopweb.catalog.v1";
 // "LAMAT BOXES AND DECOR" -> "Lamat Boxes and Decor": capitals get cut off on phones and read as shouting.
 const niceName = n => { n = String(n || "").trim(); if (!n || n !== n.toUpperCase() || !/[A-Z]/.test(n)) return n;
   return n.toLowerCase().replace(/\S+/g, (w, i) => i && /^(and|of|the|for|in|at)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)); };
+// "Wine Paper bag" -> "Wine Paper Bag", and a bag named only by its paper size says what it is: "Customized A4 Paper Bag". Must match tidyName() in worker.js.
+const tidyName = (n, cat) => { n = String(n || "").trim().replace(/\s+/g, " ").replace(/ ([a-z])(?=[a-z]*)/g, (m, c, i, s) => /^ (and|of|the|for|in|with|or|to)\b/.test(s.slice(i)) ? m : " " + c.toUpperCase());
+  return /\bA\d$/.test(n) && /^paper bags?$/i.test(cat || "") ? n + " Paper Bag" : n; };
 // Offline mode: sw.js keeps the shop's pages on the phone, and this saved price list lets customers browse with no
 // internet. Saved prices are never shown as current without a note (netNote), and checkout re-checks them online first.
 const CATALOG_AT_KEY = "shopweb.catalogAt.v1"; // when the saved price list was last fetched
@@ -447,7 +450,7 @@ function showCatalog(data, fromCache) {
     const catName = {}, score = c => (/s$/i.test(c) ? 2 : 0) + (/^[A-Z]/.test(c) ? 1 : 0);
     for (const p of catalog.products) { const c = String(p.category || "").trim().replace(/\s+/g, " "), k = catKey(c); if (k && (!catName[k] || score(c) > score(catName[k]))) catName[k] = c; }
     const tidy = c => { c = c.replace(/^./, x => x.toUpperCase()); return c === c.toUpperCase() ? c : c[0] + c.slice(1).replace(/ [A-Z](?=[a-z])/g, x => x.toLowerCase()); };
-    for (const p of catalog.products) p.category = catName[catKey(p.category)] ? tidy(catName[catKey(p.category)]) : "";
+    for (const p of catalog.products) { p.category = catName[catKey(p.category)] ? tidy(catName[catKey(p.category)]) : ""; p.name = tidyName(p.name, p.category); }
   } catch (e) { return; }
   if (!location.pathname.startsWith("/p/")) document.title = homeTitle(); // a product page keeps the title the server gave it
   $("#shop-name").textContent = catalog.shop_name;
@@ -458,7 +461,10 @@ function showCatalog(data, fromCache) {
   }
   renderHero(); renderPromos(); renderHamperCta(); renderWishCount(); renderBookings(); renderAbout(); renderChips(); renderDeals(); renderFooter(); renderProducts(); renderCount();
 }
-const categories = () => [...new Set(catalog.products.map(p => p.category).filter(Boolean))];
+// In the Christmas weeks the hampers come first, everywhere the categories are listed.
+const categories = () => { const l = [...new Set(catalog.products.map(p => p.category).filter(Boolean))]; return xmasOn() ? l.sort((a, b) => /hamper/i.test(b) - /hamper/i.test(a)) : l; };
+// "1 box, small" -> "Small", "1 bag, A4 size" -> "A4 size", "1 hamper" -> "": what is worth showing beside a price.
+const sizeText = s => { const t = String(s || "").replace(/^1\s+(box|bag|hamper|package)\b[\s,]*/i, "").trim(); return t && t[0].toUpperCase() + t.slice(1); };
 function showCategory(c) {
   filter.category = c; renderChips(); renderProducts();
   const top = $("#products").getBoundingClientRect().top + scrollY - ($("header.top").offsetHeight + 12);
@@ -585,7 +591,7 @@ const SOUND_IC = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 
 function promoMedia(p) {
   if (p.type === "image" && promoFile(p.url)) return `<a href="${esc(promoFile(p.url))}" target="_blank" rel="noopener"><img src="${esc(promoFile(p.url))}" alt="${esc(p.title || "Promotion")}" loading="lazy"></a>`;
   // Videos play by themselves, muted (phones and browsers only allow sound after a tap), and loop.
-  if (p.type === "video" && promoFile(p.url)) return `<video src="${esc(promoFile(p.url))}" muted autoplay loop playsinline preload="auto"></video>
+  if (p.type === "video" && promoFile(p.url)) return `<video data-src="${esc(promoFile(p.url))}" muted loop playsinline preload="none"></video>
     <button class="pm-sound" type="button" aria-label="Turn sound on">${SOUND_IC(false)}<span>Tap for sound</span></button>`;
   if (p.type === "youtube" && youTubeId(p.url)) { const id = youTubeId(p.url);
     return `<iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=1&loop=1&playlist=${id}&playsinline=1&rel=0&modestbranding=1" title="${esc(p.title || "Video")}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`; }
@@ -650,11 +656,14 @@ function renderPromos() {
   el.querySelectorAll("[data-pdir]").forEach(b => (b.onclick = () => { const r = el.querySelector(".promo-row"); r.scrollBy({ left: Number(b.dataset.pdir) * r.clientWidth * .8, behavior: "smooth" }); }));
   // Play each video while it is on screen and pause it when it scrolls away; a tap turns the sound on or off.
   const vids = [...el.querySelectorAll("video")];
-  vids.forEach(v => { v.muted = true; v.play().catch(() => {}); });
+  // Videos are a few MB each, so one is only fetched once a visitor scrolls near it.
+  const fetchVid = v => { if (!v.getAttribute("src")) { v.src = v.dataset.src; v.preload = "metadata"; } };
+  vids.forEach(v => (v.muted = true));
   if ("IntersectionObserver" in window) {
-    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) e.target.play().catch(() => {}); else e.target.pause(); }), { threshold: .35 });
-    vids.forEach(v => io.observe(v));
-  }
+    const near = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { fetchVid(e.target); near.unobserve(e.target); } }), { rootMargin: "300px 0px" });
+    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { fetchVid(e.target); e.target.play().catch(() => {}); } else e.target.pause(); }), { threshold: .35 });
+    vids.forEach(v => { near.observe(v); io.observe(v); });
+  } else vids.forEach(v => { fetchVid(v); v.play().catch(() => {}); });
   el.querySelectorAll(".pm-sound").forEach(b => (b.onclick = e => {
     e.preventDefault();
     const v = b.parentNode.querySelector("video"); if (!v) return;
@@ -685,12 +694,14 @@ function card(p) {
     <div class="cbody"><a class="name" href="${productPath(p)}" data-open="${esc(p.uid)}">${esc(p.name)}</a>${rateLine(p.uid, true)}${insideOf(p).length ? `<a class="inside-hint" href="${productPath(p)}" data-open="${esc(p.uid)}">${insideOf(p).length} items inside · see list</a>` : ""}${tiers.length ? `<div class="bulk-hint">Buy ${tiers[0].min}+, save ${tiers[0].off}%</div>` : ""}
     ${sizes.length ? `<div class="price">${pricesDiffer(sizes) ? "<small>from</small> " : ""}${money(sizes.reduce((m, s) => toCents(s.price) < m ? toCents(s.price) : m, toCents(sizes[0].price)))}</div>
       ${sizes.length > 1 ? `<select class="size" data-size="${esc(p.uid)}" aria-label="${optWord(p) === "option" ? "Option" : "Size"} for ${esc(p.name)}">${sizes.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${pricesDiffer(sizes) ? ` · ${money(toCents(s.price))}` : ""}</option>`).join("")}</select>`
-        : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select><div class="one-size">${esc(sizes[0].name)}</div>`}
+        : `<select class="size" data-size="${esc(p.uid)}" hidden aria-hidden="true"><option value="${esc(sizes[0].name)}">${esc(sizes[0].name)}</option></select>${sizeText(sizes[0].name) ? `<div class="one-size">${esc(sizeText(sizes[0].name))}</div>` : ""}`}
       <button class="add" data-add="${esc(p.uid)}">${plus}Add to cart</button>`
     : `<div class="price">${money(toCents(p.price))}</div>
     ${qty ? `<div class="stepper"><button data-m="${esc(p.uid)}" aria-label="One less">−</button><span>${qty}</span><button data-p="${esc(p.uid)}" aria-label="One more">+</button></div>`
           : `<button class="add" data-p="${esc(p.uid)}">${plus}Add to cart</button>`}`}</div></div>`;
 }
+// A short row on a computer ends with an invitation to have the boxes or bags branded, instead of empty space.
+const brandCard = g => `<a class="row-brand" href="#quote" data-quote><span class="qc-kick">For businesses &amp; events</span><b>Your logo on our ${esc(g.toLowerCase())}</b><span>Tell us how many and by when. We'll send a price and a mock-up.</span><i>Get a quote →</i></a>`;
 function renderProducts() {
   const q = filter.search.toLowerCase();
   const list = catalog.products.filter(p => (!filter.category || p.category === filter.category) && productMatches(p, filter.search));
@@ -700,7 +711,7 @@ function renderProducts() {
   if (!list.length) { $("#products").innerHTML = `<div class="empty"><p class="muted">Nothing matches “${esc(filter.search)}”.</p></div>`; return; }
   const groups = {};
   for (const p of list) (groups[p.category || "Other"] ||= []).push(p);
-  const names = Object.keys(groups);
+  const order = categories(), names = Object.keys(groups).sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
   const rows = !filter.category && !filter.search.trim() && names.length > 1;
   const keep = {}; // keep each row's scroll position when the page redraws
   $("#products").querySelectorAll(".row-scroll").forEach(r => (keep[r.dataset.row] = r.scrollLeft));
@@ -708,11 +719,12 @@ function renderProducts() {
   $("#products").innerHTML = rows
     ? names.map(g => `<section class="prow"><div class="row-head"><h2 class="cat-title">${esc(g)}<small>${n(groups[g].length)}</small></h2>
         <span class="row-ctl"><button class="row-nav" data-dir="-1" aria-label="Scroll left">‹</button><button class="row-nav" data-dir="1" aria-label="Scroll right">›</button><button class="see-all" data-see="${esc(g)}">See all</button></span></div>
-        <div class="row-scroll" data-row="${esc(g)}"><div class="grid rowgrid">${groups[g].map(card).join("")}</div></div></section>`).join("")
+        <div class="row-scroll" data-row="${esc(g)}"><div class="grid rowgrid" style="--n:${groups[g].length}">${groups[g].map(card).join("")}${groups[g].length < 5 && /box|bag/i.test(g) ? brandCard(g) : ""}</div></div></section>`).join("")
     : `<div class="row-head list-head"><h2 class="cat-title">${filter.search.trim() ? `Results for “${esc(filter.search.trim())}”` : esc(filter.category || "All products")}<small>${n(list.length)}</small></h2>
         ${filter.category || filter.search.trim() ? `<button class="see-all" id="all-back">‹ All products</button>` : ""}</div><div class="grid">${list.map(card).join("")}</div>`;
   $("#products").querySelectorAll(".row-scroll").forEach(r => { if (keep[r.dataset.row]) r.scrollLeft = keep[r.dataset.row]; });
   $("#products").querySelectorAll("[data-see]").forEach(b => (b.onclick = () => showCategory(b.dataset.see)));
+  $("#products").querySelectorAll(".prow").forEach(r => { const s = r.querySelector(".row-scroll"); if (s.scrollWidth <= s.clientWidth + 8) r.querySelectorAll(".row-nav").forEach(b => b.remove()); }); // no arrows on a row that already fits
   wireOpen($("#products")); wireWish($("#products"));
   $("#products").querySelectorAll(".row-nav").forEach(b => (b.onclick = () => { const r = b.closest(".prow").querySelector(".row-scroll"); r.scrollBy({ left: Number(b.dataset.dir) * r.clientWidth * .85, behavior: "smooth" }); }));
   if ($("#all-back")) $("#all-back").onclick = () => { if (filter.search) { $("#search").value = ""; filter.search = ""; } showCategory(""); };
@@ -728,7 +740,7 @@ function renderProducts() {
     chosenSize[uid] = size;
     const k = keyOf(uid, size);
     setQty(k, (basket[k] || 0) + 1);
-    toast(`Added ${size} to your cart`); bump();
+    toast(`${(product(uid) || {}).name || "Item"} added to your cart`); bump();
   }));
 }
 function renderCount() {
@@ -1337,7 +1349,7 @@ function productBlurb(p) {
   const sz = sizesOf(p), shop = catalog.shop_name || "Lamat Boxes and Decor";
   return `${p.name} from ${shop}${p.category ? `, part of our ${p.category.toLowerCase()} range` : ""}. `
     + (insideOf(p).length ? `Inside: ${insideOf(p).join(", ")}. ` : "")
-    + (sz.length > 1 ? `Available in ${sz.length} ${optWord(p)}s: ${sz.map(s => s.name).join(", ")}. ` : sz.length && optWord(p) === "size" ? `Size: ${sz[0].name}. ` : "")
+    + (sz.length > 1 ? `Available in ${sz.length} ${optWord(p)}s: ${sz.map(s => s.name).join(", ")}. ` : sz.length && optWord(p) === "size" && sizeText(sz[0].name) ? `Size: ${sizeText(sz[0].name)}. ` : "")
     + "Custom branding with your logo or message is available on request. Order online and pay with MoMo, card or cash, then collect at the shop or have it delivered.";
 }
 let productUid = "", ppSize = {}, ppQty = 1;
@@ -1377,12 +1389,12 @@ function renderProduct() {
       <div class="pp-info">
         ${p.category ? `<span class="pp-kick">${esc(p.category)}</span>` : ""}
         <h1>${esc(p.name)}</h1>${rateLine(p.uid)}
-        <div class="pp-price">${money(unit)}${size ? `<small>${esc(size.name)}</small>` : ""}</div>
+        <div class="pp-price">${money(unit)}${size && sizeText(size.name) ? `<small>${esc(sizeText(size.name))}</small>` : ""}</div>
         ${bulkTiers(p).length ? `<div class="pp-bulk"><b>Bulk prices${size ? ` for ${esc(size.name)}` : ""}</b><ul>${bulkTiers(p).map(t => `<li><span>${t.min}+ pieces</span><b>${money(offPrice(unit, t.off))} each</b><small>save ${t.off}%</small></li>`).join("")}</ul><small>Count all sizes of this item together.</small></div>` : ""}
         ${sz.length > 1 ? `<div class="pp-lbl">${optWord(p) === "option" ? "Choose one" : "Size"}</div><div class="pp-sizes">${sz.map(s => `<button type="button" class="${s === size ? "on" : ""}" data-sz="${esc(s.name)}"><b>${esc(s.name)}</b><span>${money(toCents(s.price))}</span></button>`).join("")}</div>` : ""}
         <div class="pp-lbl">Quantity</div>
         <div class="pp-buy"><div class="stepper pp-qty"><button type="button" id="pp-m" aria-label="One less">−</button><span>${ppQty}</span><button type="button" id="pp-p" aria-label="One more">+</button></div>
-          <button class="btn pp-add" id="pp-add">${TROLLEY}Add to cart · ${money(offPrice(unit, bulkOff(p, pieces(p.uid) + ppQty)) * BigInt(ppQty))}</button></div>
+          <button class="btn pp-add" id="pp-add">${TROLLEY}<span>Add to cart</span><span class="pp-amt">${money(offPrice(unit, bulkOff(p, pieces(p.uid) + ppQty)) * BigInt(ppQty))}</span></button></div>
         <button class="btn ghost pp-now" id="pp-now">Buy now</button>
         ${inCart ? `<p class="pp-in">${BX_IC.check}${inCart} already in your cart. <button type="button" class="linkish" id="pp-cart">View cart</button></p>` : ""}
         ${insideOf(p).length ? `<section class="pp-inside"><h2>What's inside</h2><ul>${insideOf(p).map(i => `<li>${esc(i)}</li>`).join("")}</ul></section>` : ""}
@@ -1407,7 +1419,7 @@ function renderProduct() {
   $("#pp-m").onclick = () => { ppQty = Math.max(1, ppQty - 1); renderProduct(); };
   $("#pp-p").onclick = () => { ppQty = Math.min(999, ppQty + 1); renderProduct(); };
   const add = () => { setQty(key, (basket[key] || 0) + ppQty); bump(); };
-  $("#pp-add").onclick = () => { add(); toast(`Added ${ppQty} to your cart`); ppQty = 1; renderProduct(); };
+  $("#pp-add").onclick = () => { add(); toast(`${ppQty > 1 ? `${ppQty} × ` : ""}${p.name} added to your cart`); ppQty = 1; renderProduct(); };
   $("#pp-now").onclick = () => { add(); ppQty = 1; openPanel("checkout"); };
   if ($("#pp-cart")) $("#pp-cart").onclick = () => openPanel("basket");
   body.querySelector("[data-home]").onclick = e => { e.preventDefault(); closePanel(); };
@@ -1753,7 +1765,7 @@ function renderBookings() {
       <p>${esc((catalog.bookings || {}).intro || "Birthdays, proposals, picnics and every celebration in between. Choose a setup, pick your date, and we'll take care of the rest.")}</p></div>
     ${[["", Object.values(groups).flat()]].map(([g, ts]) => `<div class="bk-grid">${ts.map(([t, i]) => `<article class="bk-card">${many && t.group ? `<span class="bk-tag">${esc(t.group)}</span>` : ""}
       <div class="bk-ph has-photo"><img src="${esc(setupImg(t))}" alt="${esc(t.name)}" loading="lazy"></div>
-      <div class="bk-body"><h4>${esc(t.name)}</h4>${t.desc ? `<p>${esc(t.desc)}</p>` : ""}
+      <div class="bk-body"><h3>${esc(t.name)}</h3>${t.desc ? `<p>${esc(t.desc)}</p>` : ""}
         ${depOf(t) ? `<div class="bk-dep">Book with a ${money(depOf(t))} deposit</div>` : ""}<div class="bk-foot"><div class="bk-price">${setupPrice(t)}</div><button class="add" data-book="${i}">Book this setup</button></div></div></article>`).join("")}</div>`).join("")}</div>`;
   el.querySelectorAll("[data-book]").forEach(b => (b.onclick = () => openBooking(Number(b.dataset.book))));
 }
@@ -2096,7 +2108,7 @@ function pickSuggest(n) {
 }
 function wireSearch() {
   const inp = $("#search");
-  inp.setAttribute("autocomplete", "off"); inp.setAttribute("role", "combobox"); inp.setAttribute("aria-controls", "suggest");
+  inp.setAttribute("autocomplete", "off"); inp.setAttribute("role", "combobox"); inp.setAttribute("aria-controls", "suggest"); inp.setAttribute("aria-expanded", "false");
   inp.insertAdjacentHTML("afterend", `<div id="suggest" class="suggest" role="listbox" hidden></div>`);
   inp.oninput = () => { filter.search = inp.value; renderProducts(); renderSuggest(); };
   inp.onfocus = () => {
@@ -2104,6 +2116,7 @@ function wireSearch() {
     if (inp.value.trim()) renderSuggest();
   };
   inp.onblur = () => setTimeout(() => ($("#suggest").hidden = true), 150);
+  new MutationObserver(() => inp.setAttribute("aria-expanded", String(!$("#suggest").hidden))).observe($("#suggest"), { attributes: true, attributeFilter: ["hidden"] });
   inp.onkeydown = e => {
     const btns = [...$("#suggest").querySelectorAll("[data-n]")];
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -2380,11 +2393,8 @@ function festive() {
     return;
   }
   document.body.classList.add("festive");
-  const xmas = m === 11 && day <= 25;
-  const bar = document.createElement("div"); bar.className = "fest-bar";
-  bar.innerHTML = `<div class="wrap"><span class="fb-star" aria-hidden="true">✦</span><span>${xmas ? "Christmas hampers are taking orders now.<span class=\"fb-more\"> Order early to get the delivery day you want.</span>" : "Happy New Year from Lamat!<span class=\"fb-more\"> Start the year with gifts and decor that impress.</span>"}</span><a href="#products">${xmas ? "Shop hampers" : "Shop the season"} →</a></div>`;
-  if (xmas) bar.querySelector("a").onclick = e => { const hc = hamperCat(); if (hc) { e.preventDefault(); showCategory(hc); } };
-  document.body.prepend(bar);
+  const xmas = m === 11 && day <= 25, bar = $("#fest-bar"); // the bar itself is written in index.html
+  if (xmas && bar) bar.querySelector("a").onclick = e => { const hc = hamperCat(); if (hc) { e.preventDefault(); showCategory(hc); } };
   const lights = document.createElement("div"); lights.className = "fest-lights"; lights.setAttribute("aria-hidden", "true");
   lights.innerHTML = Array.from({ length: 40 }, (_, i) => `<i style="--d:${(i % 5) * .35}s"></i>`).join("");
   document.querySelector(".catnav").append(lights);
@@ -2481,6 +2491,24 @@ wireSearch(); wireBot();
 $("#open-orders").onclick = openOrders;
 $("#foot-orders").onclick = openOrders;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) closePanel(); });
+// Keyboard and screen-reader users: opening a panel moves them into it, Tab stays inside, and closing it returns them to where they were.
+(() => {
+  const dr = $("#drawer"), panel = $(".panel"); let from = null, was = dr.hidden;
+  new MutationObserver(() => {
+    if (dr.hidden === was) return;
+    was = dr.hidden;
+    if (!was) { from = document.activeElement; if (!panel.contains(from)) panel.focus({ preventScroll: true }); }
+    else if (from && from.isConnected) from.focus({ preventScroll: true });
+  }).observe(dr, { attributes: true, attributeFilter: ["hidden"] });
+  dr.addEventListener("keydown", e => {
+    if (e.key !== "Tab") return;
+    const f = [...panel.querySelectorAll("a[href],button,input,select,textarea,summary")].filter(x => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    const a = document.activeElement, first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && (a === first || a === panel)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+  });
+})();
 wirePanel();
 const checkOnline = () => (DEMO ? Promise.resolve(params.has("pay"))
   : call("functions/v1/shop-orders/info").then(r => {

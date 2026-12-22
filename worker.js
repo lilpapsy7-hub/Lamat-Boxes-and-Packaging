@@ -8,6 +8,10 @@ const ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 
 // Must match slugify() in app.js.
 const slugify = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
+// Same tidying as showCatalog() and tidyName() in app.js, so Google and link previews show the names the shop shows.
+const tidyName = (n, cat) => { n = String(n || "").trim().replace(/\s+/g, " ").replace(/ ([a-z])(?=[a-z]*)/g, (m, c, i, s) => /^ (and|of|the|for|in|with|or|to)\b/.test(s.slice(i)) ? m : " " + c.toUpperCase());
+  return /\bA\d$/.test(n) && /^paper bags?$/i.test(cat || "") ? n + " Paper Bag" : n; };
+const tidyCat = c => { c = String(c || "").trim().replace(/\s+/g, " "); if (!c) return ""; c = /s$/i.test(c) ? c : c + (/x$/i.test(c) ? "es" : "s"); return c[0].toUpperCase() + c.slice(1).toLowerCase(); };
 const pathOf = p => `/p/${slugify(p.name)}-${String(p.uid).slice(0, 8)}`;
 const photo = u => typeof u === "string" && (u.startsWith(`${SUPA}/storage/v1/object/public/product-images/`) || /^https:\/\/lamatboxesanddecor\.com\/img\/products\/[\w-]+\.(jpg|webp)$/.test(u)) ? u : "";
 const cents = t => { const m = String(t ?? "").trim().match(/^(\d+)(?:\.(\d{1,2}))?$/); return m ? Number(m[1]) * 100 + Number((m[2] || "0").padEnd(2, "0")) : null; };
@@ -20,7 +24,9 @@ async function catalog(env) {
     cf: { cacheTtl: 300, cacheEverything: true },
   });
   if (!r.ok) throw new Error(`catalog ${r.status}`);
-  return r.json();
+  const cat = await r.json();
+  for (const p of cat.products || []) { p.category = tidyCat(p.category); p.name = tidyName(p.name, p.category); }
+  return cat;
 }
 // A ready-made hamper's contents from the owner's extras setting (same as insideOf() in app.js).
 const insideOf = (cat, p) => { const l = ((cat.extras || {}).inside || {})[p.uid]; return Array.isArray(l) ? l.map(x => String(x || "").trim()).filter(Boolean).slice(0, 40) : []; };
