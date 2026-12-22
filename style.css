@@ -1832,3 +1832,125 @@ body .foot { background: radial-gradient(700px 300px at 85% 0%, rgba(212, 160, 6
 body .foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: linear-gradient(90deg, #B8862A, #F2D48A 50%, #B8862A); }
 body .foot-band { border-color: rgba(242, 212, 138, .22) !important; background: rgba(255, 255, 255, .03); }
 body .fb-tag { color: #fff; }
+
+/* ===================== Apple-style look (body.look-apple) =====================
+   Calm white and light-grey space, system type (San Francisco on iPhone and Mac), near-black text,
+   photos doing the talking, and Lamat plum used only for actions. Remove the class to go back. */
+body.look-apple { --ap-ink: #1D1D1F; --ap-2: #6E6E73; --ap-bg: #F5F5F7; --ap-line: #D2D2D7; --ap-acc: #5A0884; --ap-acc-h: #46066A;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ink: var(--ap-ink); --muted: var(--ap-2); --navy: var(--ap-ink); --line: #E8E8ED; --mist: var(--ap-bg);
+  background: #fff !important; background-image: none !important; color: var(--ap-ink); letter-spacing: -.01em; }
+body.look-apple h1, body.look-apple h2, body.look-apple h3, body.look-apple h4 { letter-spacing: -.022em; }
+/* calm: no snow, no fairy lights */
+body.look-apple .fest-snow, body.look-apple .fest-lights, body.look-apple .bookings::before, body.look-apple .promos::before, body.look-apple .ha-glow, body.look-apple .ha-ring { display: none !important; }
+/* the promo strip: Apple's thin grey banner */
+body.look-apple .fest-bar { background: var(--ap-bg); color: var(--ap-ink); font-size: 13px; }
+body.look-apple .fest-bar a, body.look-apple .fest-bar .fb-star { color: var(--ap-acc); }
+/* header: frosted white glass */
+body.look-apple header.top { background: rgba(255,255,255,.82); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid rgba(0,0,0,.08); color: var(--ap-ink); }
+body.look-apple::before { background: #fff; }
+body.look-apple .brand, body.look-apple .bname, body.look-apple .bname * { color: var(--ap-ink) !important; }
+body.look-apple .hbook, body.look-apple .hacct { color: var(--ap-ink); }
+body.look-apple .hbook:hover { background: rgba(0,0,0,.05); }
+body.look-apple .hsearch input { background: var(--ap-bg) !important; border: 0 !important; box-shadow: none !important; }
+body.look-apple .hsearch input:focus { box-shadow: 0 0 0 3px rgba(90,8,132,.25) !important; }
+body.look-apple header.top button.hacct { background: var(--ap-bg); color: var(--ap-ink); }
+body.look-apple .basket-btn, body.look-apple .cart-btn { background: var(--ap-ink) !important; color: #fff !important; box-shadow: none !important; }
+body.look-apple .catnav { background: transparent; border-top: 1px solid rgba(0,0,0,.06); }
+body.look-apple .catnav button, body.look-apple .catnav a { color: var(--ap-ink); font-weight: 500; }
+body.look-apple .catnav button:hover, body.look-apple .catnav a:hover { background: rgba(0,0,0,.05); color: var(--ap-ink); }
+body.look-apple .catnav button.on { background: var(--ap-ink); color: #fff; }
+body.look-apple .catnav a.nav-book { color: #7A5A12; background: linear-gradient(#fff,#fff) padding-box, linear-gradient(120deg, #E9C870, #B8862A 40%, #F2D48A 60%, #A87920) border-box; box-shadow: none; }
+body.look-apple .catnav a.nav-book:hover { color: #fff; background: linear-gradient(120deg,#C9962E,#B8862A) padding-box, linear-gradient(120deg, #E9C870, #B8862A) border-box; }
+/* hero: light grey canvas, big black type, plum accent word */
+body.look-apple .deals .deal-main.hero-b { background: var(--ap-bg) !important; color: var(--ap-ink); }
+body.look-apple .hero-b::before { display: none; }
+body.look-apple .hero-b h1 { color: var(--ap-ink); font-weight: 700; letter-spacing: -.035em; }
+body.look-apple .hero-b h1 em { color: var(--ap-acc); font-family: var(--display); font-style: normal; font-weight: 700; }
+body.look-apple .hero-b p, body.look-apple .hero-b p b { color: var(--ap-2); }
+body.look-apple .hero-eyebrow { color: var(--ap-2); }
+body.look-apple .hero-b .cta, body.look-apple .cta { background: var(--ap-acc) !important; color: #fff !important; box-shadow: none !important; border-radius: 999px; }
+body.look-apple .hero-b .cta:hover, body.look-apple .cta:hover { background: var(--ap-acc-h) !important; }
+body.look-apple .hero-b .cta.ghost, body.look-apple .hero-b .ghost, body.look-apple .hero-actions a:not(.cta), body.look-apple .hero-actions .cta + * { background: transparent !important; color: var(--ap-acc) !important; border: 1px solid var(--ap-acc) !important; border-radius: 999px; }
+body.look-apple .hero-trust li, body.look-apple .hero-trust { color: var(--ap-2); }
+body.look-apple .ha { box-shadow: 0 20px 40px -24px rgba(0,0,0,.35) !important; }
+body.look-apple .tile { background: var(--ap-bg) !important; border: 0; }
+body.look-apple .tile .tl-tx { box-shadow: none; background: rgba(255,255,255,.88); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+body.look-apple .tile .tl-tx small { color: var(--ap-2); }
+body.look-apple .tile .tl-tx b { color: var(--ap-ink); }
+body.look-apple .tile .tl-tx i { background: var(--ap-ink) !important; color: #fff !important; }
+/* trust strip: quiet text, no box */
+body.look-apple .wrap.trust { background: transparent; border: 0; box-shadow: none; }
+body.look-apple .trust > div { border-color: transparent !important; }
+body.look-apple .trust svg { color: var(--ap-2) !important; }
+body.look-apple .trust b, body.look-apple .trust strong { color: var(--ap-ink); }
+/* offers & news: white section, grey cards */
+body.look-apple .promos { background: var(--ap-bg); color: var(--ap-ink); }
+body.look-apple .pr-eyebrow { color: var(--ap-2); }
+body.look-apple .pr-head h2 { color: var(--ap-ink); font-weight: 700; }
+body.look-apple .pr-ctl .row-nav, body.look-apple .row-nav { background: rgba(0,0,0,.06); border: 0; color: var(--ap-ink); }
+body.look-apple .promos .promo { box-shadow: none; }
+body.look-apple .pr-tag { background: rgba(255,255,255,.9) !important; color: var(--ap-ink) !important; }
+body.look-apple .promos .pb h3 { color: var(--ap-ink); font-weight: 600; }
+body.look-apple .pr-cta { background: var(--ap-acc); }
+/* categories */
+body.look-apple .cat-tile .ct-ph { box-shadow: none !important; border: 0 !important; background: var(--ap-bg); }
+body.look-apple .cats h2, body.look-apple .cat-title { color: var(--ap-ink); }
+/* product rows: no boxes, white cards on light grey, big photos */
+body.look-apple .prow { background: transparent; border: 0; padding-left: 0; padding-right: 0; }
+body.look-apple .prow h2, body.look-apple .prow h3 { color: var(--ap-ink); font-weight: 700; }
+body.look-apple .prow h2::before, body.look-apple .prow h3::before { display: none !important; }
+body.look-apple .prow a, body.look-apple .see-all { color: var(--ap-acc); }
+body.look-apple .card { background: var(--ap-bg); border: 0; border-radius: 18px; box-shadow: none; }
+body.look-apple .card:hover { transform: none; box-shadow: 0 4px 24px rgba(0,0,0,.08); border: 0; }
+body.look-apple .card .thumb.has-photo { background: #fff; }
+body.look-apple .card .name { color: var(--ap-ink); font-weight: 600; }
+body.look-apple .card .price { color: var(--ap-ink); font-weight: 600; font-family: var(--text); }
+body.look-apple .card .add { background: var(--ap-acc); border-radius: 999px; font-weight: 600; }
+body.look-apple .card .add:hover { background: var(--ap-acc-h); }
+body.look-apple .card .stepper { border-radius: 999px; }
+/* call-outs: light, quiet */
+body.look-apple .quote-cta, body.look-apple .hamper-cta { background: var(--ap-bg) !important; color: var(--ap-ink); }
+body.look-apple .quote-cta h2 { color: var(--ap-ink); }
+body.look-apple .quote-cta p { color: var(--ap-2); }
+body.look-apple .quote-cta .qc-kick { color: var(--ap-acc); }
+body.look-apple .hc-art { background: #fff !important; color: var(--ap-acc) !important; }
+/* setups */
+body.look-apple .bookings { background: #fff !important; border: 0; }
+body.look-apple .bk-head h2 { color: var(--ap-ink); font-family: var(--display); font-weight: 700; }
+body.look-apple .bk-head .eyebrow, body.look-apple .bk-group { color: var(--ap-2); }
+body.look-apple .bk-card { background: var(--ap-bg); border: 0; box-shadow: none; }
+body.look-apple .bk-body h4 { color: var(--ap-ink); font-weight: 600; }
+body.look-apple .bk-price { color: var(--ap-ink); font-weight: 600; font-family: var(--text); }
+body.look-apple .bk-foot .add { background: var(--ap-acc); border-radius: 999px; }
+body.look-apple .bk-dep { background: #fff; color: var(--ap-2); }
+/* footer: Apple's light grey footer */
+body.look-apple .foot { background: var(--ap-bg) !important; color: var(--ap-2); }
+body.look-apple .foot::before { display: none; }
+body.look-apple .foot-band { background: #fff !important; border: 0 !important; }
+body.look-apple .foot-brand, body.look-apple .fb-tag, body.look-apple .fb-text .tm, body.look-apple .foot h3, body.look-apple .foot summary, body.look-apple .foot b { color: var(--ap-ink) !important; }
+body.look-apple .fb-tag em, body.look-apple .fb-tag span { color: var(--ap-acc) !important; }
+body.look-apple .foot a { color: var(--ap-2); }
+body.look-apple .foot a:hover { color: var(--ap-ink); }
+body.look-apple .foot .soc { background: #fff; color: var(--ap-ink); border-color: var(--ap-line); }
+body.look-apple .foot .copy, body.look-apple .fb-legal, body.look-apple .fb-legal a { color: var(--ap-2); border-color: var(--ap-line); }
+body.look-apple .foot *[class*="line"], body.look-apple .foot details { border-color: var(--ap-line) !important; }
+body.look-apple .app-btn { background: var(--ap-ink) !important; color: #fff !important; box-shadow: none !important; }
+/* hamper ticker: light grey band, white pills */
+body.look-apple .tk-row { background: var(--ap-bg); animation: none; border: 0; box-shadow: none; }
+body.look-apple .tk-row::after { display: none; }
+body.look-apple .tk-item { box-shadow: none; color: var(--ap-ink); }
+body.look-apple .tk-item img { box-shadow: none; }
+body.look-apple .tk-item em { color: var(--ap-2); font-weight: 600; }
+body.look-apple .tk-row i { color: #C7C7CC; animation: none; }
+/* setups: buttons stay on one line */
+body.look-apple .bk-foot { flex-wrap: wrap; }
+body.look-apple .bk-foot .add { white-space: nowrap; padding: 10px 18px; }
+/* footer columns on light grey */
+body.look-apple .foot-col h4 { color: var(--ap-ink); font-weight: 600; font-size: 13px; }
+body.look-apple .foot-col h4::before { background: var(--ap-line) !important; }
+body.look-apple .foot-col h4::after { color: var(--ap-2) !important; background: none !important; }
+body.look-apple .foot-col a, body.look-apple .foot-col button { color: var(--ap-2); font-size: 13px; }
+body.look-apple .foot-col a:hover, body.look-apple .foot-col button:hover { color: var(--ap-ink); }
+body.look-apple .foot-col p, body.look-apple .foot p { color: var(--ap-2); }
