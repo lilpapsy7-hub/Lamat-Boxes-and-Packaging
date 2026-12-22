@@ -2,7 +2,7 @@
 if (navigator.standalone === true) document.documentElement.classList.add("ios-app");
 /* Customer shop website.
  * Reads the public price list from the shop's online database, keeps a basket on this device,
- * and sends customers to Paystack to pay with MoMo or card. Staff data and sales are never read here.
+ * and opens Paystack's pop-up for customers to pay with MoMo or card. Staff data and sales are never read here.
  * Add ?demo to the address to try it with sample products. */
 "use strict";
 
@@ -859,7 +859,7 @@ function renderCheckout() {
         `<label><input type="radio" name="mn" value="${v}" ${promptNet === v ? "checked" : ""}><span><b>${t}</b></span></label>`).join("")}</div>
         <label for="mp">MoMo number <small>(the phone that gets the request)</small></label><input id="mp" type="tel" inputmode="tel" autocomplete="tel" placeholder="024 000 0000" value="${esc(promptPhone || d.momo || d.phone || "")}">
         <p class="co-hint">We'll send a request for <b>${money(totals(true).total)}</b> to this phone. Approve it with your MoMo PIN and your order is paid.${rider ? " The delivery fee is paid separately, on delivery." : ""}</p></div>` : ""}
-      ${PAY_ONLINE_NOW() ? `<p class="co-hint">${promptOn ? "You'll go to Paystack's secure page to pay by card." : "You'll go to Paystack's secure page to pay with MoMo (MTN, Telecel, AirtelTigo) or card."}</p>` : ""}
+      ${PAY_ONLINE_NOW() ? `<p class="co-hint">${promptOn ? "Paystack's secure card form opens here on this page. We never see or keep your card details." : "Paystack's secure form opens here on this page, to pay with MoMo (MTN, Telecel, AirtelTigo) or card."}</p>` : ""}
     </section>
 
     <button class="btn ghost" type="button" id="back">‹ Back to cart</button></div>
@@ -874,6 +874,7 @@ function renderCheckout() {
       <ul class="co-trust"><li>Packed with care in Ghana</li><li>We call to confirm every order</li><li>${deliveryOn() ? "Pickup or delivery" : "Pickup at the shop"}</li></ul>
       </div></aside></form>`;
   const shownPrices = priceVersion;
+  if (PAY_ONLINE_NOW() && !DEMO) loadPaystack().catch(() => {}); // ready by the time they tap Pay
   $("#back").onclick = () => openPanel("basket");
   addressAssist($("#ad"));
   const rerender = change => {
@@ -956,22 +957,68 @@ function renderCheckout() {
     }
     btn.disabled = true; btn.textContent = PAY_ONLINE_NOW() ? "Opening secure payment…" : PROMPT_NOW() ? "Sending the request to your phone…" : "Sending your order…";
     try {
-      const human = await humanToken();
-      const out = await call("functions/v1/shop-orders/start", {
-        human, items: lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty }),
+      const order = {
+        items: lines().map(l => l.hamper ? { hamper: { box: { uid: l.hamper.box.p.uid, size: l.hamper.box.size }, items: l.hamper.items.map(i => ({ name: i.name, qty: i.qty })) }, qty: l.qty } : { uid: l.p.uid, size: l.size, qty: l.qty }),
         customer, ...(delivery ? { delivery } : {}), ...(gift.on ? { gift: { message: gift.msg.trim().slice(0, 200), wrap: gift.wrap && giftFee() !== null } } : {}),
         pay: PAY_ONLINE_NOW() ? "online" : PROMPT_NOW() ? "prompt" : PAY_MOMO_NOW() ? "momo" : "shop", ...(momo ? { momo } : prompt ? { prompt } : PAYING_LATER() ? { pay_method: payMethod } : {}),
         ...(PAY_ONLINE_NOW() && promptOn ? { card_only: true } : {}), return_url: location.href,
-      });
+      };
+      // The same order again after closing the card form: carry on with that payment, so it can't be ordered or paid twice.
+      const same = PAY_ONLINE_NOW() ? JSON.stringify([order, String(totals(true).total)]) : "";
+      if (same && cardOrder && cardOrder.same === same && Date.now() - cardOrder.at < CARD_REUSE_MS) return cardPay(cardOrder.out, btn, err);
+      const out = await call("functions/v1/shop-orders/start", { human: await humanToken(), ...order });
       if (prompt && out.status === "failed") { err.textContent = out.text || "The MoMo payment didn't go through. No money was taken."; btn.disabled = false; btn.textContent = payLabel(); return; }
       localStorage.setItem("shopweb.lastOrder", out.reference); rememberOrder(out.reference); visitSeen("order", { link: out.reference });
       if (prompt) promptWait({ ...out, phone: prompt.phone, network: out.network || netName(prompt.network), code: prompt.network });
-      else if (out.pay_url) location.href = out.pay_url;
+      else if (out.pay_url) { cardOrder = { same, out, at: Date.now() }; cardPay(out, btn, err); }
       else placed(out, customer.name, delivery, momo);
     } catch (ex) {
       err.textContent = ex.message; btn.disabled = false; btn.textContent = payLabel();
     }
   };
+}
+/* ------------------------------------------------------------ card payment pop-up
+   Paystack's own form opens over the shop, so card details go only to Paystack. Only the shop's server, after asking
+   Paystack, marks an order paid. If the form can't open here, the customer goes to Paystack's page as before. */
+const CARD_REUSE_MS = 20 * 60 * 1000, CARD_OPEN_MS = 30 * 1000;
+let cardOrder = null; // the last online order started here: {same, out, at}
+let paystackJs = null;
+function loadPaystack() {
+  return paystackJs || (paystackJs = new Promise((ok, no) => {
+    const s = document.createElement("script"), bad = () => { clearTimeout(late); paystackJs = null; s.remove(); no(new Error("Paystack didn't load")); };
+    const late = setTimeout(bad, 10000);
+    s.src = "https://js.paystack.co/v2/inline.js";
+    s.onload = () => { if (!window.PaystackPop) return bad(); clearTimeout(late); ok(window.PaystackPop); };
+    s.onerror = bad;
+    document.head.append(s);
+  }));
+}
+async function cardPay(out, btn, err) {
+  const code = (String(out.pay_url).match(/^https:\/\/checkout\.paystack\.com\/([\w-]+)\/?$/) || [])[1];
+  const toPage = () => { location.href = out.pay_url; };
+  const isPaid = () => call("functions/v1/shop-orders/status", { reference: out.reference }).then(o => o.status === "paid").catch(() => null); // null: couldn't check
+  let done = false, late = 0;
+  const once = f => async () => { if (done) return; done = true; clearTimeout(late); await f(); }; // Paystack may report the end more than once
+  const paid = () => { cardOrder = null; return showOrder(out.reference); };
+  const failed = once(async () => { if (await isPaid()) paid(); else toPage(); });
+  if (!code) return toPage();
+  btn.disabled = true; btn.textContent = "Opening secure payment…";
+  try {
+    const pop = new (await loadPaystack())();
+    late = setTimeout(() => { failed(); pop.cancelTransaction(); }, CARD_OPEN_MS);
+    pop.resumeTransaction(code, {
+      onLoad: () => { if (done) return; clearTimeout(late); btn.textContent = "Waiting for your payment…"; },
+      onSuccess: once(paid),
+      onCancel: once(async () => { // closed: they may still have paid just before closing
+        btn.textContent = "Checking your payment…";
+        const was = await isPaid();
+        if (was) return paid();
+        err.textContent = was === null ? "We couldn't check whether your payment went through. Please check your internet connection, then look in My orders before paying again." : "You closed the payment form before paying. Your cart is saved, so you can try again or choose another way to pay.";
+        btn.disabled = false; btn.textContent = payLabel();
+      }),
+      onError: failed,
+    });
+  } catch (e) { failed(); }
 }
 function payLabel() { return PAY_ONLINE_NOW() ? `Pay ${money(totals(true).total)}` : PROMPT_NOW() ? `Pay ${money(totals(true).total)} by MoMo` : `Place order · ${money(totals(true).total)}`; }
 /* ------------------------------------------------------------ waiting for the customer to approve a MoMo prompt
@@ -1094,7 +1141,7 @@ function placed(o, name, delivery, momo) {
 }
 async function showOrder(reference, tries = 0) {
   rememberOrder(reference);
-  view = "order"; $("#drawer").classList.remove("page"); $("#drawer").hidden = false; $("#panel-title").textContent = "Your order";
+  view = "order"; $("#drawer").classList.remove("page"); $(".panel").classList.remove("wide"); $("#drawer").hidden = false; $("#panel-title").textContent = "Your order";
   if (!tries) $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Checking your payment</h3></div>`;
   let o;
   try { o = await call("functions/v1/shop-orders/status", { reference }); }
@@ -1105,12 +1152,12 @@ async function showOrder(reference, tries = 0) {
   if (o.status === "placed") {
     $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "later" }); refreshHelp(o.reference);
   } else if (o.status === "paid") {
-    basket = {}; saveBasket(); renderProducts(); renderCount();
+    basket = {}; hampers = {}; gift = { on: false, wrap: false, msg: "" }; saveBasket(); saveHampers(); renderProducts(); renderCount();
     $("#panel-title").textContent = "Order confirmed";
     $("#panel-body").innerHTML = thanksHtml({ name: o.name, reference: o.reference, total: o.total, items, mode: "paid" }); refreshHelp(o.reference);
   } else if (o.status === "pending") {
     $("#panel-body").innerHTML = `<div class="done"><div class="tick wait">…</div><h3>Payment not confirmed yet</h3>
-      <p class="muted">If you approved the MoMo prompt, give it a minute. Your cart is still saved.</p><div class="ref">${esc(o.reference)}</div></div>
+      <p class="muted">If you have just paid, give it a minute. Your cart is still saved.</p><div class="ref">${esc(o.reference)}</div></div>
       <button class="btn" id="again">Check again</button><button class="btn ghost" data-close>Back to shop</button>`;
     $("#again").onclick = () => showOrder(reference);
   } else {
