@@ -280,6 +280,27 @@ function iconFor(name, category) {
   return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${ICONS[pick ? pick[0] : "box"]}</svg>`;
 }
 const initial = n => esc(String(n || "?").trim().charAt(0).toUpperCase() || "?");
+const icon = (d, w = 1.8) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const IC_BACK = icon("M15 5l-7 7 7 7", 2), IC_GO = icon("M9 6l6 6-6 6");
+const IC_HIDE = icon("M4 4l16 16M9.5 5.8A10 10 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.7M6.3 7.7A16 16 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9.5 9.5 0 0 0 4-.9M10 10.2a2.7 2.7 0 0 0 3.8 3.8");
+const IC_SHOW = icon("M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 9.3a2.7 2.7 0 1 0 .01 0");
+const TICK = `<svg class="tick" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="28"/><path d="M17.5 29l7.5 7.5L39 21.5"/></svg>`;
+// "GHS 1,845.00" with the currency and pesewas set smaller, for the main figure on a screen.
+function bigMoney(text) {
+  const m = String(text).match(/^(\S+) (.*?)(\.\d\d)?$/);
+  return m ? `<span class="money"><small>${m[1]}</small>${m[2]}${m[3] ? `<small>${m[3]}</small>` : ""}</span>` : esc(text);
+}
+// The Hide button on Today covers the shop's figures, for when customers can see the screen. Kept on this phone.
+const HIDE_KEY = "shopsales.hide.v1";
+const amountsHidden = () => localStorage.getItem(HIDE_KEY) === "1";
+const amt = c => amountsHidden() ? `${CURRENCY} •••` : moneyNice(c);
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+// A small product photo, with the drawn icon behind it for products that have none.
+function thumb(uid, name, cls = "") {
+  const p = S.records["product:" + uid], u = p ? photoUrl(p.data.image) : "";
+  return `<span class="th ${cls}">${iconFor(p ? p.data.name : name || "", p ? p.data.category : "")}${u ? `<img src="${esc(u)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</span>`;
+}
+const itemsLine = items => { const l = items || []; return l.length ? `${l[0].name} × ${l[0].quantity}${l.length > 1 ? ` and ${l.length - 1} more` : ""}` : ""; };
 const ICON_PAY = {
   Cash: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`,
   MoMo: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 18h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
@@ -319,7 +340,7 @@ function renderJoin(err = "") {
   err = err || S.joinError || "";
   const connected = (S.key || S.code) && !staffList().length;
   app.innerHTML = `<div class="card">${LOGO}<h1>Shop Sales</h1>
-    <p class="muted">Connect this phone to your shop. The owner makes a join code on the shop PC (Settings, then Devices) or in this app (Today, then Devices and security). A code works once, for 30 minutes.</p>
+    <p class="muted">Connect this phone to your shop. The owner makes a join code on the shop PC (Settings, then Devices) or in this app (Today, then Devices). A code works once, for 30 minutes.</p>
     <label for="code">Join code</label><input id="code" autocomplete="off" autocapitalize="characters" placeholder="ABCDE-FGHJK">
     <label for="pname">Name for this phone</label><input id="pname" autocomplete="off" maxlength="40" value="${esc(S.name || "")}" placeholder="e.g. Ama's phone">
     <p class="error">${esc(err || (connected ? "Connected, but no shop was found yet. Make sure the PC has synced online." : ""))}</p>
@@ -500,7 +521,7 @@ async function checkCode() {
   }
 }
 function finishSignIn(rec, pin) {
-  user = rec; view.tab = "sell"; cart = [];
+  user = rec; cart = []; Object.assign(view, { tab: "sell", order: "", booking: "", chat: "", day: "", cartOpen: false });
   if (S.outbox.length) backgroundSync(); // send changes that were waiting for a sign-in
   render();
   if (pin) bioOffer(rec, pin);
@@ -615,11 +636,13 @@ async function bioOffer(rec, pin) {
 }
 
 /* ------------------------------------------------------------ main */
+const IC_OUT = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const NAV_IC = {
+  plus: icon("M12 5v14M5 12h14", 2.2),
   sell: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.2l2.3 11.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L21 8H6.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="20" r="1.4" fill="currentColor"/><circle cx="17" cy="20" r="1.4" fill="currentColor"/></svg>`,
   orders: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
   today: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
-  decor: `<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="9" cy="8" rx="4.2" ry="5" fill="none" stroke="currentColor" stroke-width="1.8"/><ellipse cx="16.5" cy="10" rx="3.4" ry="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 13l-.6 1.4h1.2zM16.5 14.2l-.5 1.2h1M9 14.4c0 2.6 2 3.4 3 6.6M16.5 15.4c0 2-2.6 2.8-4.5 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  decor: icon("M4 7.5A1.5 1.5 0 0 1 5.5 6h13A1.5 1.5 0 0 1 20 7.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zM4 10.5h16M8 3.5V8M16 3.5V8"),
   chats: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
 };
 const WIDE = () => matchMedia("(min-width: 960px)").matches;
@@ -631,21 +654,46 @@ function renderMain() {
   user = fresh;
   const owner = user.data.role === "owner";
   if (owner && !ownerToken()) { user = null; return renderSignIn("Your owner sign-in ran out after 12 hours. Please sign in again."); }
+  const tab = (t, ic, label, n) => `<button data-t="${t}" class="${view.tab === t ? "on" : ""}"${view.tab === t ? ` aria-current="page"` : ""}><span class="ni">${NAV_IC[ic]}${n ? `<b class="count">${n}</b>` : ""}</span><span>${label}</span></button>`;
+  const h = pageHead(owner);
   app.innerHTML = `<header class="top"><span class="mark">${LOGO}</span><div class="shop">${esc(setting("shop_name", "My Shop"))}</div>
-      <div class="who"><i>${initial(user.data.name)}</i>${esc(user.data.name)}</div><button id="out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <nav class="tabs"><button data-t="sell" class="${view.tab === "sell" ? "on" : ""}">${NAV_IC.sell}<span>Sell</span></button>
-      <button data-t="orders" class="${view.tab === "orders" ? "on" : ""}">${NAV_IC.orders}<span>Orders</span>${openOrders().length ? ` <b class="count">${openOrders().length}</b>` : ""}</button>
-      <button data-t="decor" class="${view.tab === "decor" ? "on" : ""}">${NAV_IC.decor}<span>Decor &amp; picnics</span>${newBookings().length ? ` <b class="count">${newBookings().length}</b>` : ""}</button>
-      <button data-t="chats" class="${view.tab === "chats" ? "on" : ""}">${NAV_IC.chats}<span>Chats</span>${chatsWaiting().length ? ` <b class="count">${chatsWaiting().length}</b>` : ""}</button>
-      <button data-t="today" class="${view.tab === "today" ? "on" : ""}">${NAV_IC.today}<span>${owner ? "Today" : "My sales"}</span></button></nav></header>
-    <div class="sync" id="syncline"></div><main id="main"></main>`;
+      <div class="who"><i>${initial(user.data.name)}</i>${esc(user.data.name)}</div><button id="out" aria-label="Sign out">${IC_OUT}</button>
+    <nav class="tabs" aria-label="Main">${tab("today", "today", owner ? "Today" : "My sales")}${tab("orders", "orders", "Orders", openOrders().length)}${tab("sell", "plus", "Sell")}${tab("decor", "decor", "Bookings", newBookings().length)}${tab("chats", "chats", "Chats", chatsWaiting().length)}</nav></header>
+    <div class="phead${h.back ? " sub" : ""}"${view.tab === "chats" && S.records["chat:" + view.chat] ? " hidden" : ""}>${h.back ? `<button class="iconb" id="hback" aria-label="Back">${IC_BACK}</button>` : ""}<div class="ttl"><h1>${esc(h.title)}</h1>${h.sub ? `<small>${esc(h.sub)}</small>` : ""}</div>
+      ${h.side ? `<span class="hside">${esc(h.side)}</span>` : ""}
+      ${view.tab === "today" ? `<button class="pillb" id="hide" aria-pressed="${amountsHidden()}">${amountsHidden() ? `${IC_SHOW}Show` : `${IC_HIDE}Hide`}</button>` : ""}
+      ${h.back ? "" : `<button class="pillb outb" id="out2" aria-label="Sign out ${esc(user.data.name)}"><i>${initial(user.data.name)}</i>${IC_OUT}</button>`}</div>
+    <div class="sync" id="syncline"></div><main id="main"${view.anim && !calm() ? ` class="enter"` : ""}></main>`;
+  document.getElementById("out2")?.addEventListener("click", () => signOut());
+  document.getElementById("hide")?.addEventListener("click", () => { localStorage.setItem(HIDE_KEY, amountsHidden() ? "0" : "1"); renderMain(); });
+  document.getElementById("hback")?.addEventListener("click", () => closeItem());
   document.getElementById("out").onclick = () => signOut();
-  app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => { view.tab = b.dataset.t; renderMain(); }));
+  app.querySelectorAll("nav.tabs button").forEach(b => (b.onclick = () => {
+    Object.assign(view, { tab: b.dataset.t, order: "", booking: "", chat: "", day: "", allSales: false, cartOpen: false, anim: true });
+    renderMain(); scrollTo(0, 0);
+  }));
   app.dataset.tab = view.tab;
-  app.querySelector("nav.tabs button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   renderSyncLine();
   if (view.tab === "sell") renderSell(); else if (view.tab === "orders") renderOrders(); else if (view.tab === "decor") renderBookings(); else if (view.tab === "chats") renderChats(); else renderToday();
+  view.anim = false;
 }
+const FULL_DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const FULL_MON = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+function fullDate(ymd, year) { const [y, m, d] = String(ymd).slice(0, 10).split("-").map(Number); return y ? `${year ? "" : FULL_DAY[new Date(y, m - 1, d).getDay()] + " "}${d} ${FULL_MON[m - 1]}${year ? " " + y : ""}` : String(ymd); }
+// The title at the top of each screen. An open order or booking has a back arrow and its reference instead.
+function pageHead(owner) {
+  const o = view.tab === "orders" && openRecord("order", "web_order"), b = view.tab === "decor" && openRecord("booking", "booking");
+  if (o) return { title: "Website order", back: true, side: o.data.reference };
+  if (b) return { title: "Booking", back: true, side: b.data.reference };
+  const n = openOrders().length, k = bookings().filter(x => ["new", "confirmed"].includes(x.data.status)).length, c = chatsWaiting().length;
+  return { today: { title: owner ? "Today" : "My sales", sub: fullDate(todayStr()) }, sell: { title: "New sale" },
+    orders: { title: "Orders", sub: n ? `${n} to hand over` : "Nothing to hand over" }, decor: { title: "Decor and picnics", sub: k ? `${k} coming up` : "Nothing booked yet" },
+    chats: { title: "Chats", sub: c ? `${c} waiting for a reply` : "Everyone has been answered" } }[view.tab];
+}
+const openRecord = (key, kind) => (view[key] && S.records[`${kind}:${view[key]}`]) || null;
+// Orders and bookings open on their own page; going back returns to the same place in the list.
+function openItem(key, uid) { view.listY = scrollY; view[key] = uid; view.anim = true; renderMain(); scrollTo(0, 0); }
+function closeItem() { view.order = view.booking = ""; renderMain(); scrollTo(0, view.listY || 0); }
 function renderSyncLine() {
   if (user) chatAlert();
   const el = document.getElementById("syncline");
@@ -668,7 +716,7 @@ function renderSell() {
   for (const l of cart) inCart[l.uid] = (inCart[l.uid] || 0) + l.qty;
   main.innerHTML = `<div class="filters"><input id="search" type="search" placeholder="Search products" value="${esc(view.search)}"><button class="btn ghost delfee" id="delfee" title="Add a delivery fee to this sale">+ Delivery</button></div>
     ${cats.length ? `<div class="chips"><button data-c="" class="${!view.category ? "on" : ""}">All</button>${cats.map(c => `<button data-c="${esc(c)}" class="${view.category === c ? "on" : ""}">${esc(c)}</button>`).join("")}</div>` : ""}
-    ${list.length ? `<div class="grid">${list.map(p => `<button class="prod${photoUrl(p.data.image) ? " has-photo" : ""}" data-u="${p.uid}">${photoUrl(p.data.image) ? `<img src="${esc(photoUrl(p.data.image))}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : `<span class="ic ${cats.indexOf(p.data.category) % 2 ? "p" : "b"}">${iconFor(p.data.name, p.data.category)}</span>`}<span class="pn">${esc(p.data.name)}</span><small>${sizesOf(p).length ? "from " : ""}${moneyNice(toCents(p.data.price))}</small>${inCart[p.uid] ? `<span class="badge">${inCart[p.uid]}</span>` : ""}</button>`).join("")}</div>`
+    ${list.length ? `<div class="grid">${list.map(p => `<button class="prod${photoUrl(p.data.image) ? " has-photo" : ""}" data-u="${p.uid}">${photoUrl(p.data.image) ? `<img src="${esc(photoUrl(p.data.image))}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('has-photo');this.remove()">` : `<span class="ic">${iconFor(p.data.name, p.data.category)}</span>`}<span class="pn">${esc(p.data.name)}</span><small>${sizesOf(p).length ? "from " : ""}${moneyNice(toCents(p.data.price))}</small>${inCart[p.uid] ? `<span class="badge">${inCart[p.uid]}</span>` : ""}</button>`).join("")}</div>`
       : `<div class="empty">${products().length ? "No products match." : "No products yet. Add them on the shop PC in Products."}</div>`}`;
   document.getElementById("delfee").onclick = deliveryFeeSheet;
   const s = document.getElementById("search");
@@ -692,16 +740,30 @@ function totals() {
 function renderCart() {
   let bar = document.querySelector(".cartbar");
   if (!bar) { bar = document.createElement("div"); bar.className = "cartbar"; app.appendChild(bar); }
-  if (!cart.length) { bar.innerHTML = `<div class="cart-empty">${NAV_IC.sell}<b>No items yet</b><span class="muted">Tap a product to start a sale</span></div><div class="sum"><span class="muted">Total</span><b>${moneyNice(0n)}</b></div>`; return; }
-  const t = totals(), items = cart.reduce((a, l) => a + l.qty, 0);
-  const open = view.cartOpen || WIDE();
-  bar.innerHTML = `<div class="sum"><button class="toggle" id="tog">${WIDE() ? `Total <small>(${items} item${items > 1 ? "s" : ""})</small>` : `${open ? "▾ Hide" : "▸ Show"} cart (${items} item${items > 1 ? "s" : ""})`}</button><b>${moneyNice(t.total)}</b></div>
-    ${WIDE() ? `<h3 class="cart-h">Current sale</h3>` : ""}${open ? `<div class="lines">${cart.map((l, i) => `<div class="line"><div class="nm">${esc(l.name)}<small>${moneyNice(l.price)} each</small></div>
-        <button data-m="${i}">−</button><input inputmode="numeric" data-q="${i}" value="${l.qty}"><button data-p="${i}">+</button>
-        </div><div class="line" style="grid-template-columns:1fr auto;border:0;padding-top:0"><span></span><span class="tot">${moneyNice(l.price * BigInt(l.qty))}</span></div>`).join("")}
-      <div class="sale muted"><span>Subtotal ${moneyNice(t.sub)} · Tax (${esc(t.rate)}%) ${moneyNice(t.tax)}</span><button class="btn ghost" id="clear" style="padding:6px 10px">Clear</button></div></div>` : ""}
+  const wide = WIDE();
+  if (!cart.length) view.cartOpen = false;
+  bar.className = "cartbar" + (wide ? "" : !cart.length ? " none" : view.cartOpen ? " open" : " pill");
+  if (!cart.length) { bar.innerHTML = `<h3 class="cart-h">Current sale</h3><div class="cart-empty">${NAV_IC.sell}<b>No items yet</b><span class="muted">Tap a product to start a sale</span></div><div class="topay"><small>To pay</small>${bigMoney(moneyNice(0n))}</div>`; return; }
+  const t = totals(), items = cart.reduce((a, l) => a + l.qty, 0), count = `${items} item${items > 1 ? "s" : ""}`;
+  // Phones show a black bar with the total; tapping it opens the payment page. Wide screens always show the sale on the right.
+  if (!wide && !view.cartOpen) {
+    bar.innerHTML = `<button id="tog"><span><b>${moneyNice(t.total)}</b><small>${count}</small></span><span>Take payment</span></button>`;
+    document.getElementById("tog").onclick = () => { view.cartOpen = true; renderCart(); if (!calm()) bar.classList.add("rise"); };
+    return;
+  }
+  bar.innerHTML = `${wide ? `<h3 class="cart-h">Current sale</h3>` : `<div class="phead sub"><button class="iconb" id="tog" aria-label="Back to products">${IC_BACK}</button><div class="ttl"><h1>Take payment</h1></div></div>`}
+    <div class="topay"><small>To pay</small>${bigMoney(moneyNice(t.total))}<small>${count}${t.tax > 0n ? `. Subtotal ${moneyNice(t.sub)}, tax (${esc(t.rate)}%) ${moneyNice(t.tax)}` : ""}</small></div>
+    <div class="lines"><div class="cardlist">${cart.map((l, i) => `<div class="line">${thumb(l.uid, l.name)}<div class="nm">${esc(l.name)}<small>${moneyNice(l.price * BigInt(l.qty))}${l.qty > 1 ? ` (${fixed(l.price)} each)` : ""}</small></div>
+        <button data-m="${i}" aria-label="One less">−</button><input inputmode="numeric" data-q="${i}" value="${l.qty}" aria-label="How many"><button data-p="${i}" aria-label="One more">+</button></div>`).join("")}</div>
+      <div class="lineacts"><button class="linkish" id="cartfee">Add delivery fee</button><button class="linkish" id="clear">Clear the sale</button></div></div>
+    <h3 class="paying">How are they paying?</h3>
     <div class="pay">${PAYMENTS.map(m => `<button data-pay="${m}" class="pm-${m.toLowerCase()}${ringing && ringing.data.pay_method === m ? " chosen" : ""}">${ICON_PAY[m] || ""}${m}</button>`).join("")}</div>`;
-  document.getElementById("tog").onclick = () => { view.cartOpen = !view.cartOpen; renderCart(); };
+  const lines = bar.querySelector(".lines");
+  lines.scrollTop = view.cartY || 0;
+  lines.onscroll = () => { view.cartY = lines.scrollTop; };
+  const tog = document.getElementById("tog");
+  if (tog) tog.onclick = () => { view.cartOpen = false; renderCart(); };
+  document.getElementById("cartfee").onclick = deliveryFeeSheet;
   bar.querySelectorAll("[data-m]").forEach(b => (b.onclick = () => { const l = cart[b.dataset.m]; l.qty--; if (l.qty <= 0) cart.splice(b.dataset.m, 1); renderSell(); }));
   bar.querySelectorAll("[data-p]").forEach(b => (b.onclick = () => { cart[b.dataset.p].qty++; renderSell(); }));
   bar.querySelectorAll("[data-q]").forEach(inp => (inp.onchange = () => {
@@ -711,7 +773,7 @@ function renderCart() {
     renderSell();
   }));
   const clr = document.getElementById("clear");
-  if (clr) clr.onclick = () => { if (confirm("Remove everything from the cart?")) { cart = []; ringing = null; renderSell(); } };
+  if (clr) clr.onclick = () => { if (confirm("Remove everything from this sale?")) { cart = []; ringing = null; renderSell(); } };
   bar.querySelectorAll("[data-pay]").forEach(b => (b.onclick = () => paySheet(b.dataset.pay)));
 }
 
@@ -784,13 +846,13 @@ function paySheet(method) {
   const t = totals();
   const quick = method === "Cash" ? [...new Set([t.total, ...[1000n, 2000n, 5000n, 10000n, 20000n].filter(c => c > t.total)].map(String))]
     .slice(0, 5).map(BigInt) : [];
-  const bg = sheet(`<h2>Paid by ${method}</h2><div class="big">${moneyNice(t.total)}</div>
+  const bg = sheet(`<h2>Paid by ${method}</h2><div class="big">${bigMoney(moneyNice(t.total))}</div>
     ${method === "Cash" ? `<label>Cash given (${CURRENCY})</label><input id="given" inputmode="decimal" placeholder="Leave empty if exact">
       <div class="quick">${quick.map(c => `<button data-c="${c}">${c === t.total ? "Exact" : moneyNice(c)}</button>`).join("")}</div>
       <div class="change" id="chg"></div>`
       : `<label>${method} reference (optional)</label><input id="ref" autocomplete="off">`}
     <p class="error" id="perr"></p>
-    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">Confirm sale</button></div>`);
+    <div class="row2"><button class="btn ghost" id="cancel">Cancel</button><button class="btn pink" id="ok">${method} received</button></div>`);
   const given = bg.querySelector("#given");
   if (ringing && ringing.data.momo && method === "MoMo") bg.querySelector("#ref").value = ringing.data.momo.txid || (ringing.data.momo.proof ? "MoMo screenshot checked" : ringing.data.reference || "");
   const showChange = () => {
@@ -818,8 +880,8 @@ function paySheet(method) {
     if (ringing && ringing.data.momo && method === "MoMo") { momoConfirmed(ringing, rec.uid); ringing = null; }
     else if (ringing) { finishOrder(ringing, "collected", rec.uid); ringing = null; }
     bg.remove();
-    cart = []; view.cartOpen = false;
-    renderSell();
+    cart = []; view.cartOpen = false; view.cartY = 0;
+    renderMain();
     receiptSheet(rec);
     backgroundSync();
   };
@@ -855,14 +917,41 @@ function receiptText(rec) {
   if (d.voided) L.push(`UNDONE: ${d.void_reason}`);
   return L.join("\n");
 }
-function receiptSheet(rec) {
-  const d = rec.data;
-  const bg = sheet(`<h2>Sale saved</h2>${d.change_given && toCents(d.change_given) > 0n ? `<div class="change">Give change: ${moneyNice(toCents(d.change_given))}</div>` : ""}
-    <div class="receipt">${esc(receiptText(rec))}</div>
-    <div class="row2">${navigator.share ? `<button class="btn ghost" id="share">Share receipt</button>` : "<span></span>"}<button class="btn pink" id="next">Next customer</button></div>`);
+// The receipt on screen, shaped like a till ticket. "sub" is the line under the title.
+const ticketRow = (k, v) => `<div class="sale"><span>${k}</span><b>${v}</b></div>`;
+const ticket = (head, left, total, note, rows) => `<div class="ticket">${head}
+    <div class="tk-top"><span><small>${left[0]}</small><b>${esc(left[1])}</b></span><span><small>Total</small><b class="tk-total">${total}</b></span></div>
+    <div class="tk-note"><b>${esc(note[0])}</b><span>${esc(note[1])}</span></div>${rows}</div>`;
+function saleTicket(rec, title, sub) {
+  const d = rec.data, m = c => moneyNice(toCents(c));
+  const head = d.voided ? `<h2>Sale undone</h2><p class="muted">${esc(d.void_reason || "This sale does not count.")}</p>` : `${TICK}<h2>${title}</h2><p class="muted">${sub}</p>`;
+  return ticket(head, ["Date", `${fullDate(d.created_at, true)}, ${d.created_at.slice(11, 16)}`], m(d.total), [d.payment, `Sold by ${d.staff_name}`],
+    d.items.map(i => ticketRow(`${i.quantity} × ${esc(i.name)}`, m(i.line_total))).join("") +
+    (toCents(d.tax) > 0n ? ticketRow("Subtotal", m(d.subtotal)) + ticketRow(`Tax ${esc(d.tax_rate)}%`, m(d.tax)) : "") +
+    (d.cash_given ? ticketRow("Cash given", m(d.cash_given)) + ticketRow("Change", m(d.change_given)) : "") +
+    (d.reference ? `<p class="tk-ref">${esc(d.reference)}</p>` : ""));
+}
+function ticketSheet(html, buttons) {
+  const bg = sheet(`${html}<div class="tk-acts">${buttons}</div>`);
+  bg.classList.add("tk");
+  document.getElementById("toast").hidden = true;
+  return bg;
+}
+function receiptSheet(rec, past) {
+  const d = rec.data, change = d.change_given && toCents(d.change_given) > 0n;
+  const bg = ticketSheet(`${change && !past ? `<div class="change">Give change<b>${moneyNice(toCents(d.change_given))}</b></div>` : ""}${saleTicket(rec, "Payment received", past ? "Saved sale" : "The sale is saved")}`,
+    `<button class="btn pink wide" id="next">${past ? "Close" : "Next customer"}</button>${navigator.share ? `<button class="btn plain wide" id="share">Share receipt</button>` : ""}`);
   bg.querySelector("#next").onclick = () => bg.remove();
   const sh = bg.querySelector("#share");
   if (sh) sh.onclick = () => navigator.share({ text: receiptText(rec) }).catch(() => {});
+}
+// Shown when an order that was already paid is handed to the customer: the sale itself was recorded earlier.
+function handedSheet(o) {
+  const d = o.data, name = (d.customer || {}).name || "The customer";
+  const bg = ticketSheet(ticket(`${TICK}<h2>${d.delivery ? "Order delivered" : "Order handed over"}</h2><p class="muted">${esc(name)}'s order is finished</p>`,
+    ["Order", d.reference], moneyNice(toCents(d.total)), ["Already paid", d.momo ? "MoMo" : d.payment || "Online"],
+    (d.items || []).map(i => ticketRow(`${i.quantity} × ${esc(i.name)}`, moneyNice(toCents(i.line_total)))).join("")), `<button class="btn pink wide" id="next">Back to orders</button>`);
+  bg.querySelector("#next").onclick = () => bg.remove();
 }
 
 /* ------------------------------------------------------------ today */
@@ -924,18 +1013,30 @@ function updatesHtml(o) {
     ${sent.length ? `<small class="muted">${sent.map(u => `${esc(({ confirmed: "Confirmed", ready: "Ready", out: "Out for delivery", thanks: "Thank you" })[u.what] || u.what)} sent by ${esc(u.by)} ${esc(String(u.at).slice(11, 16))}`).join(" · ")}</small>` : ""}</div>`;
 }
 
+// How an order stands, in a few words with a coloured dot.
+function orderChip(d) {
+  const [tone, text] = d.status === "cancelled" ? ["gone", "Cancelled"] : d.status !== "new" ? ["gone", d.delivery ? "Delivered" : "Collected"]
+    : d.paid ? ["paid", d.momo ? "MoMo received" : "Paid online" + (d.payment ? `, ${d.payment}` : "")]
+    : d.momo ? ["momo", "MoMo sent: check it"] : ["due", (d.delivery ? "Pay on delivery" : "Pay at the shop") + (PAYMENTS.includes(d.pay_method) ? `, ${d.pay_method}` : "")];
+  return `<span class="chip ${tone}">${esc(text)}</span>`;
+}
+// A large photo at the top of an order: its first product that has one.
+function heroPhoto(items) {
+  const u = (items || []).map(i => S.records["product:" + i.product_uid]).map(p => p && photoUrl(p.data.image)).find(Boolean);
+  return u ? `<img class="hero-img" src="${esc(u)}" alt="" onerror="this.remove()">` : "";
+}
 function renderOrders() {
   document.querySelector(".cartbar")?.remove();
   const open = openOrders();
   const done = webOrders().filter(o => o.data.status !== "new").slice(0, 15);
   const card = o => {
     const d = o.data, c = d.customer || {};
-    return `<div class="panel order"><div class="ohead"><i class="av">${initial(c.name)}</i><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
-      <div class="muted">${esc(String(d.created_at).slice(0, 10) === todayStr() ? "Today " + String(d.created_at).slice(11, 16) : String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
-      ${d.delivery ? `<div class="odel"><span class="chip del">Delivery${d.delivery.area ? " · " + esc(d.delivery.area) : ""}</span><div>${addrHtml(d.delivery.address)}</div>${d.delivery.mode === "rider" ? `<small class="muted">Delivery fee not included. Agree it by phone, then tap + Delivery when taking payment.</small>` : ""}</div>` : ""}
+    return `${heroPhoto(d.items)}<div class="panel order"><div class="muted">For ${esc(c.name)}</div><div class="obig">${bigMoney(moneyNice(toCents(d.total)))}</div>
+      <div class="muted">Ordered ${esc(String(d.created_at).slice(0, 10) === todayStr() ? "Today " + String(d.created_at).slice(11, 16) : String(d.created_at).replace("T", " ").slice(0, 16))} · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>
+      ${d.delivery ? `<div class="odel"><span class="chip del">Delivery${d.delivery.area ? " · " + esc(d.delivery.area) : ""}</span><div>${addrHtml(d.delivery.address)}</div>${d.delivery.mode === "rider" ? `<small class="muted">Delivery fee not included. Agree it by phone, then tap Add delivery fee when taking payment.</small>` : ""}</div>` : ""}
       ${c.note ? `<div class="onote">“${esc(c.note)}”</div>` : ""}
       ${(d.items || []).map(i => `<div class="sale"><span>${i.quantity} × ${esc(i.name)}</span><span>${moneyNice(toCents(i.line_total))}</span></div>`).join("")}
-      <div class="sale ototal"><b>${d.paid ? `<span class="chip paid">${d.momo ? "MoMo received" : "Paid online"}${d.payment && !d.momo ? " · " + esc(d.payment) : ""}</span>` : d.momo ? `<span class="chip momo">MoMo sent: check it</span>` : `<span class="chip due">${d.delivery ? "Pay on delivery" : "Pay at the shop"}${PAYMENTS.includes(d.pay_method) ? " · " + esc(d.pay_method) : ""}</span>`}</b><b>${moneyNice(toCents(d.total))}</b></div>
+      <div class="sale ototal"><span>Payment</span>${orderChip(d)}</div>
       ${d.momo ? `<div class="omomo">${d.momo.txid ? `MoMo transaction ID <b>${esc(d.momo.txid)}</b>` : "MoMo sent"}${d.momo.sender ? ` · from ${esc(d.momo.sender)}` : ""}${d.momo.to ? ` · to ${esc(d.momo.to)}` : ""}
         ${d.momo.proof ? `<button class="btn ghost wide" data-shot="${esc(d.reference)}" style="margin:8px 0 4px">See payment screenshot</button>` : ""}
         ${d.paid ? "" : `<small class="muted">Check the shop's MoMo for this payment of ${moneyNice(toCents(d.total))} before confirming.</small>`}</div>` : ""}
@@ -943,23 +1044,27 @@ function renderOrders() {
         : `<div class="row2"><button class="btn ghost" data-cancel="${o.uid}">Cancel order</button><button class="btn pink" data-ring="${o.uid}">${d.momo ? "MoMo received: confirm" : d.delivery ? "Delivered: take payment" : "Collected: take payment"}</button></div>`)
         : `<div class="muted">${d.status === "collected" ? (d.delivery ? "Delivered" : "Collected") : "Cancelled"} by ${esc(d.handled_by || "")} · ${esc(String(d.handled_at || "").replace("T", " ").slice(0, 16))}</div>`}${updatesHtml(o)}</div>`;
   };
-  document.getElementById("main").innerHTML = `${ordersSwitch()}
-    ${open.length ? open.map(card).join("") : `<div class="empty">No new website orders. New orders show here within a minute.</div>`}
-    ${done.length ? `<h3 class="olater">Earlier orders</h3>${done.map(card).join("")}` : ""}
+  const row = o => { const d = o.data, c = d.customer || {}, first = (d.items || [])[0] || {};
+    return `<button class="orow" data-open="${o.uid}">${thumb(first.product_uid, first.name, "lg")}<span class="or-main"><span class="or-top"><b>${esc(c.name)}</b><b>${moneyNice(toCents(d.total))}</b></span>
+      <span class="or-sub">${esc(itemsLine(d.items))}</span>${orderChip(d)}</span></button>`; };
+  const one = openRecord("order", "web_order");
+  document.getElementById("main").innerHTML = one ? card(one)
+    : `${open.length ? open.map(row).join("") : `<div class="empty">No new website orders. New orders show here within a minute.</div>`}
+    ${done.length ? `<h2 class="sec">Earlier orders</h2>${done.map(row).join("")}` : ""}
     <button class="btn ghost wide" id="syncbtn" style="margin-top:10px">Check for new orders</button>`;
-  wireOrdersSwitch();
+  document.querySelectorAll("[data-open]").forEach(b => (b.onclick = () => openItem("order", b.dataset.open)));
   const find = uid => S.records["web_order:" + uid];
   document.querySelectorAll("[data-ring]").forEach(b => (b.onclick = () => {
     const o = find(b.dataset.ring);
     cart = (o.data.items || []).map(i => ({ uid: i.product_uid, name: i.name, price: toCents(i.price), qty: i.quantity }));
-    ringing = o; view.tab = "sell"; view.cartOpen = true;
+    ringing = o; view.order = ""; view.tab = "sell"; view.cartOpen = true;
     renderMain();
     // The customer said on the website how they'd pay, so open that straight away.
     // Staff can tap Cancel and pick another method if they paid differently.
     const said = PAYMENTS.includes(o.data.pay_method) ? o.data.pay_method : "";
     const who = o.data.customer?.name || "The customer";
     if (o.data.momo) { paySheet("MoMo"); toast("Confirm once the money shows on the shop's MoMo."); }
-    else if (said && o.data.delivery && o.data.delivery.mode === "rider") toast(`${who} chose ${said}. Tap + Delivery to add the fee, then ${said}.`);
+    else if (said && o.data.delivery && o.data.delivery.mode === "rider") toast(`${who} chose ${said}. Tap Add delivery fee, then ${said}.`);
     else if (said) { paySheet(said); toast(`${who} chose ${said}. Cancel to pick another way.`); }
     else toast(`Order for ${who} is in the cart. Tap how they paid.`);
   }));
@@ -973,19 +1078,20 @@ function renderOrders() {
   document.querySelectorAll("[data-handed]").forEach(b => (b.onclick = () => {
     const o = find(b.dataset.handed);
     finishOrder(o, "collected", o.data.sale_uid || "");
-    renderMain(); backgroundSync();
-    toast("Marked as handed over. The sale was already recorded when they paid.");
+    view.order = ""; renderMain(); scrollTo(0, 0);
+    handedSheet(o); backgroundSync();
   }));
   document.querySelectorAll("[data-cancel]").forEach(b => (b.onclick = () => {
     const co = find(b.dataset.cancel);
     if (!confirm(co && co.data.momo ? "Cancel this website order? Only do this if their MoMo payment never arrived, or after you've sent it back." : "Cancel this website order? The customer has not paid yet.")) return;
-    finishOrder(find(b.dataset.cancel), "cancelled");
+    finishOrder(find(b.dataset.cancel), "cancelled"); view.order = "";
     renderMain(); backgroundSync();
   }));
-  document.getElementById("syncbtn").onclick = async () => {
-    try { await syncNow(); toast("Up to date"); } catch (e) { toast(e.message); }
-    renderMain();
-  };
+  if (!one) document.getElementById("syncbtn").onclick = checkNow;
+}
+async function checkNow() {
+  try { await syncNow(); toast("Up to date"); } catch (e) { toast(e.message); }
+  renderMain();
 }
 
 /* ------------------------------------------------------------ customer reviews
@@ -1052,12 +1158,12 @@ function renderChats() {
   const open = view.chat && S.records["chat:" + view.chat];
   if (open) return renderChatThread(open);
   const list = chatList();
-  main.innerHTML = `<h2 class="chat-h">Website chats</h2><p class="muted" style="margin:0 0 12px">When the website assistant can't help, customers chat with you here. Reply quickly: they're waiting on the site.</p>
+  main.innerHTML = `<p class="muted" style="margin:0 4px 12px">When the website assistant can't help, customers chat with you here. Reply quickly: they're waiting on the site.</p>
     ${list.length ? list.map(c => { const last = (chatMsgs(c.uid).slice(-1)[0] || {}).data || {}; const wait = chatWaiting(c); return `<button class="panel chatrow${wait ? " wait" : ""}" data-chat="${esc(c.uid)}">
         <span class="av">${initial(c.data.name)}</span><span class="cr-main"><b>${esc(c.data.name)}${c.data.status === "closed" ? ` <span class="chip gone">Closed</span>` : wait ? ` <span class="chip due">Waiting for you</span>` : ""}</b>
         <small>${last.from === "staff" ? `${esc(last.staff_name || "You")}: ` : ""}${esc(String(last.text || "").slice(0, 90))}</small></span><span class="cr-time">${esc(chatWhen(last.at || c.data.last_at))}</span></button>`; }).join("")
       : `<div class="empty">No chats yet. When a customer asks to talk to a person on the website, the chat shows up here.</div>`}`;
-  main.querySelectorAll("[data-chat]").forEach(b => (b.onclick = () => { view.chat = b.dataset.chat; renderChats(); }));
+  main.querySelectorAll("[data-chat]").forEach(b => (b.onclick = () => { view.chat = b.dataset.chat; renderMain(); scrollTo(0, 0); }));
 }
 function chatBubbles(c) {
   return chatMsgs(c.uid).map(m => `<div class="cb ${m.data.from === "staff" ? "me" : ""}">${m.data.from === "staff" ? `<small>${esc(m.data.staff_name || "Staff")}</small>` : ""}${esc(m.data.text)}<i>${esc(chatWhen(m.data.at || m.updated_at))}</i></div>`).join("");
@@ -1065,7 +1171,7 @@ function chatBubbles(c) {
 function renderChatThread(c) {
   const main = document.getElementById("main");
   const tr = Array.isArray(c.data.transcript) ? c.data.transcript : [];
-  main.innerHTML = `<div class="chat-top"><button class="btn ghost" id="cback">‹ Chats</button>
+  main.innerHTML = `<div class="chat-top"><button class="iconb" id="cback" aria-label="Back to chats">${IC_BACK}</button>
       <div class="ct-who"><b>${esc(c.data.name)}</b><span><a href="tel:${esc(c.data.phone)}">${esc(c.data.phone)}</a> · <a href="${esc(waTo(c.data.phone))}" target="_blank" rel="noopener">WhatsApp</a></span></div>
       <button class="btn ${c.data.status === "closed" ? "" : "ghost"}" id="cstat">${c.data.status === "closed" ? "Reopen" : "Close chat"}</button></div>
     ${tr.length ? `<details class="panel ctr"><summary>What they asked the assistant first</summary>${tr.map(m => `<p><b>${m.from === "customer" ? "Customer" : "Assistant"}:</b> ${esc(m.text)}</p>`).join("")}</details>` : ""}
@@ -1142,9 +1248,7 @@ function chatAlert() {
 // setup, group, price, from, deposit, date, time, location, landmark, map, guests, customer {name, phone, note},
 // deposit_paid, deposit_method, deposit_sale_uid, balance_sale_uid, handled_by, handled_at}.
 // Money taken for a booking is a normal sale with one line, product_uid "booking", so it shows in every report.
-// Bookings have their own "Decor & picnics" tab; website orders stay in Orders.
-function ordersSwitch() { return ""; }
-function wireOrdersSwitch() {}
+// Bookings have their own tab; website orders stay in Orders.
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function bookDay(date) { const [y, m, d] = String(date).split("-").map(Number); if (!y) return date; const w = new Date(y, m - 1, d).getDay(); return `${WD[w]} ${d} ${MON[m - 1]}`; }
 const waTo = phone => { const n = String(phone || "").replace(/\D/g, ""); return `https://wa.me/${n.startsWith("0") ? "233" + n.slice(1) : n}`; };
@@ -1165,7 +1269,7 @@ function renderBookings() {
     const d = o.data, c = d.customer || {}, dep = toCents(d.deposit || ""), price = toCents(d.price || "") ?? 0n;
     const [label, tone] = BK_STATUS[d.status] || [d.status, "due"];
     const soon = d.date === today ? "Today" : "";
-    return `<div class="panel order booking"><div class="ohead"><i class="av">${initial(c.name)}</i><b>${esc(c.name)}</b><span class="oref">${esc(d.reference)}</span></div>
+    return `<img class="hero-img" src="${esc(setupPhoto(d))}" alt="" onerror="this.remove()"><div class="panel order booking"><div class="muted">For ${esc(c.name)}</div>
       <div class="bkwhen"><b>${soon ? `<span class="chip due">Today</span> ` : ""}${esc(bookDay(d.date))} · ${esc(d.time)}</b><span class="chip ${tone}">${label}</span></div>
       <div class="bkset"><span>${esc(d.setup)}${d.group ? ` <small class="muted">· ${esc(d.group)}</small>` : ""}</span><b>${d.from ? "<small>from</small> " : ""}${moneyNice(price)}</b></div>
       <div class="odel"><span class="chip del">Location</span><div>${esc(d.location)}${d.landmark ? ` · near ${esc(d.landmark)}` : ""}</div>${d.map ? `<a class="maplink" href="${esc(d.map)}" target="_blank" rel="noopener">📍 Open in Maps</a>` : ""}</div>
@@ -1180,16 +1284,23 @@ function renderBookings() {
   };
   document.querySelector(".cartbar")?.remove();
   const owner = user.data.role === "owner";
-  document.getElementById("main").innerHTML = `<div class="dhead"><div><h2>Decor &amp; picnics</h2><span class="muted">Setup bookings from the website, phone and walk-ins</span></div>
-      ${owner ? `<button class="btn ghost" id="bsetups">Setups &amp; prices</button>` : ""}</div>
-    <button class="btn pink wide" id="bnew" style="margin-bottom:10px">+ New booking (phone or walk-in)</button>
-    ${open.length ? open.map(card).join("") : `<div class="empty">No upcoming bookings. Website bookings show here within a minute.</div>`}
-    ${done.length ? `<h3 class="olater">Earlier bookings</h3>${done.map(card).join("")}` : ""}
+  const one = openRecord("booking", "booking");
+  const when = d => `${d.date === today ? "Today" : bookDay(d.date)}, ${d.time}`;
+  const chip = d => `<span class="chip ${(BK_STATUS[d.status] || ["", "due"])[1]}">${esc((BK_STATUS[d.status] || [d.status])[0])}</span>`;
+  const row = o => { const d = o.data; return `<button class="orow" data-open="${o.uid}"><span class="th lg"><img src="${esc(setupPhoto(d))}" alt="" loading="lazy" onerror="this.remove()"></span><span class="or-main"><span class="or-top"><b>${esc(d.setup)}</b></span>
+      <span class="or-sub">${esc(when(d))}<br>${esc((d.customer || {}).name || "")}</span>${chip(d)}</span></button>`; };
+  // the next booking gets a large card, the rest a row each
+  const next = o => { const d = o.data; return `<button class="bignext" data-open="${o.uid}"><img src="${esc(setupPhoto(d))}" alt="" onerror="this.remove()"><span class="or-top"><b>${esc(d.setup)}</b>${chip(d)}</span>
+      <span class="or-sub">${esc(when(d))}<br>${esc((d.customer || {}).name || "")}${d.guests ? `, for ${esc(d.guests)} people` : ""}</span></button>`; };
+  document.getElementById("main").innerHTML = one ? card(one) : `<div class="acts"><button class="btn pink" id="bnew">New booking</button>
+      ${owner ? `<button class="btn ghost" id="bsetups">Setups and prices</button>` : ""}</div>
+    ${open.length ? next(open[0]) + (open.length > 1 ? `<h2 class="sec">After that</h2>${open.slice(1).map(row).join("")}` : "") : `<div class="empty">No upcoming bookings. Website bookings show here within a minute.</div>`}
+    ${done.length ? `<h2 class="sec">Earlier bookings</h2>${done.map(row).join("")}` : ""}
     <button class="btn ghost wide" id="syncbtn" style="margin-top:10px">Check for new bookings</button>`;
-  wireOrdersSwitch();
+  document.querySelectorAll("[data-open]").forEach(b => (b.onclick = () => openItem("booking", b.dataset.open)));
   const find = uid => S.records["booking:" + uid];
   const done_ = () => { renderMain(); backgroundSync(); };
-  document.getElementById("bnew").onclick = newBookingSheet;
+  if (!one) document.getElementById("bnew").onclick = newBookingSheet;
   if (document.getElementById("bsetups")) document.getElementById("bsetups").onclick = bookingsSheet;
   document.querySelectorAll("[data-bconfirm]").forEach(b => (b.onclick = () => {
     saveBooking(find(b.dataset.bconfirm), { status: "confirmed", handled_by: user.data.name, handled_at: localStamp() });
@@ -1203,10 +1314,12 @@ function renderBookings() {
   }));
   document.querySelectorAll("[data-bdep]").forEach(b => (b.onclick = () => bookingPaySheet(find(b.dataset.bdep), "deposit")));
   document.querySelectorAll("[data-bdone]").forEach(b => (b.onclick = () => bookingPaySheet(find(b.dataset.bdone), "balance")));
-  document.getElementById("syncbtn").onclick = async () => {
-    try { await syncNow(); toast("Up to date"); } catch (e) { toast(e.message); }
-    renderMain();
-  };
+  if (!one) document.getElementById("syncbtn").onclick = checkNow;
+}
+// The photo the website shows for a booked setup.
+function setupPhoto(d) {
+  const t = bookingsSetting().types.find(x => x.name === d.setup) || { name: d.setup, group: d.group };
+  return setupOwnPhoto(t.photo_url) || stockSetup(t);
 }
 // Take the deposit or the balance for a booking: records a normal sale (one "booking" line) and updates the booking.
 function bookingPaySheet(o, part) {
@@ -1244,7 +1357,7 @@ function bookingPaySheet(o, part) {
 // A booking taken by phone or in the shop.
 function newBookingSheet() {
   const types = (bookingsSetting().types || []).filter(t => !t.hidden && t.name);
-  if (!types.length) return toast(user.data.role === "owner" ? "Add your setups first: tap Setups & prices." : "No setups yet. Ask the owner to add them.");
+  if (!types.length) return toast(user.data.role === "owner" ? "Add your setups first: tap Setups and prices." : "No setups yet. Ask the owner to add them.");
   const tomorrow = localStamp(new Date(Date.now() + 864e5)).slice(0, 10);
   const bg = sheet(`<h2>New booking</h2>
     <label>Setup</label><select id="nt">${types.map((t, i) => `<option value="${i}">${esc(t.name)} · ${t.from ? "from " : ""}${moneyNice(toCents(t.price) ?? 0n)}</option>`).join("")}</select>
@@ -1275,7 +1388,7 @@ function newBookingSheet() {
       deposit_paid: false, deposit_method: "", deposit_sale_uid: "", balance_sale_uid: "", handled_by: user.data.name, handled_at: localStamp(),
     } };
     S.records["booking:" + rec.uid] = rec; S.outbox.push(rec); save();
-    bg.remove(); view.tab = "decor"; renderMain(); backgroundSync();
+    bg.remove(); view.tab = "decor"; view.booking = ""; renderMain(); backgroundSync();
     toast("Booking saved.");
   };
 }
@@ -1289,12 +1402,53 @@ function periodRange(period, now = new Date()) { // first and last day, as YYYY-
   if (period === "This month") return [day(new Date(now.getFullYear(), now.getMonth(), 1)), day(now)];
   return [day(now), day(now)];
 }
+// The slim bars on the black card: hours for one day, days for a week or month.
+function salesBars(live, period, from) {
+  const bars = [], add = (key, label, says, more = {}) => bars.push({ key, label, says, cents: 0n, ...more });
+  const byDay = period === "This week" || period === "This month", today = todayStr();
+  if (byDay) {
+    const [y, m, d] = from.split("-").map(Number), n = period === "This week" ? 7 : new Date(y, m, 0).getDate();
+    for (let i = 0; i < n; i++) {
+      const day = localStamp(new Date(y, m - 1, d + i)).slice(0, 10);
+      add(day, n === 7 ? WD[(i + 1) % 7] : [0, 7, 14, 21, 28].includes(i) ? String(i + 1) : "", bookDay(day), { on: view.day ? day === view.day : day === today, late: day > today });
+    }
+  } else {
+    const hours = live.map(s => Number(s.data.created_at.slice(11, 13)));
+    for (let h = Math.min(9, ...hours); h <= Math.max(17, ...hours); h++) add(h, String(h % 12 || 12), `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`, { on: true });
+  }
+  for (const s of live) {
+    const b = bars.find(x => x.key === (byDay ? s.data.created_at.slice(0, 10) : Number(s.data.created_at.slice(11, 13))));
+    if (b) b.cents += toCents(s.data.total);
+  }
+  const top = bars.reduce((a, b) => (b.cents > a ? b.cents : a), 1n);
+  return `<div class="bars${bars.length > 12 ? " many" : ""}">${bars.map(b => { const tag = byDay && !b.late ? "button" : "span";
+    return `<${tag} class="${b.on ? "on" : ""}"${tag === "button" ? ` data-day="${b.key}" aria-pressed="${view.day === b.key}"` : ` role="img"`} aria-label="${b.says}: ${amt(b.cents)}"><i><i style="height:${b.cents > 0n ? Math.max(6, Number(b.cents * 100n / top)) : 0}%"></i></i><small>${b.label}</small></${tag}>`; }).join("")}</div>`;
+}
+// Small movements on the black card after a tap: the figure counts to its new value, the bars grow and the switch slides.
+function moveHero(before, wasIndex) {
+  const el = document.getElementById("kpi"), after = view.total;
+  if (!el || calm()) return;
+  document.querySelector(".bars").classList.add("grow");
+  if (wasIndex !== undefined) document.querySelector("#periods > i").animate([{ transform: `translateX(${wasIndex * 100}%)` }, {}], { duration: 280, easing: "cubic-bezier(.22,1,.36,1)" });
+  if (amountsHidden()) return;
+  const t0 = performance.now(), a = Number(before), d = Number(after) - a;
+  const step = now => {
+    const k = Math.min(1, (now - t0) / 420);
+    if (!el.isConnected) return;
+    el.innerHTML = bigMoney(moneyNice(k < 1 ? BigInt(Math.round(a + d * (1 - (1 - k) ** 3))) : after));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 function renderToday() {
   const owner = user.data.role === "owner";
   const period = PERIODS.includes(view.period) ? view.period : "Today";
   const [from, to] = periodRange(period);
-  const oneDay = from === to;
-  const list = sales().filter(s => { const d = s.data.created_at.slice(0, 10); return d >= from && d <= to && (owner || s.data.staff_uid === user.uid); });
+  // On the week and month charts, tapping a day shows that day's figures underneath.
+  if (view.day && (from === to || view.day < from || view.day > to)) view.day = "";
+  const oneDay = from === to || !!view.day;
+  const inPeriod = sales().filter(s => { const d = s.data.created_at.slice(0, 10); return d >= from && d <= to && (owner || s.data.staff_uid === user.uid); });
+  const list = view.day ? inPeriod.filter(s => s.data.created_at.slice(0, 10) === view.day) : inPeriod;
   const live = list.filter(s => !s.data.voided);
   const by = Object.fromEntries(PAYMENTS.map(p => [p, 0n]));
   let total = 0n;
@@ -1305,55 +1459,53 @@ function renderToday() {
     byStaff[s.data.staff_name] = (byStaff[s.data.staff_name] || 0n) + c;
     for (const it of s.data.items || []) {
       if (it.product_uid === "delivery") continue;
-      const e = items[it.name] || (items[it.name] = { qty: 0, cents: 0n });
+      const e = items[it.name] || (items[it.name] = { qty: 0, cents: 0n, uid: it.product_uid });
       e.qty += Number(it.quantity) || 0; e.cents += toCents(it.line_total);
     }
   }
   const best = Object.entries(items).sort((a, b) => (b[1].cents > a[1].cents ? 1 : b[1].cents < a[1].cents ? -1 : a[0].localeCompare(b[0]))).slice(0, 5);
-  const label = period.toLowerCase();
-  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const when = s => { const c = s.data.created_at; return oneDay ? c.slice(11, 16) : `${Number(c.slice(8, 10))} ${MONTHS[Number(c.slice(5, 7)) - 1]} ${c.slice(11, 16)}`; };
+  const label = view.day ? "on " + bookDay(view.day) : period.toLowerCase();
+  const when = s => { const c = s.data.created_at; return oneDay ? c.slice(11, 16) : `${Number(c.slice(8, 10))} ${MON[Number(c.slice(5, 7)) - 1]} ${c.slice(11, 16)}`; };
   const waiting = new Set(S.outbox.map(r => r.uid));
+  const pct = c => total > 0n ? Number(c * 100n / total) : 0;
+  const coming = bookings().filter(b => ["new", "confirmed"].includes(b.data.status)), nextUp = coming.find(b => b.data.date >= todayStr());
+  const some = view.allSales ? list : list.slice(0, 6);
+  const go = (id, title, sub, extra = "", subId = "") => `<button class="setrow" id="${id}"><span><b>${title}${extra}</b><small${subId ? ` id="${subId}"` : ""}>${esc(sub)}</small></span>${IC_GO}</button>`;
   document.getElementById("main").innerHTML = `
-    <div class="chips" id="periods">${PERIODS.map(p => `<button data-p="${p}" class="${p === period ? "on" : ""}">${p}</button>`).join("")}</div>
-    <div class="panel kpi-card"><h3>${owner ? "Shop total" : "Your sales"} ${esc(label)}</h3><div class="kpi">${moneyNice(total)}</div>
-      <div class="kpi-sub">${live.length} sale${live.length === 1 ? "" : "s"}</div></div>
-    <div class="panel"><h3>By payment method</h3><div class="split">${Object.keys(by).map(p => `<div class="pm-${p.toLowerCase()}">${ICON_PAY[p] || ""}<span>${esc(p)}</span><b>${moneyNice(by[p])}</b></div>`).join("")}</div></div>
-    ${owner && Object.keys(byStaff).length ? `<div class="panel"><h3>By staff member</h3>${Object.entries(byStaff).sort((a, b) => (b[1] > a[1] ? 1 : -1))
-      .map(([n, c]) => `<div class="staffrow"><i class="av">${initial(n)}</i><div><div class="sale"><span>${esc(n)}</span><b>${moneyNice(c)}</b></div><div class="bar"><span style="width:${total ? Number(c * 100n / total) : 0}%"></span></div></div></div>`).join("")}</div>` : ""}
-    ${best.length ? `<div class="panel"><h3>${owner ? "Best sellers" : "What you sold most"}</h3>${best.map(([n, e]) => `<div class="sale"><span>${esc(n)} <span class="muted">× ${e.qty}</span></span><b>${moneyNice(e.cents)}</b></div>`).join("")}</div>` : ""}
-    <div class="panel"><h3>Sales</h3>${list.length ? list.map(s => `<div class="sale" data-u="${s.uid}"><span>${when(s)} · ${esc(s.data.payment)}${owner ? " · " + esc(s.data.staff_name) : ""}
-        ${waiting.has(s.uid) ? `<div class="pending">Waiting to send</div>` : ""}${s.data.voided ? `<div class="void">Undone</div>` : ""}</span><b>${moneyNice(toCents(s.data.total))}</b></div>`).join("")
-      : `<div class="muted">No sales ${period === "Today" ? "yet today" : esc(label)}.</div>`}</div>
-    ${owner ? `<div class="panel"><h3>Sales insights</h3><div class="muted" style="margin-bottom:10px">Best sellers, busiest days and hours, and website against shop sales.</div>
-      <button class="btn pink wide" id="insbtn">Open sales insights</button></div>
-    <div class="panel"><h3>Website visitors</h3><div class="muted" id="visline" style="margin-bottom:10px">${navigator.onLine ? "Loading…" : "Connect to the internet to see website visits."}</div>
-      <button class="btn ghost wide" id="visbtn">See visits and who to follow up</button></div>
-    <div class="panel"><h3>Customer reviews${pendingReviews().length ? ` <span class="chip due">${pendingReviews().length} to check</span>` : ""}</h3><div class="muted" style="margin-bottom:10px">${esc(reviewsSummary())}</div>
-      <button class="btn ${pendingReviews().length ? "pink" : "ghost"} wide" id="revbtn">${pendingReviews().length ? "Check new reviews" : "See reviews"}</button></div>
-    <div class="panel"><h3>Gifts, hampers and bulk prices</h3><div class="muted" style="margin-bottom:10px">${esc(extrasSummary())}</div>
-      <button class="btn ghost wide" id="extraset">Edit baskets, hamper items and prices</button></div>
-    <div class="panel"><h3>Website delivery</h3><div class="muted" style="margin-bottom:10px">${esc(deliverySummary())}</div>
-      <button class="btn ghost wide" id="delset">Change delivery options</button></div>
-    <div class="panel"><h3>Website MoMo payments</h3><div class="muted" style="margin-bottom:10px">${esc(momoSummary())}</div>
-      <button class="btn ghost wide" id="momoset">${momoSetting().number ? "Change MoMo number" : "Set up MoMo payments"}</button></div>
-    <div class="panel"><h3>Message after an order</h3><div class="muted" style="margin-bottom:10px">${esc(contactSummary())}</div>
-      <button class="btn ghost wide" id="contactset">Edit contact details, address and hours</button></div>
-    <div class="panel"><h3>Decor and picnic bookings</h3><div class="muted" style="margin-bottom:10px">${esc(bookingsSummary())}</div>
-      <button class="btn ghost wide" id="bookset">${bookingsSetting().types.length ? "Edit setups and prices" : "Add decor and picnic setups"}</button></div>
-    <div class="panel"><h3>About the CEO and social media</h3><div class="muted" style="margin-bottom:10px">${esc(aboutSummary())}</div>
-      <button class="btn ghost wide" id="aboutset">Edit About the CEO and social links</button></div>
-    <div class="panel"><h3>WhatsApp order alerts</h3><div id="walist" class="muted">Loading…</div>
-      <button class="btn ghost wide" id="waadd">Add a staff member</button></div>
-    <div class="panel"><h3>Website promotions</h3><div id="promolist">${promoListHtml()}</div>
-      <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div>
-    <div class="panel"><h3>Locked out staff</h3><div id="locklist" class="muted">Loading…</div></div>
-    <div class="panel"><h3>WhatsApp sign-in code</h3><div class="muted" id="wacodeline" style="margin-bottom:10px">${S.waOn ? "On: every sign-in needs a code from the shop WhatsApp." : "Off: sign-in is the device and PIN."}</div>
-      <button class="btn ghost wide" id="wacodeset">${S.waOn ? "Change or turn off" : "Set up"}</button></div>
-    <div class="panel"><h3>Devices and security</h3><div class="muted" style="margin-bottom:10px">Add a phone or PC with a one-time join code, remove a lost phone, and see every change made to the shop.</div>
-      <div class="row2"><button class="btn ghost" id="devbtn">Devices</button><button class="btn ghost" id="histbtn">Change history</button></div></div>` : ""}
-    <button class="btn ghost wide" id="syncbtn">Sync now</button>
-    <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p>`;
+    <section><div class="hero"><div class="hero-l">${owner ? "Shop sales" : "Your sales"} ${esc(label)}</div>
+      <div class="kpi" id="kpi">${bigMoney(amt(total))}</div><div class="hero-l">${live.length} sale${live.length === 1 ? "" : "s"}${view.day ? `<button id="daybk">Show the whole ${period === "This week" ? "week" : "month"}</button>` : ""}</div>
+      ${salesBars(inPeriod.filter(s => !s.data.voided), period, from)}
+      <div class="seg" id="periods" style="--i:${PERIODS.indexOf(period)}"><i></i>${PERIODS.map(p => `<button data-p="${p}" class="${p === period ? "on" : ""}" aria-pressed="${p === period}">${p.replace("This w", "W").replace("This m", "M")}</button>`).join("")}</div></div>
+      <div class="two"><button class="mini" data-go="orders"><span>${NAV_IC.orders}Orders</span><b>${openOrders().length}</b><small>to hand over</small></button>
+        <button class="mini" data-go="decor"><span>${NAV_IC.decor}Bookings</span><b>${coming.length}</b><small>${nextUp ? `next ${nextUp.data.date === todayStr() ? "is today" : "on " + esc(bookDay(nextUp.data.date))}` : "none coming up"}</small></button></div></section>
+    <section><h2 class="sec">${period === "Today" ? "Latest sales" : "Sales"}</h2><div class="cardlist">${list.length ? some.map(s => { const f = (s.data.items || [])[0] || {}; return `<button class="trow${s.data.voided ? " undone" : ""}" data-u="${s.uid}">${thumb(f.product_uid, f.name)}<span class="tr-m"><b>${esc(itemsLine(s.data.items))}</b><small>${when(s)}, ${esc(s.data.payment)}${owner ? ", " + esc(s.data.staff_name) : ""}</small>${waiting.has(s.uid) ? `<small class="pending">Waiting to send</small>` : ""}${s.data.voided ? `<small class="pending">Undone</small>` : ""}</span><b class="tr-v">${amt(toCents(s.data.total))}</b></button>`; }).join("")
+      : `<div class="none">No sales ${period === "Today" ? "yet today" : esc(label)}.</div>`}${list.length > some.length ? `<button class="more" id="allsales">Show all ${list.length} sales</button>` : ""}</div></section>
+    ${best.length ? `<section><h2 class="sec">${owner ? "Best sellers" : "What you sold most"}</h2><div class="cardlist">${best.map(([n, e]) => `<div class="trow">${thumb(e.uid, n)}<span class="tr-m"><b>${esc(n)}</b><small>${e.qty} sold</small></span><b class="tr-v">${amt(e.cents)}</b></div>`).join("")}</div></section>` : ""}
+    ${total > 0n ? `<section><h2 class="sec">How people paid</h2><div class="cardlist">${Object.keys(by).map(p => `<div class="brow"><span>${esc(p)}</span><b>${amt(by[p])}</b><i><i style="width:${pct(by[p])}%"></i></i></div>`).join("")}</div></section>` : ""}
+    ${owner && Object.keys(byStaff).length ? `<section><h2 class="sec">Who sold it</h2><div class="cardlist">${Object.entries(byStaff).sort((a, b) => (b[1] > a[1] ? 1 : -1))
+      .map(([n, c]) => `<div class="brow"><span>${esc(n)}</span><b>${amt(c)}</b><i><i style="width:${pct(c)}%"></i></i></div>`).join("")}</div></section>` : ""}
+    ${owner ? `<section><h2 class="sec">Grow the shop</h2><div class="cardlist">
+      ${go("insbtn", "Sales insights", "Best sellers, busiest days and hours, and website against shop sales.")}
+      ${go("visbtn", "Website visitors", navigator.onLine ? "Loading…" : "Connect to the internet to see website visits.", "", "visline")}
+      ${go("revbtn", "Customer reviews", reviewsSummary(), pendingReviews().length ? ` <span class="chip due">${pendingReviews().length} to check</span>` : "")}</div></section>
+    <section><h2 class="sec">Shop website</h2><div class="cardlist">
+      ${go("extraset", "Gifts, hampers and bulk prices", extrasSummary())}
+      ${go("delset", "Delivery", deliverySummary())}
+      ${go("momoset", "MoMo payments", momoSummary())}
+      ${go("contactset", "Message after an order", contactSummary())}
+      ${go("bookset", "Decor and picnic setups", bookingsSummary())}
+      ${go("aboutset", "About the CEO and social media", aboutSummary())}</div></section>
+    <section><h2 class="sec">Website promotions</h2><div class="panel"><div id="promolist">${promoListHtml()}</div>
+      <button class="btn ghost wide" id="promoadd">Add a flyer or video</button></div></section>
+    <section><h2 class="sec">WhatsApp order alerts</h2><div class="panel"><div id="walist" class="muted">Loading…</div>
+      <button class="btn ghost wide" id="waadd">Add a staff member</button></div></section>
+    <section><h2 class="sec">Security</h2><div class="cardlist">
+      ${go("wacodeset", "WhatsApp sign-in code", S.waOn ? "On: every sign-in needs a code from the shop WhatsApp." : "Off: sign-in is the device and PIN.", "", "wacodeline")}
+      ${go("devbtn", "Devices", "Add a phone or PC with a one-time join code, or remove a lost phone.")}
+      ${go("histbtn", "Change history", "See every change made to the shop.")}</div>
+      <div class="panel" style="margin-top:10px"><h3>Locked out staff</h3><div id="locklist" class="muted">Loading…</div></div></section>` : ""}
+    <section>    <button class="btn ghost wide" id="syncbtn">Sync now</button>
+    <p class="muted" style="text-align:center">Full reports, products and staff are on the shop PC.</p></section>`;
   if (owner) {
     document.getElementById("delset").onclick = deliverySheet; document.getElementById("momoset").onclick = momoSheet; document.getElementById("contactset").onclick = contactSheet; wirePromos(); waPanel(); document.getElementById("aboutset").onclick = aboutSheet; document.getElementById("bookset").onclick = bookingsSheet;
     document.getElementById("revbtn").onclick = reviewsSheet;
@@ -1366,12 +1518,18 @@ function renderToday() {
     lockPanel();
   }
   document.querySelector(".cartbar")?.remove();
-  document.querySelectorAll("#periods button").forEach(b => (b.onclick = () => { view.period = b.dataset.p; renderToday(); }));
-  document.querySelectorAll("#main .sale[data-u]").forEach(el => (el.onclick = () => {
-    const bg = sheet(`<h2>Receipt</h2><div class="receipt">${esc(receiptText(S.records["sale:" + el.dataset.u]))}</div>
-      <div class="row2"><span></span><button class="btn pink" id="close">Close</button></div>`);
-    bg.querySelector("#close").onclick = () => bg.remove();
+  document.querySelectorAll("#periods button").forEach(b => (b.onclick = () => {
+    if (b.dataset.p === period) return;
+    const was = PERIODS.indexOf(period);
+    Object.assign(view, { period: b.dataset.p, day: "", allSales: false });
+    renderToday(); moveHero(total, was);
   }));
+  document.querySelectorAll(".bars [data-day]").forEach(b => (b.onclick = () => { view.day = view.day === b.dataset.day ? "" : b.dataset.day; renderToday(); moveHero(total); }));
+  document.getElementById("daybk")?.addEventListener("click", () => { view.day = ""; renderToday(); moveHero(total); });
+  document.getElementById("allsales")?.addEventListener("click", () => { view.allSales = true; renderToday(); });
+  document.querySelectorAll("[data-go]").forEach(b => (b.onclick = () => document.querySelector(`nav.tabs [data-t="${b.dataset.go}"]`).click()));
+  view.total = total;
+  document.querySelectorAll("#main .trow[data-u]").forEach(el => (el.onclick = () => receiptSheet(S.records["sale:" + el.dataset.u], true)));
   document.getElementById("syncbtn").onclick = async () => {
     try { const n = await syncNow(); toast(n ? `Synced, ${n} updates came in` : "Synced"); } catch (e) { toast(e.message); }
     render();
